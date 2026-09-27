@@ -22,10 +22,24 @@ export const VendorMetaSchema = z.object({
 export type VendorMeta = z.infer<typeof VendorMetaSchema>
 
 // =============================================================================
-// ПУТИ
+// КОНСТАНТЫ
 // =============================================================================
 
 const VENDOR_META_FILE = '_vendor.json'
+
+const ICON_EXT_BY_MIME: Record<string, string> = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/svg+xml': 'svg',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+}
+
+const MAX_ICON_SIZE = 1024 * 1024 // 1 МБ
+
+// =============================================================================
+// ПУТИ
+// =============================================================================
 
 export function getVendorMetaPath(vendorCode: string): string {
     return path.join(getProfilesDir(), vendorCode, VENDOR_META_FILE)
@@ -39,30 +53,19 @@ export function getVendorIconPath(vendorCode: string, iconFile: string): string 
 // ЧТЕНИЕ / ЗАПИСЬ
 // =============================================================================
 
-/**
- * Загружает метаданные вендора. Возвращает null, если файла нет или он невалиден.
- */
 export async function loadVendorMeta(
     vendorCode: string
 ): Promise<VendorMeta | null> {
     const filePath = getVendorMetaPath(vendorCode)
     try {
         const raw = await fs.readFile(filePath, 'utf-8')
-        const parsed = JSON.parse(raw)
-        const result = VendorMetaSchema.safeParse(parsed)
-        if (!result.success) {
-            log.warn(`Некорректный _vendor.json в ${vendorCode}`)
-            return null
-        }
-        return result.data
+        const result = VendorMetaSchema.safeParse(JSON.parse(raw))
+        return result.success ? result.data : null
     } catch {
         return null
     }
 }
 
-/**
- * Сохраняет метаданные вендора. Создаёт папку, если её нет.
- */
 export async function saveVendorMeta(meta: VendorMeta): Promise<void> {
     const dir = path.join(getProfilesDir(), meta.code)
     await fs.mkdir(dir, { recursive: true })
@@ -91,4 +94,74 @@ export async function ensureVendorMeta(
         name: vendorName,
     })
     log.info(`Создан _vendor.json для вендора ${vendorCode}`)
+}
+
+// =============================================================================
+// ИКОНКА
+// =============================================================================
+
+/**
+ * Сохраняет иконку вендора. Перезаписывает предыдущую (в т.ч. удаляет файл
+ * старого формата, если расширение изменилось).
+ *
+ * Возвращает имя файла (например, "_vendor.png").
+ */
+export async function saveVendorIcon(
+    vendorCode: string,
+    file: { buffer: Buffer; mimetype: string }
+): Promise<string> {
+    const ext = ICON_EXT_BY_MIME[file.mimetype]
+    if (!ext) {
+        throw new Error(`Неподдерживаемый формат: ${file.mimetype}`)
+    }
+    if (file.buffer.length > MAX_ICON_SIZE) {
+        throw new Error(
+            `Файл слишком большой: ${(file.buffer.length / 1024).toFixed(0)} КБ, максимум ${MAX_ICON_SIZE / 1024} КБ`
+        )
+    }
+
+    const dir = path.join(getProfilesDir(), vendorCode)
+    await fs.mkdir(dir, { recursive: true })
+
+    // Удаляем старую иконку, если она была в другом формате
+    const existing = await loadVendorMeta(vendorCode)
+    if (existing?.icon) {
+        const oldExt = path.extname(existing.icon).toLowerCase()
+        const newExt = `.${ext}`
+        if (oldExt !== newExt) {
+            try {
+                await fs.unlink(getVendorIconPath(vendorCode, existing.icon))
+            } catch {
+                // уже нет — не важно
+            }
+        }
+    }
+
+    const iconFileName = `_vendor.${ext}`
+    await fs.writeFile(getVendorIconPath(vendorCode, iconFileName), file.buffer)
+
+    // Обновляем метаданные
+    const meta = existing ?? { code: vendorCode, name: vendorCode }
+    await saveVendorMeta({ ...meta, icon: iconFileName })
+
+    log.info(`Сохранена иконка вендора: ${vendorCode} → ${iconFileName}`)
+    return iconFileName
+}
+
+/**
+ * Удаляет иконку вендора.
+ */
+export async function deleteVendorIcon(vendorCode: string): Promise<void> {
+    const meta = await loadVendorMeta(vendorCode)
+    if (!meta?.icon) return
+
+    try {
+        await fs.unlink(getVendorIconPath(vendorCode, meta.icon))
+    } catch {
+        // нет файла — ничего
+    }
+
+    const { icon: _removed, ...rest } = meta
+    await saveVendorMeta(rest as VendorMeta)
+    log.info(`Удалена иконка вендора: ${vendorCode}`)
 }

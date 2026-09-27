@@ -40,10 +40,13 @@ export class ApiClientError extends Error {
 // =============================================================================
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+    const isMultipart = options.body instanceof FormData
+
     const response = await fetch(url, {
         ...options,
         headers: {
-            'Content-Type': 'application/json',
+            // Для multipart не ставим Content-Type — браузер сам добавит boundary
+            ...(isMultipart ? {} : { 'Content-Type': 'application/json' }),
             ...options.headers,
         },
     })
@@ -74,7 +77,10 @@ export const api = {
         return request<T>(url, { method: 'GET' })
     },
 
-    post<T>(url: string, body?: unknown): Promise<T> {
+    post<T>(url: string, body?: unknown, opts?: { multipart?: boolean }): Promise<T> {
+        if (opts?.multipart && body instanceof FormData) {
+            return request<T>(url, { method: 'POST', body })
+        }
         return request<T>(url, {
             method: 'POST',
             body: body !== undefined ? JSON.stringify(body) : undefined,

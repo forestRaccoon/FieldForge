@@ -273,6 +273,24 @@ export const ru = {
     'catalog.backToVendors': 'К списку вендоров',
     'catalog.deleted': 'Профиль {key} удалён',
     'catalog.exported': 'Профиль экспортирован',
+
+    // Вендор
+    'vendor.editTitle': 'Редактировать вендора',
+    'vendor.name': 'Имя вендора',
+    'vendor.nameRequired': 'Введите имя вендора',
+    'vendor.descriptionRu': 'Описание (русский)',
+    'vendor.descriptionEn': 'Описание (английский)',
+    'vendor.descriptionPlaceholder': 'Краткое описание производителя',
+    'vendor.website': 'Сайт',
+    'vendor.icon': 'Логотип',
+    'vendor.iconUpload': 'Загрузить логотип',
+    'vendor.iconReplace': 'Заменить логотип',
+    'vendor.iconDelete': 'Удалить логотип',
+    'vendor.iconDeleteConfirm': 'Удалить логотип вендора?',
+    'vendor.iconHint': 'PNG, JPG, SVG, WebP или GIF. Максимум 1 МБ.',
+    'vendor.iconUploaded': 'Логотип загружен',
+    'vendor.iconDeleted': 'Логотип удалён',
+    'vendor.saved': 'Информация о вендоре сохранена',
 } as const
 
 export type TranslationKey = keyof typeof ru

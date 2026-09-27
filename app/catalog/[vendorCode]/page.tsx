@@ -2,7 +2,14 @@
 
 import { use, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ChevronRight, Download, Trash2, Boxes, RefreshCw } from 'lucide-react'
+import {
+    ArrowLeft,
+    ChevronRight,
+    Download,
+    Trash2,
+    RefreshCw,
+    Pencil,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { api, encodeProfileKey } from '@lib/api'
 import { useTranslation } from '@/messages'
@@ -10,6 +17,11 @@ import { useErrorMessage } from '@lib/hooks'
 import { Button } from '@components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@components/ui/card'
 import { AppShell } from '@components/layout/AppShell'
+import { VendorLogo } from '@components/catalog/VendorLogo'
+import {
+    EditVendorDialog,
+    type EditableVendor,
+} from '@components/catalog/EditVendorDialog'
 import { cn } from '@lib/utils'
 
 // =============================================================================
@@ -63,6 +75,7 @@ export default function VendorPage({
     const [models, setModels] = useState<VendorModel[]>([])
     const [loading, setLoading] = useState(true)
     const [expandedModel, setExpandedModel] = useState<string | null>(null)
+    const [editOpen, setEditOpen] = useState(false)
 
     // ===========================================================================
     // ЗАГРУЗКА
@@ -95,7 +108,6 @@ export default function VendorPage({
 
     async function handleDelete(key: string) {
         if (!confirm(t('catalog.delete.confirm', { key }))) return
-
         try {
             await api.delete(`/api/profiles/${encodeProfileKey(key)}`)
             toast.success(t('catalog.deleted', { key }))
@@ -132,7 +144,7 @@ export default function VendorPage({
     // РЕНДЕР
     // ===========================================================================
 
-    if (loading) {
+    if (loading && !vendor) {
         return (
             <AppShell>
                 <div className="flex items-center justify-center h-full text-muted-foreground">
@@ -143,6 +155,14 @@ export default function VendorPage({
     }
 
     if (!vendor) return null
+
+    const editableVendor: EditableVendor = {
+        code: vendor.code,
+        name: vendor.name,
+        description: vendor.description,
+        website: vendor.website,
+        iconUrl: vendor.iconUrl,
+    }
 
     return (
         <AppShell>
@@ -159,18 +179,12 @@ export default function VendorPage({
                             <ArrowLeft className="h-4 w-4" />
                         </Button>
 
-                        <div className="w-16 h-16 rounded-lg bg-muted flex items-center justify-center overflow-hidden shrink-0">
-                            {vendor.iconUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                    src={vendor.iconUrl}
-                                    alt={vendor.name}
-                                    className="max-w-full max-h-full object-contain p-1"
-                                />
-                            ) : (
-                                <Boxes className="h-8 w-8 text-muted-foreground" />
-                            )}
-                        </div>
+                        <VendorLogo
+                            code={vendor.code}
+                            name={vendor.name}
+                            iconUrl={vendor.iconUrl}
+                            size="md"
+                        />
 
                         <div className="min-w-0">
                             <h1 className="text-2xl font-semibold truncate">{vendor.name}</h1>
@@ -192,16 +206,27 @@ export default function VendorPage({
                         </div>
                     </div>
 
-                    <Button variant="outline" size="icon" onClick={() => void loadVendor()}>
-                        <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-                    </Button>
+                    <div className="flex gap-2 shrink-0">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setEditOpen(true)}
+                            title={t('vendor.editTitle')}
+                        >
+                            <Pencil className="h-3.5 w-3.5" />
+                            {t('common.change')}
+                        </Button>
+
+                        <Button variant="outline" size="icon" onClick={() => void loadVendor()}>
+                            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+                        </Button>
+                    </div>
                 </div>
 
                 {/* Список моделей */}
                 <div className="space-y-4">
                     {models.map((model) => {
                         const expanded = expandedModel === model.code
-
                         return (
                             <Card key={model.code}>
                                 <CardHeader className="pb-3">
@@ -273,6 +298,13 @@ export default function VendorPage({
                     })}
                 </div>
             </div>
+
+            <EditVendorDialog
+                open={editOpen}
+                onOpenChange={setEditOpen}
+                vendor={editableVendor}
+                onSaved={() => void loadVendor()}
+            />
         </AppShell>
     )
 }

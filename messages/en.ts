@@ -275,4 +275,22 @@ export const en: Record<TranslationKey, string> = {
     'catalog.backToVendors': 'Back to vendors',
     'catalog.deleted': 'Profile {key} deleted',
     'catalog.exported': 'Profile exported',
+
+    // Vendor
+    'vendor.editTitle': 'Edit vendor',
+    'vendor.name': 'Vendor name',
+    'vendor.nameRequired': 'Enter vendor name',
+    'vendor.descriptionRu': 'Description (Russian)',
+    'vendor.descriptionEn': 'Description (English)',
+    'vendor.descriptionPlaceholder': 'Short description of the manufacturer',
+    'vendor.website': 'Website',
+    'vendor.icon': 'Logo',
+    'vendor.iconUpload': 'Upload logo',
+    'vendor.iconReplace': 'Replace logo',
+    'vendor.iconDelete': 'Delete logo',
+    'vendor.iconDeleteConfirm': 'Delete vendor logo?',
+    'vendor.iconHint': 'PNG, JPG, SVG, WebP, or GIF. Maximum 1 MB.',
+    'vendor.iconUploaded': 'Logo uploaded',
+    'vendor.iconDeleted': 'Logo deleted',
+    'vendor.saved': 'Vendor information saved',
 }
