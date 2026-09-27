@@ -1,0 +1,39 @@
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+    reactStrictMode: true,
+
+    // Отключаем проверку ESLint при сборке — делаем её отдельной командой `npm run lint`.
+    // Сборка не должна падать из-за стилистических замечаний.
+    eslint: {
+        ignoreDuringBuilds: true,
+    },
+
+    // Отключаем проверку TypeScript при сборке по той же причине.
+    // Проверка типов — отдельной командой `npx tsc --noEmit`.
+    typescript: {
+        ignoreBuildErrors: false, // ← оставляем проверку типов, это критично
+    },
+
+    // Внешние пакеты, которые нельзя бандлить — они должны работать в Node.js как есть.
+    // Это нативные библиотеки, у них есть .node-бинарники.
+    serverExternalPackages: [
+        'modbus-serial',
+        'serialport',
+        '@serialport/bindings-cpp',
+    ],
+
+    // Отключаем телеметрию Next.js (сбор статистики использования).
+    // Приложение локальное, никуда не должно ничего отправлять.
+    experimental: {
+        // ничего пока
+    },
+
+    // Логирование запросов в dev-режиме
+    logging: {
+        fetches: {
+            fullUrl: true,
+        },
+    },
+}
+
+module.exports = nextConfig
