@@ -141,7 +141,11 @@ export default function CatalogPage() {
                 ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                         {vendors.map((vendor) => (
-                            <VendorCard key={vendor.code} vendor={vendor} />
+                            <VendorCard
+                                key={vendor.code}
+                                vendor={vendor}
+                                onDeleted={() => void loadCatalog()}
+                            />
                         ))}
                     </div>
                 )}

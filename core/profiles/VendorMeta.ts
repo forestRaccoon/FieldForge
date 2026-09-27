@@ -165,3 +165,29 @@ export async function deleteVendorIcon(vendorCode: string): Promise<void> {
     await saveVendorMeta(rest as VendorMeta)
     log.info(`Удалена иконка вендора: ${vendorCode}`)
 }
+
+// =============================================================================
+// УДАЛЕНИЕ ВЕНДОРА
+// =============================================================================
+
+/**
+ * Удаляет всю папку вендора вместе со всеми профилями, _vendor.json и иконкой.
+ * Возвращает true, если папка была удалена, false — если её не было.
+ *
+ * ОСТОРОЖНО: операция необратима, все профили вендора будут потеряны.
+ */
+export async function deleteVendorDirectory(
+    vendorCode: string
+): Promise<boolean> {
+    const dir = path.join(getProfilesDir(), vendorCode)
+
+    try {
+        await fs.access(dir)
+    } catch {
+        return false
+    }
+
+    await fs.rm(dir, { recursive: true, force: true })
+    log.warn(`Удалён вендор со всей папкой: ${vendorCode}`)
+    return true
+}

@@ -109,6 +109,17 @@ export const ru = {
     'settings.about': 'О программе',
     'settings.version': 'Версия {version}',
     'settings.description': 'конфигуратор Modbus-устройств',
+    'settings.profiles': 'Профили устройств',
+    'settings.profilesHint': 'Каталог профилей. Экспортируйте для резервной копии или переноса. Импорт добавляет новые и перезаписывает существующие.',
+    'settings.exportProfiles': 'Экспортировать профили',
+    'settings.importProfiles': 'Импортировать профили',
+    'settings.importProfilesResult': 'Профили импортированы: +{added}, перезаписано {overwritten}',
+
+    'settings.projects': 'Проекты',
+    'settings.projectsHint': 'Ваши проекты. Экспортируйте для резервной копии или переноса. Импорт добавляет новые и перезаписывает существующие.',
+    'settings.exportProjects': 'Экспортировать проекты',
+    'settings.importProjects': 'Импортировать проекты',
+    'settings.importProjectsResult': 'Проекты импортированы: +{added}, перезаписано {overwritten}',
 
     // =============================================================================
     // Окружение
@@ -208,6 +219,7 @@ export const ru = {
     'profile.nothingFound': 'Ничего не найдено',
     'profile.assigned': 'Профиль назначен: {name}',
 
+
     // =============================================================================
     // Порядок байт
     // =============================================================================
@@ -291,6 +303,12 @@ export const ru = {
     'vendor.iconUploaded': 'Логотип загружен',
     'vendor.iconDeleted': 'Логотип удалён',
     'vendor.saved': 'Информация о вендоре сохранена',
+    'vendor.delete': 'Удалить вендора',
+    'vendor.deleteConfirm':
+        'Удалить вендора «{name}» вместе со всеми профилями ({count} шт.)?\n\nЭто действие необратимо. Все профили устройств этого вендора будут удалены.',
+    'vendor.deleted': 'Вендор «{name}» удалён ({count} профилей)',
+
+
 } as const
 
 export type TranslationKey = keyof typeof ru

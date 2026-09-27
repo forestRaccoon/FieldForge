@@ -111,6 +111,17 @@ export const en: Record<TranslationKey, string> = {
     'settings.about': 'About',
     'settings.version': 'Version {version}',
     'settings.description': 'Modbus device configurator',
+    'settings.profiles': 'Device profiles',
+    'settings.profilesHint': 'Profile catalog. Export for backup or migration. Import adds new files and overwrites existing ones.',
+    'settings.exportProfiles': 'Export profiles',
+    'settings.importProfiles': 'Import profiles',
+    'settings.importProfilesResult': 'Profiles imported: +{added}, overwritten {overwritten}',
+
+    'settings.projects': 'Projects',
+    'settings.projectsHint': 'Your projects. Export for backup or migration. Import adds new files and overwrites existing ones.',
+    'settings.exportProjects': 'Export projects',
+    'settings.importProjects': 'Import projects',
+    'settings.importProjectsResult': 'Projects imported: +{added}, overwritten {overwritten}',
 
     // =============================================================================
     // Environment
@@ -293,4 +304,8 @@ export const en: Record<TranslationKey, string> = {
     'vendor.iconUploaded': 'Logo uploaded',
     'vendor.iconDeleted': 'Logo deleted',
     'vendor.saved': 'Vendor information saved',
+    'vendor.delete': 'Delete vendor',
+    'vendor.deleteConfirm':
+        'Delete vendor "{name}" with all profiles ({count})?\n\nThis action is irreversible. All device profiles of this vendor will be deleted.',
+    'vendor.deleted': 'Vendor "{name}" deleted ({count} profiles)',
 }

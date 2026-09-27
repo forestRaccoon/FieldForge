@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server'
-import { profileRegistry, loadVendorMeta } from '@core/profiles'
+import {
+    profileRegistry,
+    loadVendorMeta,
+    deleteVendorDirectory,
+} from '@core/profiles'
 import { ok, errors, withErrorHandling } from '@/app/api/_lib/respond'
 
 // =============================================================================
@@ -124,5 +128,33 @@ export async function GET(
         models.sort((a, b) => a.model.localeCompare(b.model))
 
         return ok({ vendor, models })
+    })
+}
+
+// =============================================================================
+// DELETE — удаление вендора со всеми профилями
+// =============================================================================
+
+/**
+ * Удаляет всю папку вендора: все профили, _vendor.json, иконку.
+ * После удаления реестр перезагружается.
+ */
+export async function DELETE(
+    request: Request,
+    { params }: { params: Promise<{ vendorCode: string }> }
+): Promise<NextResponse> {
+    return withErrorHandling(async () => {
+        const { vendorCode } = await params
+        const code = decodeURIComponent(vendorCode)
+
+        const deleted = await deleteVendorDirectory(code)
+        if (!deleted) {
+            return errors.notFound(`Вендор не найден: ${code}`)
+        }
+
+        // Перезагружаем реестр, чтобы удалённые профили исчезли из памяти
+        await profileRegistry.reload()
+
+        return ok({ code, deleted: true })
     })
 }
