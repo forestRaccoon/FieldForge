@@ -6,3 +6,5 @@ export * from './profile.schema'
 
 // Проект
 export * from './project.schema'
+
+export * from './package.schema'

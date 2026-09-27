@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, X } from 'lucide-react'
 import type { ProfileParameter } from '@core/models'
 import { useProjectStore } from '@lib/stores'
+import { useTranslation } from '@/messages'
 import {
     Select,
     SelectContent,
@@ -26,7 +27,7 @@ interface ParameterCellProps {
 }
 
 // =============================================================================
-// ОТОБРАЖЕНИЕ ЗНАЧЕНИЯ
+// ФОРМАТИРОВАНИЕ
 // =============================================================================
 
 function formatValue(value: number, parameter: ProfileParameter): string {
@@ -55,26 +56,7 @@ function getUnitText(parameter: ProfileParameter): string | null {
 }
 
 // =============================================================================
-// ВАЛИДАЦИЯ
-// =============================================================================
-
-function validateNumeric(
-    value: number,
-    parameter: ProfileParameter
-): string | null {
-    if (parameter.valueType !== 'numeric') return null
-
-    if (value < parameter.min) {
-        return `Минимум: ${parameter.min}`
-    }
-    if (value > parameter.max) {
-        return `Максимум: ${parameter.max}`
-    }
-    return null
-}
-
-// =============================================================================
-// ЯЧЕЙКА
+// КОМПОНЕНТ
 // =============================================================================
 
 export function ParameterCell({
@@ -83,6 +65,7 @@ export function ParameterCell({
                                   readValue,
                                   editedValue,
                               }: ParameterCellProps) {
+    const { t } = useTranslation()
     const setEditedValue = useProjectStore((s) => s.setEditedValue)
     const clearEditedValue = useProjectStore((s) => s.clearEditedValue)
 
@@ -90,7 +73,11 @@ export function ParameterCell({
     const hasEdited = editedValue !== undefined
     const hasRead = readValue !== undefined
 
-    const displayValue = hasEdited ? editedValue : hasRead ? readValue : parameter.default
+    const displayValue = hasEdited
+        ? editedValue
+        : hasRead
+            ? readValue
+            : parameter.default
 
     const state: 'edited' | 'read' | 'default' = hasEdited
         ? 'edited'
@@ -101,8 +88,9 @@ export function ParameterCell({
     const [editing, setEditing] = useState(false)
     const [draft, setDraft] = useState('')
     const [validationError, setValidationError] = useState<string | null>(null)
-    const inputRef = useRef<HTMLInputElement>(null)
     const [digitsEditorOpen, setDigitsEditorOpen] = useState(false)
+    const inputRef = useRef<HTMLInputElement>(null)
+
     useEffect(() => {
         if (editing && inputRef.current) {
             inputRef.current.focus()
@@ -111,53 +99,7 @@ export function ParameterCell({
     }, [editing])
 
     // ===========================================================================
-    // РЕДАКТИРОВАНИЕ: DIGITS
-    // ===========================================================================
-
-    if (parameter.valueType === 'digits') {
-        return (
-            <>
-                <div
-                    className={cn(
-                        'group flex items-center justify-between gap-2 px-2 py-1 rounded',
-                        !isReadOnly && 'cursor-pointer hover:bg-accent/50',
-                        state === 'edited' && 'bg-status-warning/10 font-medium',
-                        state === 'default' && 'text-muted-foreground italic'
-                    )}
-                    onClick={() => !isReadOnly && setDigitsEditorOpen(true)}
-                    title={state === 'default' ? 'Значение по умолчанию' : undefined}
-                >
-        <span className="font-mono text-sm truncate">
-          {String(displayValue)}
-        </span>
-
-                    {state === 'edited' && (
-                        <button
-                            type="button"
-                            onClick={(e) => {
-                                e.stopPropagation()
-                                clearEditedValue(deviceId, parameter.key)
-                            }}
-                            className="opacity-0 group-hover:opacity-100 text-xs text-muted-foreground hover:text-foreground shrink-0"
-                            title="Отменить изменение"
-                        >
-                            ×
-                        </button>
-                    )}
-                </div>
-
-                <DigitsEditor
-                    open={digitsEditorOpen}
-                    onOpenChange={setDigitsEditorOpen}
-                    deviceId={deviceId}
-                    parameter={parameter}
-                    currentValue={displayValue}
-                />
-            </>
-        )
-    }
-    // ===========================================================================
-    // РЕДАКТИРОВАНИЕ: ENUM
+    // ENUM
     // ===========================================================================
 
     if (parameter.valueType === 'enum') {
@@ -176,8 +118,10 @@ export function ParameterCell({
                     disabled={isEnumReadOnly}
                     onValueChange={(v) => {
                         const parsed = parseInt(v, 10)
-                        if (parsed === readValue || (readValue === undefined && parsed === parameter.default)) {
-                            // вернулись к исходному — снять правку
+                        if (
+                            parsed === readValue ||
+                            (readValue === undefined && parsed === parameter.default)
+                        ) {
                             clearEditedValue(deviceId, parameter.key)
                         } else {
                             setEditedValue(deviceId, parameter.key, parsed)
@@ -201,7 +145,7 @@ export function ParameterCell({
                         type="button"
                         onClick={() => clearEditedValue(deviceId, parameter.key)}
                         className="text-xs text-muted-foreground hover:text-foreground shrink-0 px-1"
-                        title="Отменить изменение"
+                        title={t('parameter.cancelEdit')}
                     >
                         <X className="h-3 w-3" />
                     </button>
@@ -211,7 +155,53 @@ export function ParameterCell({
     }
 
     // ===========================================================================
-    // РЕДАКТИРОВАНИЕ: ЧИСЛО
+    // DIGITS
+    // ===========================================================================
+
+    if (parameter.valueType === 'digits') {
+        return (
+            <>
+                <div
+                    className={cn(
+                        'group flex items-center justify-between gap-2 px-2 py-1 rounded',
+                        !isReadOnly && 'cursor-pointer hover:bg-accent/50',
+                        state === 'edited' && 'bg-status-warning/10 font-medium',
+                        state === 'default' && 'text-muted-foreground italic'
+                    )}
+                    onClick={() => !isReadOnly && setDigitsEditorOpen(true)}
+                >
+          <span className="font-mono text-sm truncate">
+            {String(displayValue)}
+          </span>
+
+                    {state === 'edited' && (
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation()
+                                clearEditedValue(deviceId, parameter.key)
+                            }}
+                            className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground shrink-0"
+                            title={t('parameter.cancelEdit')}
+                        >
+                            <X className="h-3 w-3" />
+                        </button>
+                    )}
+                </div>
+
+                <DigitsEditor
+                    open={digitsEditorOpen}
+                    onOpenChange={setDigitsEditorOpen}
+                    deviceId={deviceId}
+                    parameter={parameter}
+                    currentValue={displayValue}
+                />
+            </>
+        )
+    }
+
+    // ===========================================================================
+    // NUMERIC (число)
     // ===========================================================================
 
     function startEdit() {
@@ -229,14 +219,19 @@ export function ParameterCell({
             return
         }
 
-        const error = validateNumeric(parsed, parameter)
-        if (error) {
-            setValidationError(error)
-            return // не закрываем — пусть поправит
+        // Валидация min/max
+        if (parameter.valueType === 'numeric') {
+            if (parsed < parameter.min) {
+                setValidationError(t('parameter.min', { value: parameter.min }))
+                return
+            }
+            if (parsed > parameter.max) {
+                setValidationError(t('parameter.max', { value: parameter.max }))
+                return
+            }
         }
 
         if (parsed === readValue) {
-            // вернулись к прочитанному — снять правку
             clearEditedValue(deviceId, parameter.key)
         } else {
             setEditedValue(deviceId, parameter.key, parsed)
@@ -261,10 +256,6 @@ export function ParameterCell({
         }
     }
 
-    // ===========================================================================
-    // РЕЖИМ РЕДАКТИРОВАНИЯ
-    // ===========================================================================
-
     if (editing) {
         return (
             <div className="relative">
@@ -286,7 +277,7 @@ export function ParameterCell({
                         type="button"
                         onClick={commit}
                         className="text-status-online hover:bg-status-online/10 rounded p-0.5"
-                        title="Применить"
+                        title={t('parameter.apply')}
                     >
                         <Check className="h-3.5 w-3.5" />
                     </button>
@@ -294,7 +285,7 @@ export function ParameterCell({
                         type="button"
                         onClick={cancel}
                         className="text-muted-foreground hover:bg-accent rounded p-0.5"
-                        title="Отменить"
+                        title={t('parameter.cancel')}
                     >
                         <X className="h-3.5 w-3.5" />
                     </button>
@@ -307,10 +298,6 @@ export function ParameterCell({
             </div>
         )
     }
-
-    // ===========================================================================
-    // ОТОБРАЖЕНИЕ
-    // ===========================================================================
 
     const unit = getUnitText(parameter)
 
@@ -325,7 +312,7 @@ export function ParameterCell({
             onClick={startEdit}
             title={
                 state === 'default'
-                    ? `Значение по умолчанию: ${formatValue(parameter.default, parameter)}`
+                    ? t('parameter.default')
                     : undefined
             }
         >
@@ -343,8 +330,8 @@ export function ParameterCell({
                         e.stopPropagation()
                         clearEditedValue(deviceId, parameter.key)
                     }}
-                    className="opacity-0 group-hover:opacity-100 text-xs text-muted-foreground hover:text-foreground shrink-0"
-                    title="Отменить изменение"
+                    className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground shrink-0"
+                    title={t('parameter.cancelEdit')}
                 >
                     <X className="h-3 w-3" />
                 </button>

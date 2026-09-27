@@ -13,7 +13,10 @@ interface ParameterToolbarProps {
     section: SectionName
 }
 
-export function ParameterToolbar({ deviceId, section }: ParameterToolbarProps) {
+export function ParameterToolbar({
+                                     deviceId,
+                                     section,
+                                 }: ParameterToolbarProps) {
     const { t } = useTranslation()
     const editedValues = useProjectStore((s) => s.editedValues[deviceId] ?? {})
     const clearAllEditedValues = useProjectStore((s) => s.clearAllEditedValues)
@@ -43,7 +46,8 @@ export function ParameterToolbar({ deviceId, section }: ParameterToolbarProps) {
                 onClick={() => void write()}
                 disabled={writing || editedCount === 0}
                 className={cn(
-                    editedCount > 0 && 'bg-status-warning hover:bg-status-warning/90 text-background'
+                    editedCount > 0 &&
+                    'bg-status-warning hover:bg-status-warning/90 text-background'
                 )}
             >
                 {writing ? (
@@ -61,10 +65,10 @@ export function ParameterToolbar({ deviceId, section }: ParameterToolbarProps) {
                     variant="ghost"
                     size="sm"
                     onClick={() => clearAllEditedValues(deviceId)}
-                    title="Отменить все изменения"
+                    title={t('parameter.cancelAll')}
                 >
                     <X className="h-3.5 w-3.5" />
-                    Отменить
+                    {t('parameter.cancel')}
                 </Button>
             )}
         </div>

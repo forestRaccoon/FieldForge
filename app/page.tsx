@@ -1,11 +1,12 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Plus, FolderOpen, Trash2, RefreshCw } from 'lucide-react'
+import { Plus, FolderOpen, Trash2, RefreshCw, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, ApiClientError } from '@lib/api'
 import { useTranslation } from '@/messages'
+import { useErrorMessage } from '@lib/hooks'
 import { Button } from '@components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@components/ui/card'
 import { AppShell } from '@components/layout/AppShell'
@@ -24,21 +25,32 @@ interface ProjectListResponse {
     errors: unknown[]
 }
 
+interface ImportResult {
+    projectFileName: string
+    projectOverwritten: boolean
+    importedProfiles: string[]
+    skippedProfiles: string[]
+}
+
 // =============================================================================
 // СТРАНИЦА
 // =============================================================================
 
 export default function ProjectsPage() {
     const { t } = useTranslation()
+    const translateError = useErrorMessage()
     const router = useRouter()
 
     const [projects, setProjects] = useState<ProjectListItem[]>([])
     const [loading, setLoading] = useState(true)
+    const [importing, setImporting] = useState(false)
     const [newDialogOpen, setNewDialogOpen] = useState(false)
 
-    // =============================================================================
+    const fileInputRef = useRef<HTMLInputElement>(null)
+
+    // ===========================================================================
     // ЗАГРУЗКА
-    // =============================================================================
+    // ===========================================================================
 
     async function loadProjects() {
         setLoading(true)
@@ -46,8 +58,7 @@ export default function ProjectsPage() {
             const data = await api.get<ProjectListResponse>('/api/projects')
             setProjects(data.projects)
         } catch (e) {
-            const message = e instanceof ApiClientError ? e.message : 'Не удалось загрузить проекты'
-            toast.error(message)
+            toast.error(translateError(e))
         } finally {
             setLoading(false)
         }
@@ -55,11 +66,12 @@ export default function ProjectsPage() {
 
     useEffect(() => {
         void loadProjects()
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
 
-    // =============================================================================
+    // ===========================================================================
     // ДЕЙСТВИЯ
-    // =============================================================================
+    // ===========================================================================
 
     function openProject(fileName: string) {
         router.push(`/projects/${encodeURIComponent(fileName)}`)
@@ -73,17 +85,51 @@ export default function ProjectsPage() {
 
         try {
             await api.delete(`/api/projects/${encodeURIComponent(fileName)}`)
-            toast.success(`Проект «${fileName}» удалён`)
+            toast.success(t('project.deleted', { name: fileName }))
             void loadProjects()
         } catch (e) {
-            const message = e instanceof ApiClientError ? e.message : 'Ошибка удаления'
-            toast.error(message)
+            toast.error(translateError(e))
         }
     }
 
-    // =============================================================================
+    // ===========================================================================
+    // ИМПОРТ ПАКЕТА
+    // ===========================================================================
+
+    async function handleImportPackage(e: React.ChangeEvent<HTMLInputElement>) {
+        const file = e.target.files?.[0]
+        if (!file) return
+
+        setImporting(true)
+        try {
+            const text = await file.text()
+            const packageData = JSON.parse(text)
+
+            const result = await api.post<ImportResult>(
+                '/api/projects/import',
+                packageData
+            )
+
+            toast.success(
+                t('project.imported', {
+                    name: result.projectFileName,
+                    count: result.importedProfiles.length,
+                })
+            )
+
+            void loadProjects()
+            openProject(result.projectFileName)
+        } catch (e) {
+            toast.error(translateError(e))
+        } finally {
+            setImporting(false)
+            if (fileInputRef.current) fileInputRef.current.value = ''
+        }
+    }
+
+    // ===========================================================================
     // РЕНДЕР
-    // =============================================================================
+    // ===========================================================================
 
     return (
         <AppShell>
@@ -97,8 +143,18 @@ export default function ProjectsPage() {
                             size="icon"
                             onClick={() => void loadProjects()}
                             disabled={loading}
+                            title={t('common.refresh')}
                         >
                             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+                        </Button>
+
+                        <Button
+                            variant="outline"
+                            onClick={() => fileInputRef.current?.click()}
+                            disabled={importing}
+                        >
+                            <Upload className="h-4 w-4" />
+                            {t('projects.import')}
                         </Button>
 
                         <Button onClick={() => setNewDialogOpen(true)}>
@@ -107,6 +163,14 @@ export default function ProjectsPage() {
                         </Button>
                     </div>
                 </div>
+
+                <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleImportPackage}
+                    className="hidden"
+                />
 
                 {loading && projects.length === 0 ? (
                     <div className="text-center py-16 text-muted-foreground">
@@ -141,6 +205,7 @@ export default function ProjectsPage() {
                                         variant="ghost"
                                         size="icon"
                                         onClick={() => void deleteProject(project.fileName)}
+                                        title={t('common.delete')}
                                     >
                                         <Trash2 className="h-4 w-4 text-destructive" />
                                     </Button>

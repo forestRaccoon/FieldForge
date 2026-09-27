@@ -259,6 +259,20 @@ export const ru = {
 
     'device.name': 'Имя',
     'device.profile': 'Профиль',
+
+    // Импорт/экспорт проектов
+    'projects.import': 'Импортировать',
+    'projects.importing': 'Импорт...',
+    'project.export': 'Экспортировать',
+    'project.exportHint': 'Скачать проект вместе со всеми используемыми профилями',
+    'project.imported': 'Проект «{name}» импортирован (профилей: {count})',
+    'project.importError': 'Ошибка импорта проекта',
+
+    'catalog.modelsCount': 'моделей',
+    'catalog.versionsCount': 'версий',
+    'catalog.backToVendors': 'К списку вендоров',
+    'catalog.deleted': 'Профиль {key} удалён',
+    'catalog.exported': 'Профиль экспортирован',
 } as const
 
 export type TranslationKey = keyof typeof ru

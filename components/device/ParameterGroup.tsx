@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { ProfileGroup, ProfileParameter } from '@core/models'
+import { useTranslation } from '@/messages'
 import { cn } from '@lib/utils'
 import { ParameterRow } from './ParameterRow'
 
@@ -10,7 +11,6 @@ interface ParameterGroupProps {
     deviceId: string
     group: ProfileGroup
     parameters: ProfileParameter[]
-    /** Сколько параметров в группе изменено (для индикатора). */
     editedCount: number
 }
 
@@ -20,6 +20,7 @@ export function ParameterGroup({
                                    parameters,
                                    editedCount,
                                }: ParameterGroupProps) {
+    const { t, locale } = useTranslation()
     const [expanded, setExpanded] = useState(true)
 
     return (
@@ -36,7 +37,7 @@ export function ParameterGroup({
                     )}
                 />
 
-                <span className="font-medium text-sm">{group.name.ru}</span>
+                <span className="font-medium text-sm">{group.name[locale]}</span>
 
                 <span className="text-xs text-muted-foreground">
           ({parameters.length})
@@ -44,7 +45,7 @@ export function ParameterGroup({
 
                 {editedCount > 0 && (
                     <span className="ml-auto text-xs px-1.5 py-0.5 rounded bg-status-warning/20 text-status-warning">
-            {editedCount} изм.
+            {t('parameter.shortModified', { count: editedCount })}
           </span>
                 )}
             </button>

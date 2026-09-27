@@ -6,6 +6,7 @@ import {
 import { ZodError } from 'zod'
 import { profileRegistry, type ProfileConflict } from './ProfileRegistry'
 import { createLogger } from '@core/utils/logger'
+import { ensureVendorMeta } from './VendorMeta'
 
 const log = createLogger('ProfileImporter')
 
@@ -172,6 +173,8 @@ export async function importProfile(
     // 4. Сохраняем
     try {
         await profileRegistry.save(profile)
+        const vendorCode = profile.code.split('.')[0]
+        await ensureVendorMeta(vendorCode, profile.vendor)
     } catch (e) {
         log.error('Ошибка сохранения профиля', e)
         return {

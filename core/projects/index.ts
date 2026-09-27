@@ -22,3 +22,9 @@ export {
     type LoadProjectResult,
     type LoadProjectError,
 } from './ProjectService'
+
+// ProjectPackager — упаковка и распаковка пакетов проекта
+export {
+    packProject,
+    unpackProject,
+} from './ProjectPackager'

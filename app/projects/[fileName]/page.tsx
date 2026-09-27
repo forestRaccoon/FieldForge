@@ -2,12 +2,12 @@
 
 import { use, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Save, ArrowLeft, Loader2 } from 'lucide-react'
+import { Save, ArrowLeft, Loader2, Download } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, ApiClientError } from '@lib/api'
+import { api } from '@lib/api'
 import { useProjectStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
-import { useDeviceStatusStream } from '@lib/hooks'
+import { useDeviceStatusStream, useErrorMessage } from '@lib/hooks'
 import { AppShell } from '@components/layout/AppShell'
 import { ProjectTree } from '@components/project/ProjectTree'
 import { EnvironmentPanel } from '@components/project/EnvironmentPanel'
@@ -46,6 +46,7 @@ export default function ProjectPage({
 
     const router = useRouter()
     const { t } = useTranslation()
+    const translateError = useErrorMessage()
 
     // Стор
     const project = useProjectStore((s) => s.project)
@@ -62,7 +63,6 @@ export default function ProjectPage({
     const [scanOpen, setScanOpen] = useState(false)
 
     // SSE-подписка на статусы устройств.
-    // Хук сам проверит fileName и не будет активен, если проект закрыт.
     useDeviceStatusStream()
 
     // ===========================================================================
@@ -75,7 +75,6 @@ export default function ProjectPage({
         void (async () => {
             setLoading(true)
             try {
-                // 1. Загружаем проект с резолвом профилей
                 const resolved = await api.get<ResolvedProject>(
                     `/api/projects/${encodeURIComponent(decoded)}`
                 )
@@ -84,7 +83,6 @@ export default function ProjectPage({
 
                 setProject(decoded, resolved.project, resolved.profiles)
 
-                // 2. Открываем сессию (соединение с оборудованием)
                 try {
                     const openResult = await api.post<OpenResult>(
                         `/api/projects/${encodeURIComponent(decoded)}/open`
@@ -99,19 +97,13 @@ export default function ProjectPage({
                 } catch (e) {
                     if (cancelled) return
 
-                    // Не критично — работаем в оффлайн-режиме
                     setConnectionState('error', null)
-                    toast.warning('Не удалось подключиться к оборудованию')
+                    toast.warning(t('connection.failed'))
                 }
             } catch (e) {
                 if (cancelled) return
 
-                const message =
-                    e instanceof ApiClientError
-                        ? e.message
-                        : 'Не удалось загрузить проект'
-
-                toast.error(message)
+                toast.error(translateError(e))
                 router.push('/')
             } finally {
                 if (!cancelled) setLoading(false)
@@ -121,14 +113,21 @@ export default function ProjectPage({
         return () => {
             cancelled = true
 
-            // Закрываем сессию при уходе со страницы
             void api
                 .post(`/api/projects/${encodeURIComponent(decoded)}/close`)
                 .catch(() => {})
 
             clearProject()
         }
-    }, [decoded, router, setProject, setConnectionState, clearProject])
+    }, [
+        decoded,
+        router,
+        setProject,
+        setConnectionState,
+        clearProject,
+        t,
+        translateError,
+    ])
 
     // ===========================================================================
     // СОХРАНЕНИЕ
@@ -145,19 +144,26 @@ export default function ProjectPage({
             )
 
             markClean()
-            toast.success('Проект сохранён')
+            toast.success(t('project.saved'))
 
-            // Если имя файла изменилось (проект переименовали) — перейти на новый URL
             if (result.fileName !== decoded) {
                 router.replace(`/projects/${encodeURIComponent(result.fileName)}`)
             }
         } catch (e) {
-            const message =
-                e instanceof ApiClientError ? e.message : 'Ошибка сохранения'
-            toast.error(message)
+            toast.error(translateError(e))
         } finally {
             setSaving(false)
         }
+    }
+
+    // ===========================================================================
+    // ЭКСПОРТ
+    // ===========================================================================
+
+    function handleExport() {
+        // Просто скачиваем файл через навигацию браузера.
+        // Сервер отдаёт Content-Disposition: attachment — браузер сам сохранит.
+        window.location.href = `/api/projects/${encodeURIComponent(decoded)}/export`
     }
 
     // ===========================================================================
@@ -191,7 +197,7 @@ export default function ProjectPage({
                             variant="ghost"
                             size="icon"
                             onClick={() => router.push('/')}
-                            title="К списку проектов"
+                            title={t('project.list')}
                         >
                             <ArrowLeft className="h-4 w-4" />
                         </Button>
@@ -208,31 +214,39 @@ export default function ProjectPage({
                         </div>
                     </div>
 
-                    <Button
-                        onClick={() => void handleSave()}
-                        disabled={saving || !hasUnsavedChanges}
-                    >
-                        {saving ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                            <Save className="h-4 w-4" />
-                        )}
-                        {saving ? 'Сохранение...' : t('project.save')}
-                    </Button>
+                    <div className="flex items-center gap-2">
+                        <Button
+                            variant="outline"
+                            onClick={handleExport}
+                            title={t('project.exportHint')}
+                        >
+                            <Download className="h-4 w-4" />
+                            {t('project.export')}
+                        </Button>
+
+                        <Button
+                            onClick={() => void handleSave()}
+                            disabled={saving || !hasUnsavedChanges}
+                        >
+                            {saving ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                                <Save className="h-4 w-4" />
+                            )}
+                            {saving ? t('project.saving') : t('project.save')}
+                        </Button>
+                    </div>
                 </div>
 
                 {/* Три колонки */}
                 <div className="flex flex-1 overflow-hidden">
-                    {/* Левая колонка: окружение + дерево устройств */}
                     <aside className="w-72 border-r flex flex-col shrink-0">
                         <EnvironmentPanel onScan={() => setScanOpen(true)} />
-
                         <div className="flex-1 overflow-auto py-2">
                             <ProjectTree />
                         </div>
                     </aside>
 
-                    {/* Центральная колонка: параметры выбранного устройства */}
                     <div className="flex-1 overflow-hidden">
                         {selectedId ? (
                             <ParameterTable deviceId={selectedId} />
@@ -243,7 +257,6 @@ export default function ProjectPage({
                         )}
                     </div>
 
-                    {/* Правая колонка: свойства выбранного устройства */}
                     {selectedId && (
                         <aside className="w-80 border-l overflow-auto shrink-0">
                             <DeviceProperties />
@@ -252,7 +265,6 @@ export default function ProjectPage({
                 </div>
             </div>
 
-            {/* Модалка сканирования */}
             <ScanDialog open={scanOpen} onOpenChange={setScanOpen} />
         </AppShell>
     )

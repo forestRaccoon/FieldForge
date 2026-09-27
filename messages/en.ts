@@ -261,4 +261,18 @@ export const en: Record<TranslationKey, string> = {
 
     'device.name': 'Name',
     'device.profile': 'Profile',
+
+    // Project import/export
+    'projects.import': 'Import',
+    'projects.importing': 'Importing...',
+    'project.export': 'Export',
+    'project.exportHint': 'Download project with all used profiles',
+    'project.imported': 'Project "{name}" imported (profiles: {count})',
+    'project.importError': 'Project import error',
+
+    'catalog.modelsCount': 'models',
+    'catalog.versionsCount': 'versions',
+    'catalog.backToVendors': 'Back to vendors',
+    'catalog.deleted': 'Profile {key} deleted',
+    'catalog.exported': 'Profile exported',
 }

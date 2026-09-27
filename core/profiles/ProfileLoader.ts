@@ -45,6 +45,7 @@ export interface LoadAllProfilesResult {
  *
  * Структура каталога:
  *   data/profiles/<vendor>/<model>@<version>.json
+ *   data/profiles/<vendor>/_vendor.json      ← служебный файл, игнорируется
  *
  * Для каждого файла:
  *   1. Читает содержимое
@@ -67,8 +68,25 @@ export async function loadAllProfiles(): Promise<LoadAllProfilesResult> {
     }
 
     // Читаем список вендоров (подпапки первого уровня)
-    const vendorEntries = await fs.readdir(profilesDir, { withFileTypes: true })
-    const vendors = vendorEntries.filter((e) => e.isDirectory()).map((e) => e.name)
+    // Читаем список вендоров (подпапки первого уровня)
+    let vendorEntries: Array<{ name: string | Buffer; isDirectory(): boolean }>
+    try {
+        const raw = await fs.readdir(profilesDir, { withFileTypes: true })
+        vendorEntries = raw.map((e) => ({
+            name: String(e.name),
+            isDirectory: () => e.isDirectory(),
+        }))
+    } catch (e) {
+        errors.push({
+            filePath: profilesDir,
+            message: `Не удалось прочитать каталог профилей: ${(e as Error).message}`,
+        })
+        return { profiles, errors }
+    }
+
+    const vendors: string[] = vendorEntries
+        .filter((e) => e.isDirectory())
+        .map((e) => String(e.name))
 
     for (const vendor of vendors) {
         const vendorDir = getVendorDir(vendor)
@@ -86,6 +104,8 @@ export async function loadAllProfiles(): Promise<LoadAllProfilesResult> {
 
         for (const file of files) {
             if (!file.endsWith('.json')) continue
+            // Пропускаем служебные файлы вендора (_vendor.json и прочие с подчёркиванием)
+            if (file.startsWith('_')) continue
 
             const filePath = path.join(vendorDir, file)
             const result = await loadProfileFile(filePath, vendor)
@@ -162,7 +182,6 @@ async function loadProfileFile(
     const profile = parseResult.data
 
     // 4. Проверяем, что code@version соответствует расположению файла
-//    expectedFileName — без .json, expectedFileNameFromCode — тоже без .json
     const expectedFileName = path.basename(filePath, '.json')
 
     const codeParts = profile.code.split('.')
@@ -260,7 +279,10 @@ export async function saveProfile(profile: Profile): Promise<void> {
  * Удаляет профиль из каталога.
  * Возвращает true, если файл был удалён, false — если его не было.
  */
-export async function deleteProfile(code: string, version: string): Promise<boolean> {
+export async function deleteProfile(
+    code: string,
+    version: string
+): Promise<boolean> {
     const filePath = getProfileFilePath(code, version)
 
     if (!(await pathExists(filePath))) {
@@ -276,7 +298,10 @@ export async function deleteProfile(code: string, version: string): Promise<bool
 // ПРОВЕРКА СУЩЕСТВОВАНИЯ
 // =============================================================================
 
-export async function profileExists(code: string, version: string): Promise<boolean> {
+export async function profileExists(
+    code: string,
+    version: string
+): Promise<boolean> {
     const filePath = getProfileFilePath(code, version)
     return pathExists(filePath)
 }
@@ -297,7 +322,9 @@ async function pathExists(filePath: string): Promise<boolean> {
 /**
  * Преобразует ZodError в структурированный список для отображения в UI.
  */
-function formatZodError(error: ZodError): Array<{ path: string; message: string }> {
+function formatZodError(
+    error: ZodError
+): Array<{ path: string; message: string }> {
     return error.issues.map((issue) => ({
         path: issue.path.join('.'),
         message: issue.message,
