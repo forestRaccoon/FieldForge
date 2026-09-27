@@ -1,0 +1,264 @@
+export const ru = {
+    // =============================================================================
+    // Общее
+    // =============================================================================
+    'app.name': 'FieldForge',
+    'app.loading': 'Загрузка...',
+    'common.save': 'Сохранить',
+    'common.cancel': 'Отмена',
+    'common.delete': 'Удалить',
+    'common.confirm': 'Подтвердить',
+    'common.close': 'Закрыть',
+    'common.back': 'Назад',
+    'common.yes': 'Да',
+    'common.no': 'Нет',
+    'common.error': 'Ошибка',
+    'common.success': 'Успешно',
+    'common.refresh': 'Обновить',
+    'common.change': 'Изменить',
+    'common.assign': 'Назначить',
+    'common.retry': 'Попробовать снова',
+    'common.loading': 'Загрузка...',
+
+    // =============================================================================
+    // Список проектов
+    // =============================================================================
+    'projects.title': 'Проекты',
+    'projects.empty': 'Проектов пока нет',
+    'projects.new': 'Новый проект',
+    'projects.open': 'Открыть',
+    'projects.delete.confirm': 'Удалить проект «{name}»?',
+
+    // =============================================================================
+    // Проект
+    // =============================================================================
+    'project.name': 'Имя проекта',
+    'project.connection': 'Подключение',
+    'project.save': 'Сохранить проект',
+    'project.saving': 'Сохранение...',
+    'project.unsavedChanges': 'Есть несохранённые изменения',
+    'project.list': 'К списку проектов',
+    'project.created': 'Проект «{name}» создан',
+    'project.deleted': 'Проект «{name}» удалён',
+    'project.saved': 'Проект сохранён',
+    'project.devicesEmpty': 'Устройств нет',
+    'project.disabledDevices': 'Отключено',
+    'project.scan.rtu': 'Сканировать шину',
+    'project.scan.tcp': 'Сканировать сеть',
+
+    // =============================================================================
+    // Создание проекта
+    // =============================================================================
+    'newProject.title': 'Новый проект',
+    'newProject.description': 'Укажите имя проекта и настройте подключение к оборудованию',
+    'newProject.namePlaceholder': 'Насосная станция, цех 1',
+    'newProject.connectionType': 'Тип подключения',
+    'newProject.connectionType.rtu': 'RTU (COM-порт)',
+    'newProject.connectionType.tcp': 'TCP (сеть)',
+    'newProject.comPort': 'COM-порт',
+    'newProject.noComPorts': 'COM-порты не обнаружены',
+    'newProject.noInterfaces': 'Сетевые интерфейсы не обнаружены',
+    'newProject.baudRate': 'Скорость',
+    'newProject.baudRate.unit': '{rate} бод',
+    'newProject.networkInterface': 'Сетевой интерфейс',
+    'newProject.create': 'Создать',
+    'newProject.creating': 'Создание...',
+    'newProject.nameRequired': 'Введите имя проекта',
+    'newProject.loadInterfacesError': 'Не удалось получить список портов и интерфейсов',
+    'newProject.createError': 'Ошибка создания',
+
+    // =============================================================================
+    // Каталог профилей
+    // =============================================================================
+    'catalog.title': 'Каталог устройств',
+    'catalog.empty': 'Профили не загружены',
+    'catalog.import': 'Импортировать',
+    'catalog.export': 'Экспортировать',
+    'catalog.delete.confirm': 'Удалить профиль «{key}»?',
+    'catalog.version.one': 'версия',
+    'catalog.version.few': 'версии',
+    'catalog.version.many': 'версий',
+    'catalog.loadError': 'Не удалось загрузить профиль',
+
+    // =============================================================================
+    // Импорт профиля
+    // =============================================================================
+    'import.title': 'Импорт профиля',
+    'import.description': 'Выберите JSON-файл профиля или вставьте содержимое вручную',
+    'import.chooseFile': 'Выбрать файл',
+    'import.or': 'или',
+    'import.pastePlaceholder': 'Вставьте сюда JSON профиля...',
+    'import.continue': 'Продолжить',
+    'import.ready': 'готов к импорту',
+    'import.importing': 'Импорт...',
+    'import.exists': 'Профиль уже существует',
+    'import.cantImport': 'Профиль не может быть импортирован из-за конфликтов',
+    'import.overwrite': 'Перезаписать',
+    'import.import': 'Импортировать',
+    'import.back': 'Назад',
+    'import.pasteError': 'Вставьте JSON профиля',
+    'import.readError': 'Не удалось прочитать файл',
+    'import.imported': 'Профиль {key} импортирован',
+    'import.overwritten': 'Профиль {key} перезаписан',
+
+    // =============================================================================
+    // Настройки
+    // =============================================================================
+    'settings.title': 'Настройки',
+    'settings.language': 'Язык интерфейса',
+    'settings.about': 'О программе',
+    'settings.version': 'Версия {version}',
+    'settings.description': 'конфигуратор Modbus-устройств',
+
+    // =============================================================================
+    // Окружение
+    // =============================================================================
+    'environment.title': 'Параметры подключения',
+    'environment.rtuHint': 'Настройки COM-порта для связи с устройствами на шине',
+    'environment.tcpHint': 'Настройки сетевого окружения для сканирования',
+    'environment.port': 'COM-порт',
+    'environment.baudRate': 'Скорость',
+    'environment.baudRate.unit': '{rate} бод',
+    'environment.dataBits': 'Биты данных',
+    'environment.parity': 'Чётность',
+    'environment.parity.none': 'Нет',
+    'environment.parity.even': 'Чётная',
+    'environment.parity.odd': 'Нечётная',
+    'environment.stopBits': 'Стоп-биты',
+    'environment.timeout': 'Таймаут, мс',
+    'environment.retries': 'Повторы',
+    'environment.interFrameDelay': 'Межкадровая пауза, мс',
+    'environment.interFrameDelayHint': 'Дополнительная пауза между запросами. Оставьте 0, если не уверены.',
+    'environment.interface': 'Сетевой интерфейс',
+    'environment.network': 'Подсеть',
+    'environment.networkHint': 'Формат CIDR. Сканирование пройдёт по всем адресам подсети.',
+    'environment.modbusPort': 'Порт Modbus',
+    'environment.unitId': 'Unit ID',
+    'environment.concurrency': 'Параллельно IP',
+    'environment.updated': 'Параметры окружения обновлены. Не забудьте сохранить проект.',
+
+    // =============================================================================
+    // Интерфейсы
+    // =============================================================================
+    'interface.notConfigured': 'не настроен',
+    'interface.virtual': 'виртуальный',
+
+    // =============================================================================
+    // Соединение
+    // =============================================================================
+    'connection.connect': 'Подключить',
+    'connection.disconnect': 'Отключить',
+    'connection.changeSettings': 'Изменить параметры подключения',
+    'connection.established': 'Соединение установлено',
+    'connection.closed': 'Соединение закрыто',
+    'connection.failed': 'Не удалось подключиться к оборудованию',
+
+    // =============================================================================
+    // Устройство
+    // =============================================================================
+    'device.read': 'Прочитать',
+    'device.write': 'Записать',
+    'device.readAll': 'Прочитать всё',
+    'device.writeChanges': 'Записать изменения ({count})',
+    'device.unknown': 'Unknown',
+    'device.assignProfile': 'Назначить профиль',
+    'device.properties': 'Свойства',
+    'device.delete.confirm': 'Удалить устройство «{name}»?',
+    'device.enabled': 'Включено',
+    'device.address': 'Адрес',
+    'device.profileNotAssigned': 'Профиль не назначен',
+    'device.changeProfile': 'Сменить профиль',
+    'device.byteOrder': 'Порядок байт',
+    'device.deleteDevice': 'Удалить устройство',
+    'device.notIdentified': 'Устройство не опознано',
+    'device.assignProfileHint': 'Назначьте профиль в панели справа',
+    'device.selectHint': 'Выберите устройство слева',
+    'device.profileNotFound': 'Профиль не найден в каталоге',
+    'device.addedCount': 'Добавлено устройств: {count}',
+    'device.noNewDevices': 'Новых устройств не найдено',
+    'device.addToProject': 'Добавить в проект ({count})',
+    'device.readError': 'Ошибка чтения',
+    'device.writeError': 'Ошибка записи',
+    'device.loadError': 'Не удалось загрузить проект',
+    'device.saveError': 'Ошибка сохранения',
+
+    // =============================================================================
+    // Параметры
+    // =============================================================================
+    'parameter.configuration': 'Конфигурация',
+    'parameter.monitoring': 'Мониторинг',
+    'parameter.communication': 'Связь',
+    'parameter.default': 'Значение по умолчанию',
+    'parameter.notRead': 'Не прочитано',
+    'parameter.modified': 'Изменено',
+    'parameter.cancelEdit': 'Отменить изменение',
+    'parameter.apply': 'Применить',
+    'parameter.cancel': 'Отменить',
+    'parameter.cancelAll': 'Отменить все изменения',
+    'parameter.min': 'Минимум: {value}',
+    'parameter.max': 'Максимум: {value}',
+    'parameter.shortModified': '{count} изм.',
+
+    // =============================================================================
+    // Профиль
+    // =============================================================================
+    'profile.assign': 'Назначить профиль',
+    'profile.search': 'Поиск по вендору, модели или коду',
+    'profile.catalogEmpty': 'Каталог пуст. Импортируйте профили через раздел «Каталог».',
+    'profile.nothingFound': 'Ничего не найдено',
+    'profile.assigned': 'Профиль назначен: {name}',
+
+    // =============================================================================
+    // Порядок байт
+    // =============================================================================
+    'byteOrder.title': 'Порядок байт',
+    'byteOrder.hint': 'Порядок интерпретации 32-битных значений (real, int32, uint32). Для 16-битных значений применяется только перестановка байт.',
+    'byteOrder.swapBytes': 'Изменить порядок байт внутри регистра',
+    'byteOrder.swapWords': 'Изменить порядок регистров',
+    'byteOrder.current': 'Текущий формат:',
+
+    // =============================================================================
+    // Сканирование
+    // =============================================================================
+    'scan.title': 'Сканирование',
+    'scan.starting': 'Запуск...',
+    'scan.progress': 'Проверено {scanned} из {total}',
+    'scan.found': 'Найдено: {count}',
+    'scan.foundDevice': 'Найдено: {name} ({address})',
+    'scan.cancel': 'Отменить',
+    'scan.done': 'Готово',
+    'scan.cancelled': 'Отменено',
+    'scan.connectionLost': 'Соединение потеряно',
+    'scan.startError': 'Ошибка запуска',
+
+    // =============================================================================
+    // Разряды
+    // =============================================================================
+    'digits.description': 'Каждый разряд настраивается отдельно. Итоговое значение:',
+    'digits.position': 'разряд {position} (×10^{power})',
+
+    // =============================================================================
+    // Ошибки
+    // =============================================================================
+    'error.connection': 'Ошибка соединения',
+    'error.sessionNotOpen': 'Проект не открыт',
+    'error.timeout': 'Таймаут ответа',
+    'error.profileNotFound': 'Профиль не найден',
+    'error.missingProfiles': 'В каталоге отсутствуют профили: {list}',
+    'error.readError': 'Ошибка чтения данных',
+    'error.writeError': 'Ошибка записи данных',
+    'error.invalidResponse': 'Сервер вернул некорректный ответ',
+    'error.unknown': 'Неизвестная ошибка',
+
+    // =============================================================================
+    // Тосты
+    // =============================================================================
+    'toast.readWithErrors': 'Прочитано с ошибками: {count} параметров не ответили',
+    'toast.writtenCount': 'Записано параметров: {count}',
+    'toast.writeFailed': 'Не удалось записать: {list}',
+
+    'device.name': 'Имя',
+    'device.profile': 'Профиль',
+} as const
+
+export type TranslationKey = keyof typeof ru
