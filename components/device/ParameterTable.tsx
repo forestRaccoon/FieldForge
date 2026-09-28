@@ -10,6 +10,17 @@ import { ParameterGroup } from './ParameterGroup'
 import type { SectionName } from '@core/device'
 
 // =============================================================================
+// КОНСТАНТЫ
+// =============================================================================
+
+/**
+ * Стабильная ссылка на пустой объект.
+ * Нужна, чтобы селектор Zustand не возвращал новый {} при каждом вызове —
+ * иначе получаем бесконечный цикл ререндеров.
+ */
+const EMPTY_EDITED_VALUES: Record<string, number> = {}
+
+// =============================================================================
 // ТИПЫ
 // =============================================================================
 
@@ -30,7 +41,9 @@ export function ParameterTable({ deviceId }: ParameterTableProps) {
     const profiles = useProjectStore((s) => s.profiles)
     const activeSection = useProjectStore((s) => s.activeSection)
     const setActiveSection = useProjectStore((s) => s.setActiveSection)
-    const editedValues = useProjectStore((s) => s.editedValues[deviceId] ?? {})
+    const editedValues = useProjectStore(
+        (s) => s.editedValues[deviceId] ?? EMPTY_EDITED_VALUES
+    )
 
     const profile: Profile | null =
         device?.status === 'identified'

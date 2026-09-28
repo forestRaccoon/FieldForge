@@ -7,6 +7,10 @@ import { useProjectStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
 import { cn } from '@lib/utils'
 
+// =============================================================================
+// ИНДИКАТОР СТАТУСА
+// =============================================================================
+
 function StatusDot({
                        connection,
                        run,
@@ -28,9 +32,16 @@ function StatusDot({
     return <Circle className="h-3 w-3 text-status-unknown" />
 }
 
+// =============================================================================
+// ЭЛЕМЕНТ ДЕРЕВА
+// =============================================================================
+
 function DeviceItem({ device }: { device: ProjectDevice }) {
     const selectedId = useProjectStore((s) => s.selectedDeviceId)
     const selectDevice = useProjectStore((s) => s.selectDevice)
+
+    // Селектор возвращает либо ссылку на объект из стора, либо undefined.
+    // Ссылка стабильна, пока стор не обновится — ререндеры не зацикливаются.
     const runtime = useProjectStore((s) => s.deviceRuntime[device.id])
 
     const isSelected = selectedId === device.id
@@ -65,6 +76,10 @@ function DeviceItem({ device }: { device: ProjectDevice }) {
         </button>
     )
 }
+
+// =============================================================================
+// ДЕРЕВО
+// =============================================================================
 
 export function ProjectTree() {
     const { t } = useTranslation()

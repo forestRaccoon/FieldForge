@@ -1,4 +1,4 @@
-import { ITransport, TcpTransport } from '@core/transport'
+import { TcpTransport } from '@core/transport'
 import { ModbusClient } from '@core/modbus'
 import { identifyDevice, type IdentificationResult } from './DeviceIdentifier'
 import { createLogger } from '@core/utils/logger'
@@ -18,7 +18,7 @@ export interface TcpScanOptions {
     unitId?: number
     /** Таймаут одного запроса, мс. По умолчанию 500. */
     timeout?: number
-    /** Сколько IP проверять параллельно. По умолчанию 50. */
+    /** Сколько IP проверять параллельно. По умолчанию 20. */
     concurrency?: number
 }
 
@@ -54,7 +54,7 @@ export class TcpScanner {
             port: options.port ?? 502,
             unitId: options.unitId ?? 1,
             timeout: options.timeout ?? 500,
-            concurrency: options.concurrency ?? 50,
+            concurrency: options.concurrency ?? 20,
         }
     }
 
@@ -65,11 +65,14 @@ export class TcpScanner {
     /**
      * Сканирование TCP-подсети.
      *
-     * Алгоритм:
-     *   1. Разворачиваем CIDR в список IP-адресов
-     *   2. Идём по ним с ограничением concurrency (по умолчанию 50 параллельно)
-     *   3. Для каждого IP: подключаемся, шлём ping-запрос
-     *   4. Если ответил — идентифицируем
+     * Счётчики:
+     *   - total    — фиксированный: длина списка IP в подсети
+     *   - scanned  — увеличивается один раз при завершении проверки IP
+     *   - found    — увеличивается при обнаружении устройства
+     *
+     * Прогресс отправляется дважды на каждый IP:
+     *   - перед проверкой (для показа текущего IP в UI)
+     *   - после проверки (для инкремента scanned)
      */
     async scan(callbacks: TcpScanCallbacks = {}): Promise<ScannedTcpDevice[]> {
         this.cancelled = false
@@ -77,21 +80,55 @@ export class TcpScanner {
         const ips = expandCidr(this.options.network)
         const total = ips.length
         const found: ScannedTcpDevice[] = []
+
+        log.info(
+            `Начало сканирования TCP: ${this.options.network} (${total} адресов), concurrency ${this.options.concurrency}`
+        )
+
+        // Общий счётчик проверенных IP
         let scanned = 0
 
-        log.info(`Начало сканирования TCP: ${this.options.network} (${total} адресов)`)
-
-        // Пул воркеров: обрабатываем по concurrency IP за раз
+        // Общая очередь — все воркеры берут из неё IP
         const queue = [...ips]
-        const workers: Promise<void>[] = []
 
-        for (let i = 0; i < this.options.concurrency; i++) {
-            workers.push(this.worker(queue, callbacks, () => {
+        const worker = async (): Promise<void> => {
+            while (queue.length > 0 && !this.cancelled) {
+                const ip = queue.shift()
+                if (!ip) break
+
+                // Сразу показываем, какой IP сейчас в работе
+                callbacks.onProgress?.({
+                    total,
+                    scanned,
+                    found: found.length,
+                    currentIp: ip,
+                })
+
+                const device = await this.checkIp(ip)
+
+                if (device) {
+                    found.push(device)
+                    callbacks.onFound?.(device)
+                }
+
+                // Один инкремент на IP
                 scanned++
-                return { total, scanned, found: found.length }
-            }, (d) => {
-                found.push(d)
-            }))
+
+                // Отчёт о завершении проверки
+                callbacks.onProgress?.({
+                    total,
+                    scanned,
+                    found: found.length,
+                    currentIp: ip,
+                })
+            }
+        }
+
+        // Запускаем пул воркеров
+        const workers: Promise<void>[] = []
+        const workerCount = Math.min(this.options.concurrency, ips.length)
+        for (let i = 0; i < workerCount; i++) {
+            workers.push(worker())
         }
 
         await Promise.all(workers)
@@ -101,87 +138,92 @@ export class TcpScanner {
     }
 
     /**
-     * Воркер: берёт IP из очереди, проверяет, повторяет до опустошения очереди.
-     */
-    private async worker(
-        queue: string[],
-        callbacks: TcpScanCallbacks,
-        onScanned: () => { total: number; scanned: number; found: number },
-        onFound: (device: ScannedTcpDevice) => void
-    ): Promise<void> {
-        while (queue.length > 0 && !this.cancelled) {
-            const ip = queue.shift()
-            if (!ip) break
-
-            const device = await this.checkIp(ip)
-
-            if (device) {
-                onFound(device)
-                callbacks.onFound?.(device)
-            }
-
-            const stats = onScanned()
-            callbacks.onProgress?.({
-                ...stats,
-                currentIp: ip,
-            })
-        }
-    }
-
-    /**
      * Проверяет один IP: подключается, шлёт ping, при успехе — идентифицирует.
-     * Возвращает null, если устройства нет или произошла ошибка.
      */
     private async checkIp(ip: string): Promise<ScannedTcpDevice | null> {
         const transport = new TcpTransport({
             host: ip,
             port: this.options.port,
+            connectTimeout: this.options.timeout,
         })
+
+        // ===========================================================================
+        // ШАГ 1: TCP connect
+        // ===========================================================================
+
+        log.debug(`${ip}: начинаю TCP connect (${this.options.timeout} мс)`)
+        const connectStart = Date.now()
 
         try {
             await transport.open()
+            log.debug(`${ip}: TCP connect OK за ${Date.now() - connectStart} мс`)
+        } catch (e) {
+            log.warn(
+                `${ip}: TCP connect FAILED за ${Date.now() - connectStart} мс — ${(e as Error).message}`
+            )
+            return null
+        }
 
-            const client = new ModbusClient(transport, {
-                slaveId: this.options.unitId,
-                timeout: this.options.timeout,
-                retries: 0,
-                protocol: 'tcp',
-            })
+        const client = new ModbusClient(transport, {
+            slaveId: this.options.unitId,
+            timeout: this.options.timeout,
+            retries: 0,
+            protocol: 'tcp',
+        })
 
-            // Ping
-            try {
-                await client.readHoldingRegisters(0, 1)
-            } catch (e) {
-                // Exception — устройство есть, но адрес 0 невалиден
-                if ((e as Error).name === 'ModbusExceptionError') {
-                    // Продолжаем, устройство существует
-                } else {
-                    // Таймаут или другая ошибка — устройства нет
-                    await transport.close()
-                    return null
-                }
+        // ===========================================================================
+        // ШАГ 2: Modbus ping (FC 0x03, читаем 1 holding-регистр по адресу 0)
+        // ===========================================================================
+
+        log.debug(`${ip}: отправляю Modbus ping (FC 0x03, unitId=${this.options.unitId})`)
+        const pingStart = Date.now()
+
+        try {
+            const regs = await client.readHoldingRegisters(0, 1)
+            log.debug(
+                `${ip}: Modbus ping OK за ${Date.now() - pingStart} мс, значение регистра 0 = ${regs[0]}`
+            )
+        } catch (e) {
+            const elapsed = Date.now() - pingStart
+            if ((e as Error).name === 'ModbusExceptionError') {
+                // Устройство ответило exception — оно существует
+                log.debug(
+                    `${ip}: Modbus ответил exception за ${elapsed} мс — устройство есть`
+                )
+            } else {
+                // Таймаут или другая ошибка Modbus
+                log.warn(
+                    `${ip}:${this.options.port} — Modbus не ответил за ${elapsed} мс: ${(e as Error).message}`
+                )
+                await transport.close().catch(() => {})
+                return null
             }
+        }
 
-            // Идентификация
+        // ===========================================================================
+        // ШАГ 3: Идентификация
+        // ===========================================================================
+
+        log.debug(`${ip}: начинаю идентификацию`)
+
+        try {
             const identification = await identifyDevice(client, {
                 swapBytes: false,
                 swapWords: false,
             })
 
-            await transport.close()
+            log.debug(`${ip}: идентификация завершена, method=${identification.method}`)
+
+            await transport.close().catch(() => {})
 
             return {
                 ip,
                 unitId: this.options.unitId,
                 identification,
             }
-        } catch {
-            // Ошибка подключения — устройства нет
-            try {
-                await transport.close()
-            } catch {
-                // игнорируем
-            }
+        } catch (e) {
+            log.warn(`${ip}: ошибка идентификации — ${(e as Error).message}`)
+            await transport.close().catch(() => {})
             return null
         }
     }
@@ -191,10 +233,6 @@ export class TcpScanner {
 // CIDR
 // =============================================================================
 
-/**
- * Разворачивает CIDR в список IP-адресов.
- * Возвращает только «host»-адреса (без network и broadcast).
- */
 function expandCidr(cidr: string): string[] {
     const [baseIp, prefixStr] = cidr.split('/')
     if (!baseIp || !prefixStr) {
@@ -218,13 +256,11 @@ function expandCidr(cidr: string): string[] {
 
     const ips: string[] = []
 
-    // Исключаем network и broadcast адреса (если подсеть не /31 или /32)
     if (prefix < 31) {
         for (let ip = networkStart + 1; ip < broadcast; ip++) {
             ips.push(numToIp(ip))
         }
     } else {
-        // /31 или /32 — используем все адреса
         for (let ip = networkStart; ip <= broadcast; ip++) {
             ips.push(numToIp(ip))
         }

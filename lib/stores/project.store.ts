@@ -1,10 +1,5 @@
 import { create } from 'zustand'
-import type {
-    Project,
-    ProjectDevice,
-    Profile,
-    ByteOrder,
-} from '@core/models'
+import type { Project, ProjectDevice, Profile, ByteOrder } from '@core/models'
 
 // =============================================================================
 // ТИПЫ
@@ -62,6 +57,12 @@ interface ProjectState {
 
     selectDevice: (deviceId: string | null) => void
     setActiveSection: (section: ProjectState['activeSection']) => void
+
+    assignProfile: (
+        deviceId: string,
+        profileKey: string,
+        profile: Profile
+    ) => void
 
     // Значения
     setEditedValue: (deviceId: string, key: string, value: number) => void
@@ -205,6 +206,42 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
                     devices: state.project.devices.map((d) =>
                         d.id === deviceId ? ({ ...d, ...patch } as ProjectDevice) : d
                     ),
+                },
+                hasUnsavedChanges: true,
+            }
+        })
+    },
+
+    assignProfile: (deviceId, profileKey, profile) => {
+        set((state) => {
+            if (!state.project) return state
+
+            // Добавляем профиль в словарь profiles
+            const newProfiles = { ...state.profiles, [profileKey]: profile }
+
+            // Добавляем ключ в project.profiles[] (если ещё нет)
+            const newProfileKeys = state.project.profiles.includes(profileKey)
+                ? state.project.profiles
+                : [...state.project.profiles, profileKey]
+
+            // Обновляем устройство
+            const newDevices = state.project.devices.map((d) =>
+                d.id === deviceId
+                    ? ({
+                        ...d,
+                        status: 'identified',
+                        profileRef: profileKey,
+                        byteOrder: profile.defaults.byteOrder,
+                    } as ProjectDevice)
+                    : d
+            )
+
+            return {
+                profiles: newProfiles,
+                project: {
+                    ...state.project,
+                    profiles: newProfileKeys,
+                    devices: newDevices,
                 },
                 hasUnsavedChanges: true,
             }

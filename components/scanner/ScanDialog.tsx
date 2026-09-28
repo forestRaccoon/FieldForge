@@ -5,10 +5,8 @@ import { Radar, X, Check, AlertCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ProjectDevice } from '@core/models'
 import { randomUUID } from '@lib/utils'
-import { api } from '@lib/api'
 import { useProjectStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
-import { useErrorMessage } from '@lib/hooks'
 import { Button } from '@components/ui/button'
 import {
     Dialog,
@@ -45,14 +43,10 @@ interface FoundDeviceEvent {
     }
 }
 
-interface ScanDoneEvent {
-    devices: FoundDeviceEvent[]
-}
-
 type ScanEvent =
     | { type: 'progress'; data: ScanProgressEvent }
     | { type: 'found'; data: FoundDeviceEvent }
-    | { type: 'done'; data: ScanDoneEvent }
+    | { type: 'done'; data: { devices: FoundDeviceEvent[] } }
     | { type: 'error'; data: { message: string } }
     | { type: 'cancelled'; data: unknown }
 
@@ -62,133 +56,164 @@ type ScanEvent =
 
 export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
     const { t } = useTranslation()
-    const translateError = useErrorMessage()
     const fileName = useProjectStore((s) => s.fileName)
-    const project = useProjectStore((s) => s.project)
     const addDevice = useProjectStore((s) => s.addDevice)
 
-    const [scanId, setScanId] = useState<string | null>(null)
     const [progress, setProgress] = useState<ScanProgressEvent | null>(null)
     const [found, setFound] = useState<FoundDeviceEvent[]>([])
     const [done, setDone] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [scanning, setScanning] = useState(false)
 
-    const eventSourceRef = useRef<EventSource | null>(null)
-    const doneRef = useRef(false)
+    const abortRef = useRef<AbortController | null>(null)
 
     // ===========================================================================
-    // ЗАПУСК СКАНИРОВАНИЯ
+    // ЗАПУСК
     // ===========================================================================
 
     useEffect(() => {
         if (!open || !fileName) return
 
-        setScanId(null)
         setProgress(null)
         setFound([])
         setDone(false)
         setError(null)
-        doneRef.current = false
+        setScanning(true)
 
-        let cancelled = false
+        const controller = new AbortController()
+        abortRef.current = controller
 
         void (async () => {
+            // Берём актуальный проект из стора в момент запуска,
+            // чтобы не зависеть от sessionManager на бэкенде, который держит
+            // устаревший снимок проекта (созданный при открытии).
+            const project = useProjectStore.getState().project
+            if (!project) {
+                setError('Проект не загружен')
+                setScanning(false)
+                setDone(true)
+                return
+            }
+
+            // Формируем тело запроса из актуальных настроек окружения
+            const env = project.environment
+            const body: Record<string, unknown> = {}
+
+            if (env.type === 'tcp') {
+                body.network = env.tcp.network
+                body.port = env.tcp.port
+                body.unitId = env.tcp.unitId
+                body.timeout = env.tcp.scan?.timeout ?? 1500
+                body.concurrency = env.tcp.scan?.concurrency ?? 10
+            } else if (env.type === 'rtu') {
+                body.timeout = env.rtu.scan?.timeout ?? 500
+                body.retries = env.rtu.scan?.retries ?? 0
+            }
+
             try {
-                const result = await api.post<{ scanId: string }>(
-                    `/api/projects/${encodeURIComponent(fileName)}/scan`,
-                    {}
+                const response = await fetch(
+                    `/api/projects/${encodeURIComponent(fileName)}/scan/stream`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(body),
+                        signal: controller.signal,
+                    }
                 )
 
-                if (cancelled) return
-                setScanId(result.scanId)
-
-                const es = new EventSource(`/api/scan/${result.scanId}/stream`)
-                eventSourceRef.current = es
-
-                es.onmessage = (event) => {
-                    try {
-                        const parsed: ScanEvent = JSON.parse(event.data)
-
-                        switch (parsed.type) {
-                            case 'progress':
-                                setProgress(parsed.data)
-                                break
-                            case 'found':
-                                setFound((prev) => [...prev, parsed.data])
-                                break
-                            case 'done':
-                                doneRef.current = true
-                                setDone(true)
-                                es.close()
-                                break
-                            case 'cancelled':
-                                doneRef.current = true
-                                setDone(true)
-                                es.close()
-                                break
-                            case 'error':
-                                doneRef.current = true
-                                setError(parsed.data.message)
-                                es.close()
-                                break
-                        }
-                    } catch {
-                        // игнорируем сбойные события
-                    }
+                if (!response.ok) {
+                    const errBody = await response.json().catch(() => null)
+                    throw new Error(errBody?.error?.message ?? `HTTP ${response.status}`)
                 }
 
-                es.onerror = () => {
-                    if (!doneRef.current && !cancelled) {
-                        setError(t('scan.connectionLost'))
+                const reader = response.body?.getReader()
+                if (!reader) throw new Error('Stream not available')
+
+                const decoder = new TextDecoder()
+                let buffer = ''
+
+                while (true) {
+                    const { done: readerDone, value } = await reader.read()
+                    if (readerDone) break
+
+                    buffer += decoder.decode(value, { stream: true })
+
+                    // SSE-события разделяются двойным переводом строки
+                    const parts = buffer.split('\n\n')
+                    buffer = parts.pop() ?? ''
+
+                    for (const part of parts) {
+                        if (!part.startsWith('data: ')) continue
+                        const json = part.slice(6)
+                        try {
+                            const event: ScanEvent = JSON.parse(json)
+                            handleEvent(event)
+                        } catch {
+                            // игнорируем сбойные события
+                        }
                     }
-                    es.close()
                 }
             } catch (e) {
-                if (cancelled) return
-                setError(translateError(e))
+                if ((e as Error).name === 'AbortError') {
+                    // отменено пользователем — молча выходим
+                    return
+                }
+                setError((e as Error).message)
+            } finally {
+                setScanning(false)
+                setDone(true)
             }
         })()
 
         return () => {
-            cancelled = true
-            if (eventSourceRef.current) {
-                eventSourceRef.current.close()
-                eventSourceRef.current = null
-            }
+            controller.abort()
+            abortRef.current = null
         }
-    }, [open, fileName, t, translateError])
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, fileName])
+
+    function handleEvent(event: ScanEvent) {
+        switch (event.type) {
+            case 'progress':
+                setProgress(event.data)
+                break
+            case 'found':
+                setFound((prev) => [...prev, event.data])
+                break
+            case 'done':
+                setDone(true)
+                break
+            case 'cancelled':
+                setDone(true)
+                break
+            case 'error':
+                setError(event.data.message)
+                break
+        }
+    }
 
     // ===========================================================================
     // ОТМЕНА
     // ===========================================================================
 
-    async function handleCancel() {
-        if (!scanId) return
-        try {
-            await api.post(`/api/scan/${scanId}/cancel`)
-        } catch {
-            // игнорируем
-        }
-        if (eventSourceRef.current) {
-            eventSourceRef.current.close()
-            eventSourceRef.current = null
-        }
-        doneRef.current = true
+    function handleCancel() {
+        abortRef.current?.abort()
         setDone(true)
+        setScanning(false)
     }
 
     // ===========================================================================
-    // ДОБАВЛЕНИЕ НАЙДЕННЫХ В ПРОЕКТ
+    // ДОБАВЛЕНИЕ В ПРОЕКТ
     // ===========================================================================
 
     function handleAccept() {
+        const project = useProjectStore.getState().project
         if (!project) return
 
         const now = new Date().toISOString()
         let addedCount = 0
 
         for (const device of found) {
-            // Формируем адрес с явной типизацией
             let address: import('@core/models').Address | null = null
             if (device.slaveId !== undefined) {
                 address = { slaveId: device.slaveId }
@@ -197,16 +222,13 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
             }
             if (!address) continue
 
-            // Проверка на дубликат
+            const addr = address
             const exists = project.devices.some((d) => {
-                if ('slaveId' in d.address && 'slaveId' in address!) {
-                    return d.address.slaveId === address!.slaveId
+                if ('slaveId' in d.address && 'slaveId' in addr) {
+                    return d.address.slaveId === addr.slaveId
                 }
-                if ('ip' in d.address && 'ip' in address!) {
-                    return (
-                        d.address.ip === address!.ip &&
-                        d.address.unitId === address!.unitId
-                    )
+                if ('ip' in d.address && 'ip' in addr) {
+                    return d.address.ip === addr.ip && d.address.unitId === addr.unitId
                 }
                 return false
             })
@@ -224,18 +246,13 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
                     profileRef: null,
                     byteOrder: null,
                     status: 'unknown',
-                    discovery: {
-                        method: 'scan',
-                        identifiedAt: now,
-                    },
+                    discovery: { method: 'scan', identifiedAt: now },
                     lastSeenAt: now,
                     values: {},
                     notes: '',
                 }
                 addDevice(newDevice)
             } else {
-                // Для identified method — только deviceId или fingerprint
-                // (method === 'none' уже исключён в ветке выше)
                 const method: 'deviceId' | 'fingerprint' =
                     device.identification.method === 'deviceId'
                         ? 'deviceId'
@@ -249,17 +266,13 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
                     profileRef: profile,
                     byteOrder: { swapBytes: false, swapWords: false },
                     status: 'identified',
-                    discovery: {
-                        method,
-                        identifiedAt: now,
-                    },
+                    discovery: { method, identifiedAt: now },
                     lastSeenAt: now,
                     values: {},
                     notes: '',
                 }
                 addDevice(newDevice)
             }
-
             addedCount++
         }
 
@@ -276,14 +289,15 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
     // РЕНДЕР
     // ===========================================================================
 
-    const progressPercent = progress
-        ? Math.round((progress.scanned / progress.total) * 100)
-        : 0
+    const progressPercent =
+        progress && progress.total > 0
+            ? Math.min(100, Math.round((progress.scanned / progress.total) * 100))
+            : 0
 
     return (
         <Dialog
             open={open}
-            onOpenChange={(v) => (!scanId || done ? onOpenChange(v) : undefined)}
+            onOpenChange={(v) => (!scanning || done ? onOpenChange(v) : undefined)}
         >
             <DialogContent className="sm:max-w-lg">
                 <DialogHeader>
@@ -316,6 +330,12 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
                                     style={{ width: `${progressPercent}%` }}
                                 />
                             </div>
+
+                            {progress && progress.currentIp && (
+                                <div className="text-xs text-muted-foreground font-mono">
+                                    {progress.currentIp}
+                                </div>
+                            )}
 
                             {progress && progress.found > 0 && (
                                 <div className="text-sm text-status-online">
@@ -367,8 +387,8 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
                 </div>
 
                 <DialogFooter>
-                    {!done && scanId ? (
-                        <Button variant="outline" onClick={() => void handleCancel()}>
+                    {scanning && !done ? (
+                        <Button variant="outline" onClick={handleCancel}>
                             <X className="h-4 w-4" />
                             {t('scan.cancel')}
                         </Button>

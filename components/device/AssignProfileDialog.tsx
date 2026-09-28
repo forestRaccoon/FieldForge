@@ -3,9 +3,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Search, Check } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, ApiClientError } from '@lib/api'
+import type { Profile } from '@core/models'
+import { api, encodeProfileKey } from '@lib/api'
 import { useProjectStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
+import { useErrorMessage } from '@lib/hooks'
 import { Button } from '@components/ui/button'
 import { Input } from '@components/ui/input'
 import {
@@ -35,6 +37,11 @@ interface CatalogEntry {
     versions: CatalogVersion[]
 }
 
+interface CatalogResponse {
+    entries: CatalogEntry[]
+    errors: unknown[]
+}
+
 interface AssignProfileDialogProps {
     open: boolean
     onOpenChange: (open: boolean) => void
@@ -51,11 +58,12 @@ export function AssignProfileDialog({
                                         deviceId,
                                     }: AssignProfileDialogProps) {
     const { t, locale } = useTranslation()
-    const updateDevice = useProjectStore((s) => s.updateDevice)
-    const profiles = useProjectStore((s) => s.profiles)
+    const translateError = useErrorMessage()
+    const assignProfile = useProjectStore((s) => s.assignProfile)
 
     const [entries, setEntries] = useState<CatalogEntry[]>([])
     const [loading, setLoading] = useState(false)
+    const [assigning, setAssigning] = useState(false)
     const [search, setSearch] = useState('')
     const [selectedKey, setSelectedKey] = useState<string | null>(null)
 
@@ -72,17 +80,15 @@ export function AssignProfileDialog({
         void (async () => {
             setLoading(true)
             try {
-                const data = await api.get<CatalogEntry[]>('/api/profiles')
-                setEntries(data)
+                const data = await api.get<CatalogResponse>('/api/profiles')
+                setEntries(data.entries ?? [])
             } catch (e) {
-                const message =
-                    e instanceof ApiClientError ? e.message : 'Не удалось загрузить каталог'
-                toast.error(message)
+                toast.error(translateError(e))
             } finally {
                 setLoading(false)
             }
         })()
-    }, [open])
+    }, [open, translateError])
 
     // ===========================================================================
     // ФИЛЬТРАЦИЯ
@@ -100,28 +106,33 @@ export function AssignProfileDialog({
     }, [entries, search])
 
     // ===========================================================================
-    // ПРИМЕНЕНИЕ
+    // НАЗНАЧЕНИЕ
     // ===========================================================================
 
-    function handleAssign() {
+    async function handleAssign() {
         if (!selectedKey) return
 
-        // Находим профиль в уже загруженных
-        const profile = profiles[selectedKey]
-        if (!profile) {
-            toast.error('Профиль не загружен')
-            return
+        setAssigning(true)
+        try {
+            // Загружаем полный профиль с бэкенда
+            const profile = await api.get<Profile>(
+                `/api/profiles/${encodeProfileKey(selectedKey)}`
+            )
+
+            // Обновляем стор: добавляем профиль + привязываем к устройству
+            assignProfile(deviceId, selectedKey, profile)
+
+            toast.success(
+                t('profile.assigned', {
+                    name: `${profile.vendor} ${profile.model}`,
+                })
+            )
+            onOpenChange(false)
+        } catch (e) {
+            toast.error(translateError(e))
+        } finally {
+            setAssigning(false)
         }
-
-        // Обновляем устройство в проекте
-        updateDevice(deviceId, {
-            status: 'identified',
-            profileRef: selectedKey,
-            byteOrder: profile.defaults.byteOrder,
-        } as never)
-
-        toast.success(`Профиль назначен: ${profile.vendor} ${profile.model}`)
-        onOpenChange(false)
     }
 
     // ===========================================================================
@@ -130,16 +141,16 @@ export function AssignProfileDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-2xl">
+            <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
                 <DialogHeader>
                     <DialogTitle>{t('device.assignProfile')}</DialogTitle>
                 </DialogHeader>
 
                 {/* Поиск */}
-                <div className="relative">
+                <div className="relative shrink-0">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                     <Input
-                        placeholder="Поиск по вендору, модели или коду"
+                        placeholder={t('profile.search')}
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         className="pl-9"
@@ -148,7 +159,7 @@ export function AssignProfileDialog({
                 </div>
 
                 {/* Список */}
-                <div className="max-h-96 overflow-auto border rounded-md">
+                <div className="flex-1 overflow-auto border rounded-md min-h-[200px]">
                     {loading ? (
                         <div className="p-8 text-center text-muted-foreground text-sm">
                             {t('app.loading')}
@@ -156,13 +167,12 @@ export function AssignProfileDialog({
                     ) : filtered.length === 0 ? (
                         <div className="p-8 text-center text-muted-foreground text-sm">
                             {entries.length === 0
-                                ? 'Каталог пуст. Импортируйте профили через раздел «Каталог».'
-                                : 'Ничего не найдено'}
+                                ? t('profile.catalogEmpty')
+                                : t('profile.nothingFound')}
                         </div>
                     ) : (
                         filtered.map((entry) => (
                             <div key={entry.code} className="border-b last:border-b-0">
-                                {/* Заголовок модели */}
                                 <div className="px-3 py-2 bg-muted/30">
                                     <div className="text-sm font-medium">
                                         {entry.vendor} — {entry.model}
@@ -172,7 +182,6 @@ export function AssignProfileDialog({
                                     </div>
                                 </div>
 
-                                {/* Версии */}
                                 {entry.versions.map((v) => {
                                     const isSelected = selectedKey === v.key
                                     return (
@@ -190,7 +199,7 @@ export function AssignProfileDialog({
                                             <div className="flex items-center gap-2">
                                                 <div
                                                     className={cn(
-                                                        'h-4 w-4 rounded-full border flex items-center justify-center',
+                                                        'h-4 w-4 rounded-full border flex items-center justify-center shrink-0',
                                                         isSelected
                                                             ? 'border-primary bg-primary'
                                                             : 'border-muted-foreground'
@@ -213,12 +222,16 @@ export function AssignProfileDialog({
                     )}
                 </div>
 
-                <DialogFooter>
-                    <Button variant="outline" onClick={() => onOpenChange(false)}>
+                <DialogFooter className="shrink-0">
+                    <Button
+                        variant="outline"
+                        onClick={() => onOpenChange(false)}
+                        disabled={assigning}
+                    >
                         {t('common.cancel')}
                     </Button>
-                    <Button onClick={handleAssign} disabled={!selectedKey}>
-                        Назначить
+                    <Button onClick={() => void handleAssign()} disabled={!selectedKey || assigning}>
+                        {t('common.assign')}
                     </Button>
                 </DialogFooter>
             </DialogContent>

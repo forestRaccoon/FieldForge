@@ -11,7 +11,16 @@ const log = createLogger('TcpTransport')
 export interface TcpTransportOptions {
     host: string
     port: number
+    /**
+     * Таймаут установления TCP-соединения, мс.
+     * По умолчанию 3000 мс — стандарт для Modbus-устройств.
+     * Для сканирования подсети ставим меньше (например, 500 мс) —
+     * недоступные IP отваливаются быстрее, скан идёт шустрее.
+     */
+    connectTimeout?: number
 }
+
+const DEFAULT_CONNECT_TIMEOUT = 3000
 
 // =============================================================================
 // РЕАЛИЗАЦИЯ
@@ -20,15 +29,20 @@ export interface TcpTransportOptions {
 export class TcpTransport implements ITransport {
     private socket: net.Socket | null = null
     private readonly options: TcpTransportOptions
+    private readonly connectTimeout: number
 
-    /** Накопленный ответ. Аналогично SerialTransport. */
+    /**
+     * Буфер для накопления ответа. TCP-сокет может отдавать данные чанками,
+     * а Modbus-ответ — единый фрейм. Собираем всё, что пришло, потом отдаём.
+     */
     private readBuffer: Buffer[] = []
 
-    /** Текущий обработчик ответа. */
+    /** Текущий обработчик ответа. Устанавливается на время send(). */
     private currentResolve: ((buf: Buffer) => void) | null = null
 
     constructor(options: TcpTransportOptions) {
         this.options = options
+        this.connectTimeout = options.connectTimeout ?? DEFAULT_CONNECT_TIMEOUT
     }
 
     // ===========================================================================
@@ -41,16 +55,50 @@ export class TcpTransport implements ITransport {
         return new Promise((resolve, reject) => {
             const socket = new net.Socket()
 
-            const onError = (err: Error) => {
+            let settled = false
+
+            // Единый обработчик ошибок/таймаута — чтобы reject случился ровно один раз
+            const fail = (err: Error) => {
+                if (settled) return
+                settled = true
                 socket.removeAllListeners()
-                reject(new Error(`Не удалось подключиться к ${this.options.host}:${this.options.port}: ${err.message}`))
+                socket.destroy()
+                reject(err)
             }
 
-            socket.once('error', onError)
+            // Таймаут попытки подключения.
+            // Windows без этого может держать попытку до 20+ секунд.
+            socket.setTimeout(this.connectTimeout)
+
+            socket.once('timeout', () => {
+                fail(
+                    new Error(
+                        `Таймаут подключения к ${this.options.host}:${this.options.port} (${this.connectTimeout} мс)`
+                    )
+                )
+            })
+
+            socket.once('error', (err) => {
+                fail(
+                    new Error(
+                        `Не удалось подключиться к ${this.options.host}:${this.options.port}: ${err.message}`
+                    )
+                )
+            })
 
             socket.connect(this.options.port, this.options.host, () => {
-                socket.removeListener('error', onError)
+                if (settled) return
+                settled = true
+
+                // После подключения снимаем таймаут — дальше работаем без него,
+                // таймауты на конкретный запрос выставляются в send()
+                socket.setTimeout(0)
+                socket.removeListener('timeout', () => {})
+
                 this.socket = socket
+
+                // Отключаем алгоритм Нейгла — Modbus-запросы маленькие,
+                // буферизация TCP тут только вредит (задержки до 200 мс)
                 socket.setNoDelay(true)
 
                 socket.on('data', (chunk: Buffer) => {
@@ -59,27 +107,37 @@ export class TcpTransport implements ITransport {
                 })
 
                 socket.on('error', (err) => {
-                    log.error(`Ошибка сокета ${this.describe()}`, err)
+                    log.error(`Ошибка сокета ${this.describe()}: ${err.message}`)
                 })
 
                 socket.on('close', () => {
-                    log.info(`Соединение закрыто: ${this.describe()}`)
+                    log.debug(`Соединение закрыто: ${this.describe()}`)
                 })
 
-                log.info(`Соединение установлено: ${this.describe()}`)
+                log.debug(`Соединение установлено: ${this.describe()}`)
                 resolve()
             })
         })
     }
 
     async close(): Promise<void> {
-        if (!this.socket || this.socket.destroyed) return
+        if (!this.socket || this.socket.destroyed) {
+            this.socket = null
+            return
+        }
 
         return new Promise((resolve) => {
-            this.socket!.end(() => {
-                this.socket = null
-                this.readBuffer = []
-                this.currentResolve = null
+            const socket = this.socket!
+            this.socket = null
+            this.readBuffer = []
+            this.currentResolve = null
+
+            socket.removeAllListeners('data')
+            socket.removeAllListeners('error')
+            socket.removeAllListeners('close')
+
+            socket.end(() => {
+                socket.destroy()
                 resolve()
             })
         })
@@ -98,23 +156,33 @@ export class TcpTransport implements ITransport {
             throw new Error('Соединение не открыто')
         }
 
-        // Сбрасываем буфер
+        // Сбрасываем буфер — предыдущий ответ нам не нужен
         this.readBuffer = []
 
         return new Promise<Buffer>((resolve, reject) => {
+            const socket = this.socket!
+
+            let settled = false
+
             const timer = setTimeout(() => {
+                if (settled) return
+                settled = true
                 this.currentResolve = null
                 reject(new Error(`Таймаут ожидания ответа (${timeoutMs} мс)`))
             }, timeoutMs)
 
+            // Устанавливаем обработчик — вызовется из socket.on('data')
             this.currentResolve = (buf: Buffer) => {
+                if (settled) return
+                settled = true
                 clearTimeout(timer)
                 this.currentResolve = null
                 resolve(buf)
             }
 
-            this.socket!.write(data, (err) => {
-                if (err) {
+            socket.write(data, (err) => {
+                if (err && !settled) {
+                    settled = true
                     clearTimeout(timer)
                     this.currentResolve = null
                     reject(new Error(`Ошибка записи в сокет: ${err.message}`))
@@ -134,9 +202,9 @@ export class TcpTransport implements ITransport {
     /**
      * Отдаёт накопленный ответ, как только пришёл хотя бы один чанк.
      *
-     * Для Modbus TCP это работает корректно, потому что MBAP-заголовок содержит
-     * длину, и modbus-serial / наш клиент сможет определить, полный ли ответ.
-     * Но транспорт об этом не думает — просто отдаёт то, что есть.
+     * Для Modbus TCP это работает корректно: MBAP-заголовок содержит длину,
+     * и ModbusClient сможет определить, полный ли ответ. Транспорт об этом
+     * не думает — просто отдаёт то, что есть.
      */
     private tryResolve(): void {
         if (!this.currentResolve) return

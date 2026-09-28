@@ -73,15 +73,17 @@ export function EnvironmentDialog({
     const [tcpPort, setTcpPort] = useState(502)
     const [unitId, setUnitId] = useState(1)
     const [tcpTimeout, setTcpTimeout] = useState(1000)
-    const [concurrency, setConcurrency] = useState(50)
+
+    // Настройки скана
+    const [scanTimeout, setScanTimeout] = useState(1500)
+    const [scanConcurrency, setScanConcurrency] = useState(10)
 
     // ===========================================================================
-    // ОТКРЫТИЕ/ЗАКРЫТИЕ ДИАЛОГА
+    // ОТКРЫТИЕ / ЗАКРЫТИЕ
     // ===========================================================================
 
     function handleOpenChange(nextOpen: boolean) {
         if (nextOpen && project) {
-            // Сброс полей из текущего проекта при открытии
             if (project.environment.type === 'rtu') {
                 const rtu = project.environment.rtu
                 setPort(rtu.port)
@@ -99,7 +101,8 @@ export function EnvironmentDialog({
                 setTcpPort(tcp.port)
                 setUnitId(tcp.unitId)
                 setTcpTimeout(tcp.timeout)
-                setConcurrency(tcp.concurrency)
+                setScanTimeout(tcp.scan?.timeout ?? 1500)
+                setScanConcurrency(tcp.scan?.concurrency ?? 10)
             }
         }
         onOpenChange(nextOpen)
@@ -153,6 +156,7 @@ export function EnvironmentDialog({
                     timeout,
                     retries,
                     interFrameDelay,
+                    scan: env.rtu.scan,
                 },
             })
         } else {
@@ -165,7 +169,11 @@ export function EnvironmentDialog({
                     port: tcpPort,
                     unitId,
                     timeout: tcpTimeout,
-                    concurrency,
+                    concurrency: env.tcp.concurrency,
+                    scan: {
+                        timeout: scanTimeout,
+                        concurrency: scanConcurrency,
+                    },
                 },
             })
         }
@@ -414,27 +422,55 @@ export function EnvironmentDialog({
                                         max={247}
                                     />
                                 </div>
+                            </div>
 
-                                <div className="space-y-2">
-                                    <Label>{t('environment.timeout')}</Label>
-                                    <Input
-                                        type="number"
-                                        value={tcpTimeout}
-                                        onChange={(e) => setTcpTimeout(Number(e.target.value))}
-                                        min={100}
-                                    />
-                                </div>
+                            {/* Рабочие параметры */}
+                            <div className="space-y-2">
+                                <Label>{t('environment.workTimeout')}</Label>
+                                <Input
+                                    type="number"
+                                    value={tcpTimeout}
+                                    onChange={(e) => setTcpTimeout(Number(e.target.value))}
+                                    min={100}
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                    {t('environment.workTimeoutHint')}
+                                </p>
+                            </div>
 
-                                <div className="space-y-2">
-                                    <Label>{t('environment.concurrency')}</Label>
-                                    <Input
-                                        type="number"
-                                        value={concurrency}
-                                        onChange={(e) => setConcurrency(Number(e.target.value))}
-                                        min={1}
-                                        max={254}
-                                    />
+                            {/* Сканирование */}
+                            <div className="pt-2 border-t">
+                                <h4 className="text-sm font-medium mb-3">
+                                    {t('environment.scanSection')}
+                                </h4>
+
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="space-y-2">
+                                        <Label>{t('environment.scanTimeout')}</Label>
+                                        <Input
+                                            type="number"
+                                            value={scanTimeout}
+                                            onChange={(e) => setScanTimeout(Number(e.target.value))}
+                                            min={100}
+                                        />
+                                    </div>
+
+                                    <div className="space-y-2">
+                                        <Label>{t('environment.scanConcurrency')}</Label>
+                                        <Input
+                                            type="number"
+                                            value={scanConcurrency}
+                                            onChange={(e) =>
+                                                setScanConcurrency(Number(e.target.value))
+                                            }
+                                            min={1}
+                                            max={100}
+                                        />
+                                    </div>
                                 </div>
+                                <p className="text-xs text-muted-foreground mt-2">
+                                    {t('environment.scanHint')}
+                                </p>
                             </div>
                         </>
                     )}

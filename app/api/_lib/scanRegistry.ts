@@ -30,10 +30,6 @@ interface ActiveScan {
 class ScanRegistryImpl {
     private scans: Map<string, ActiveScan> = new Map()
 
-    /**
-     * Запускает новое сканирование RTU.
-     * Возвращает ID скана для подписки на прогресс.
-     */
     startRtu(params: {
         transport: import('@core/transport').ITransport
         slaveIdRange?: [number, number]
@@ -58,7 +54,8 @@ class ScanRegistryImpl {
 
         this.scans.set(id, scan)
 
-        // Запускаем сканирование асинхронно
+        log.info(`Запущен RTU-скан: ${id}, размер реестра: ${this.scans.size}`)
+
         void scanner
             .scan({
                 onProgress: (progress) => {
@@ -72,7 +69,6 @@ class ScanRegistryImpl {
                 scan.finished = true
                 scan.result = devices as ScannedDevice[]
                 emitter.emit('event', { type: 'done', data: { devices } })
-                // Даём время подписчикам получить событие
                 setTimeout(() => this.scans.delete(id), 60_000)
             })
             .catch((e) => {
@@ -85,13 +81,9 @@ class ScanRegistryImpl {
                 setTimeout(() => this.scans.delete(id), 60_000)
             })
 
-        log.info(`Запущен RTU-скан: ${id}`)
         return id
     }
 
-    /**
-     * Запускает сканирование TCP.
-     */
     startTcp(params: {
         network: string
         port?: number
@@ -113,6 +105,8 @@ class ScanRegistryImpl {
         }
 
         this.scans.set(id, scan)
+
+        log.info(`Запущен TCP-скан: ${id}, размер реестра: ${this.scans.size}`)
 
         void scanner
             .scan({
@@ -139,20 +133,17 @@ class ScanRegistryImpl {
                 setTimeout(() => this.scans.delete(id), 60_000)
             })
 
-        log.info(`Запущен TCP-скан: ${id}`)
         return id
     }
 
-    /**
-     * Возвращает скан по ID.
-     */
     get(id: string): ActiveScan | null {
-        return this.scans.get(id) ?? null
+        const scan = this.scans.get(id) ?? null
+        log.debug(
+            `get(${id}): ${scan ? 'найден' : 'НЕ найден'}, размер реестра: ${this.scans.size}, ids: [${Array.from(this.scans.keys()).join(', ')}]`
+        )
+        return scan
     }
 
-    /**
-     * Отменяет скан.
-     */
     cancel(id: string): boolean {
         const scan = this.scans.get(id)
         if (!scan || scan.finished) return false
@@ -163,9 +154,6 @@ class ScanRegistryImpl {
         return true
     }
 
-    /**
-     * Подписка на события скана. Возвращает функцию отписки.
-     */
     subscribe(id: string, listener: (event: ScanEvent) => void): () => void {
         const scan = this.scans.get(id)
         if (!scan) {
@@ -180,16 +168,22 @@ class ScanRegistryImpl {
 }
 
 // =============================================================================
-// СИНГЛТОН
+// ГАРАНТИРОВАННЫЙ СИНГЛТОН
 // =============================================================================
 
-const globalForScan = globalThis as unknown as {
-    __scanRegistry?: ScanRegistryImpl
+// Symbol.for — гарантирует уникальность ключа во всём процессе,
+// даже если модуль загрузится несколько раз в разных бандлах.
+const SCAN_REGISTRY_KEY = Symbol.for('field-forge.scanRegistry')
+
+interface GlobalWithScanRegistry {
+    [SCAN_REGISTRY_KEY]?: ScanRegistryImpl
 }
 
+const globalForScan = globalThis as unknown as GlobalWithScanRegistry
+
+// Всегда берём существующий или создаём новый.
+// Регистрируем ВСЕГДА (не только в dev) — операция дешёвая, а надёжность важнее.
 export const scanRegistry: ScanRegistryImpl =
-    globalForScan.__scanRegistry ?? new ScanRegistryImpl()
+    globalForScan[SCAN_REGISTRY_KEY] ?? new ScanRegistryImpl()
 
-if (process.env.NODE_ENV !== 'production') {
-    globalForScan.__scanRegistry = scanRegistry
-}
+globalForScan[SCAN_REGISTRY_KEY] = scanRegistry

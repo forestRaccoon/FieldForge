@@ -23,7 +23,7 @@ import {
 /** Версия схемы проекта, которую поддерживает эта реализация. */
 export const PROJECT_FORMAT_VERSION = '1.0'
 
-/** Допустимые значения NODE_ENV для окружения. */
+/** Допустимые значения типа окружения. */
 export const ENVIRONMENT_TYPES = ['rtu', 'tcp'] as const
 export type EnvironmentType = (typeof ENVIRONMENT_TYPES)[number]
 
@@ -61,6 +61,44 @@ const ProjectMetaSchema = z.object({
 export type ProjectMeta = z.infer<typeof ProjectMetaSchema>
 
 // =============================================================================
+// НАСТРОЙКИ СКАНИРОВАНИЯ RTU
+// =============================================================================
+
+/**
+ * Настройки сканирования RTU-шины.
+ * Отделены от рабочих настроек, потому что цели разные:
+ *   - work timeout: не пропустить ответ от медленного устройства
+ *   - scan timeout: быстро отсеять несуществующие slaveId
+ */
+const RtuScanSettingsSchema = z.object({
+    /** Таймаут ожидания ответа от одного slaveId, мс. */
+    timeout: z.number().int().positive().default(500),
+    /** Количество повторных попыток (для скана обычно 0). */
+    retries: z.number().int().nonnegative().default(0),
+})
+
+export type RtuScanSettings = z.infer<typeof RtuScanSettingsSchema>
+
+// =============================================================================
+// НАСТРОЙКИ СКАНИРОВАНИЯ TCP
+// =============================================================================
+
+/**
+ * Настройки сканирования TCP-сети.
+ * Отделены от рабочих настроек:
+ *   - work timeout (в tcp.timeout): не пропустить ответ от медленного устройства
+ *   - scan timeout: быстро отсеять недоступные IP
+ */
+const TcpScanSettingsSchema = z.object({
+    /** Таймаут ожидания Modbus-ответа при сканировании, мс. */
+    timeout: z.number().int().positive().default(1500),
+    /** Сколько IP проверять параллельно. */
+    concurrency: z.number().int().positive().max(100).default(10),
+})
+
+export type TcpScanSettings = z.infer<typeof TcpScanSettingsSchema>
+
+// =============================================================================
 // ОКРУЖЕНИЕ
 // =============================================================================
 
@@ -80,9 +118,14 @@ const RtuEnvironmentSchema = z.object({
     dataBits: z.union([z.literal(7), z.literal(8)]),
     parity: z.enum(['none', 'even', 'odd']),
     stopBits: z.union([z.literal(1), z.literal(2)]),
+    /** Таймаут чтения/записи параметров при обычной работе, мс. */
     timeout: z.number().int().positive(),
+    /** Количество повторов при таймауте в обычной работе. */
     retries: z.number().int().nonnegative(),
+    /** Дополнительная пауза между запросами, мс. */
     interFrameDelay: z.number().int().nonnegative().optional().default(0),
+    /** Настройки сканирования. Если нет — применяются дефолты. */
+    scan: RtuScanSettingsSchema.optional(),
 })
 
 /**
@@ -103,8 +146,15 @@ const TcpEnvironmentSchema = z.object({
         .max(MODBUS_TCP_MAX_PORT)
         .default(MODBUS_TCP_DEFAULT_PORT),
     unitId: z.number().int().min(SLAVE_ID_MIN).max(SLAVE_ID_MAX).default(1),
+    /** Таймаут чтения/записи параметров при обычной работе, мс. */
     timeout: z.number().int().positive(),
-    concurrency: z.number().int().positive(),
+    /**
+     * Устаревшее поле. Оставлено для совместимости со старыми проектами.
+     * Для сканирования используйте `scan.concurrency`.
+     */
+    concurrency: z.number().int().positive().optional(),
+    /** Настройки сканирования. Если нет — применяются дефолты. */
+    scan: TcpScanSettingsSchema.optional(),
 })
 
 /**
@@ -309,4 +359,37 @@ export function getUsedProfileKeys(project: Project): string[] {
  */
 export function syncProfileRefs(project: Project): string[] {
     return getUsedProfileKeys(project)
+}
+
+/**
+ * Возвращает настройки сканирования TCP с дефолтами.
+ * Если в проекте явно не заданы — возвращает дефолтные значения.
+ */
+export function getTcpScanSettings(project: Project): TcpScanSettings {
+    if (project.environment.type !== 'tcp') {
+        throw new Error('Проект не использует TCP-окружение')
+    }
+
+    return (
+        project.environment.tcp.scan ?? {
+            timeout: 1500,
+            concurrency: 10,
+        }
+    )
+}
+
+/**
+ * Возвращает настройки сканирования RTU с дефолтами.
+ */
+export function getRtuScanSettings(project: Project): RtuScanSettings {
+    if (project.environment.type !== 'rtu') {
+        throw new Error('Проект не использует RTU-окружение')
+    }
+
+    return (
+        project.environment.rtu.scan ?? {
+            timeout: 500,
+            retries: 0,
+        }
+    )
 }

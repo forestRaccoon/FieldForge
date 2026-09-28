@@ -58,7 +58,9 @@ export class ModbusClient {
     async readHoldingRegisters(address: number, count: number): Promise<number[]> {
         return this.enqueue(async () => {
             if (count < 1 || count > 125) {
-                throw new Error(`Некорректное количество регистров: ${count} (допустимо 1–125)`)
+                throw new Error(
+                    `Некорректное количество регистров: ${count} (допустимо 1–125)`
+                )
             }
 
             const pdu = Buffer.alloc(5)
@@ -70,16 +72,50 @@ export class ModbusClient {
 
             // Ответ: [FC][byteCount][data...]
             const byteCount = responsePdu.readUInt8(1)
-            if (byteCount !== count * 2) {
+
+            // Проверки:
+            // 1. byteCount должен быть чётным (регистры — по 2 байта)
+            // 2. byteCount не должен превышать допустимый максимум (125 регистров = 250 байт)
+            // 3. Данные в PDU должны соответствовать заявленному byteCount
+            //
+            // НЕ требуем точного совпадения byteCount с count * 2 — некоторые
+            // устройства и эмуляторы возвращают больше регистров, чем запрошено.
+            if (byteCount % 2 !== 0) {
                 throw new Error(
-                    `Неверный byteCount в ответе: ожидалось ${count * 2}, получено ${byteCount}`
+                    `Некорректный byteCount в ответе: ${byteCount} (должен быть чётным)`
+                )
+            }
+            if (byteCount > 250) {
+                throw new Error(
+                    `Некорректный byteCount в ответе: ${byteCount} (максимум 250)`
+                )
+            }
+            if (responsePdu.length < 2 + byteCount) {
+                throw new Error(
+                    `Короткий ответ: заявлено ${byteCount} байт, а в PDU только ${responsePdu.length - 2}`
                 )
             }
 
+            // Читаем столько регистров, сколько реально пришло
+            const actualCount = byteCount / 2
             const values: number[] = []
-            for (let i = 0; i < count; i++) {
+            for (let i = 0; i < actualCount; i++) {
                 values.push(responsePdu.readUInt16BE(2 + i * 2))
             }
+
+            // Если устройство вернуло больше, чем запрошено — обрезаем до count.
+            // Это правильно: вызывающий код ожидает ровно count значений.
+            if (values.length > count) {
+                return values.slice(0, count)
+            }
+
+            // Если вернуло меньше — это тоже ошибка, устройство ответило не полностью
+            if (values.length < count) {
+                throw new Error(
+                    `Устройство вернуло ${values.length} регистров, ожидалось ${count}`
+                )
+            }
+
             return values
         })
     }

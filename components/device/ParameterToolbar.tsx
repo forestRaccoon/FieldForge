@@ -8,22 +8,34 @@ import { useDeviceParameters } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import type { SectionName } from '@core/device'
 
+// =============================================================================
+// ТИПЫ
+// =============================================================================
+
 interface ParameterToolbarProps {
     deviceId: string
     section: SectionName
 }
+
+// =============================================================================
+// КОМПОНЕНТ
+// =============================================================================
 
 export function ParameterToolbar({
                                      deviceId,
                                      section,
                                  }: ParameterToolbarProps) {
     const { t } = useTranslation()
-    const editedValues = useProjectStore((s) => s.editedValues[deviceId] ?? {})
+
+    // Селектор возвращает примитив (число) — это безопасно для Zustand,
+    // не вызывает бесконечных ререндеров.
+    const editedCount = useProjectStore((s) => {
+        const edits = s.editedValues[deviceId]
+        return edits ? Object.keys(edits).length : 0
+    })
     const clearAllEditedValues = useProjectStore((s) => s.clearAllEditedValues)
 
     const { read, write, reading, writing } = useDeviceParameters(deviceId)
-
-    const editedCount = Object.keys(editedValues).length
 
     return (
         <div className="flex items-center gap-2 px-4 py-2 border-b bg-card/50">

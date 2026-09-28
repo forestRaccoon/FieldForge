@@ -7,12 +7,20 @@ import { useTranslation } from '@/messages'
 import { cn } from '@lib/utils'
 import { ParameterRow } from './ParameterRow'
 
+// =============================================================================
+// ТИПЫ
+// =============================================================================
+
 interface ParameterGroupProps {
     deviceId: string
     group: ProfileGroup
     parameters: ProfileParameter[]
     editedCount: number
 }
+
+// =============================================================================
+// КОМПОНЕНТ
+// =============================================================================
 
 export function ParameterGroup({
                                    deviceId,

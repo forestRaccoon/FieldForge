@@ -149,6 +149,12 @@ export const en: Record<TranslationKey, string> = {
     'environment.unitId': 'Unit ID',
     'environment.concurrency': 'Concurrent IPs',
     'environment.updated': 'Environment settings updated. Don\'t forget to save the project.',
+    'environment.workTimeout': 'Read/write timeout, ms',
+    'environment.workTimeoutHint': 'How long to wait for a device response during normal work. 1000 ms is the working default.',
+    'environment.scanSection': 'Scanning',
+    'environment.scanTimeout': 'Scan timeout, ms',
+    'environment.scanConcurrency': 'Concurrent IPs',
+    'environment.scanHint': 'Timeout — how long to wait for a Modbus response from each IP. Concurrent IPs — how many addresses to check at once. For virtual machines increase the timeout and reduce concurrency.',
 
     // =============================================================================
     // Interfaces
@@ -220,6 +226,7 @@ export const en: Record<TranslationKey, string> = {
     'profile.catalogEmpty': 'Catalog is empty. Import profiles in the Catalog section.',
     'profile.nothingFound': 'Nothing found',
     'profile.assigned': 'Profile assigned: {name}',
+    'profile.notLoaded': 'Profile not loaded',
 
     // =============================================================================
     // Byte order
