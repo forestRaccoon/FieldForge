@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { loadProjectForEditing } from '@core/projects'
 import { sessionRegistry } from '@/app/api/_lib/sessionRegistry'
 import { ok, fail, withErrorHandling } from '@/app/api/_lib/respond'
 
@@ -16,6 +17,16 @@ export async function GET(
                 'session-not-open',
                 `Сессия проекта не открыта: ${decoded}`,
                 409
+            )
+        }
+
+        // Обновляем проект в сессии — если устройство только что добавлено,
+        // оно появится в deviceStates после refreshProject
+        const resolved = await loadProjectForEditing(decoded)
+        if (resolved.ok) {
+            await manager.refreshProject(
+                resolved.resolved.project,
+                resolved.resolved.profiles
             )
         }
 

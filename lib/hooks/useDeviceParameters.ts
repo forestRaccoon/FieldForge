@@ -6,7 +6,7 @@ import { api, ApiClientError } from '@lib/api'
 import { useProjectStore } from '@lib/stores'
 
 // =============================================================================
-// ТИПЫ ОТВЕТОВ API
+// ТИПЫ
 // =============================================================================
 
 interface ReadResponse {
@@ -30,10 +30,21 @@ interface WriteResponse {
 export function useDeviceParameters(deviceId: string | null) {
     const fileName = useProjectStore((s) => s.fileName)
     const updateDevice = useProjectStore((s) => s.updateDevice)
-    const clearAllEditedValues = useProjectStore((s) => s.clearAllEditedValues)
 
     const [reading, setReading] = useState(false)
     const [writing, setWriting] = useState(false)
+
+    // ===========================================================================
+    // ХЕЛПЕР: получить актуальный device из стора
+    // ===========================================================================
+
+    function getCurrentDevice() {
+        if (!deviceId) return null
+        return (
+            useProjectStore.getState().project?.devices.find((d) => d.id === deviceId) ??
+            null
+        )
+    }
 
     // ===========================================================================
     // ЧТЕНИЕ
@@ -43,9 +54,15 @@ export function useDeviceParameters(deviceId: string | null) {
         async (keys?: string[], section?: string): Promise<boolean> => {
             if (!deviceId || !fileName) return false
 
+            const device = getCurrentDevice()
+            if (!device) {
+                toast.error('Устройство не найдено в проекте')
+                return false
+            }
+
             setReading(true)
             try {
-                const body: Record<string, unknown> = {}
+                const body: Record<string, unknown> = { device }
                 if (keys) body.keys = keys
                 else if (section) body.section = section
 
@@ -55,19 +72,12 @@ export function useDeviceParameters(deviceId: string | null) {
                 )
 
                 // Обновляем значения в проекте
-                const device = useProjectStore
-                    .getState()
-                    .project?.devices.find((d) => d.id === deviceId)
+                const currentValues =
+                    device.status === 'identified' ? device.values : {}
+                updateDevice(deviceId, {
+                    values: { ...currentValues, ...result.values },
+                } as never)
 
-                if (device) {
-                    const currentValues =
-                        device.status === 'identified' ? device.values : {}
-                    updateDevice(deviceId, {
-                        values: { ...currentValues, ...result.values },
-                    } as never)
-                }
-
-                // Ошибки чтения отдельных параметров — показываем в тосте
                 if (result.errors.length > 0) {
                     toast.warning(
                         `Прочитано с ошибками: ${result.errors.length} параметров не ответили`
@@ -90,15 +100,18 @@ export function useDeviceParameters(deviceId: string | null) {
     // ЗАПИСЬ
     // ===========================================================================
 
-    /**
-     * Записывает переданные значения. Если `values` не передан — берёт все
-     * текущие edited-значения этого устройства из стора.
-     */
     const write = useCallback(
         async (values?: Record<string, number>): Promise<boolean> => {
             if (!deviceId || !fileName) return false
 
-            const editedValues = useProjectStore.getState().editedValues[deviceId] ?? {}
+            const device = getCurrentDevice()
+            if (!device) {
+                toast.error('Устройство не найдено в проекте')
+                return false
+            }
+
+            const editedValues =
+                useProjectStore.getState().editedValues[deviceId] ?? {}
             const toWrite = values ?? editedValues
 
             if (Object.keys(toWrite).length === 0) return true
@@ -107,27 +120,20 @@ export function useDeviceParameters(deviceId: string | null) {
             try {
                 const result = await api.post<WriteResponse>(
                     `/api/projects/${encodeURIComponent(fileName)}/devices/${deviceId}/write`,
-                    { values: toWrite }
+                    { device, values: toWrite }
                 )
 
-                // Обновляем values в проекте — теперь они отражают реальность
-                const device = useProjectStore
-                    .getState()
-                    .project?.devices.find((d) => d.id === deviceId)
+                // Обновляем values в проекте
+                const currentValues =
+                    device.status === 'identified' ? device.values : {}
 
-                if (device) {
-                    const currentValues =
-                        device.status === 'identified' ? device.values : {}
-
-                    const updatedValues = { ...currentValues }
-                    for (const key of result.written) {
-                        updatedValues[key] = toWrite[key]
-                    }
-
-                    updateDevice(deviceId, { values: updatedValues } as never)
+                const updatedValues = { ...currentValues }
+                for (const key of result.written) {
+                    updatedValues[key] = toWrite[key]
                 }
+                updateDevice(deviceId, { values: updatedValues } as never)
 
-                // Чистим только успешно записанные правки
+                // Чистим успешно записанные правки
                 for (const key of result.written) {
                     useProjectStore.getState().clearEditedValue(deviceId, key)
                 }

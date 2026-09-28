@@ -352,7 +352,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
                         </div>
                     )}
 
-                    {found.length > 0 && (
+                    {found.length > 0 ? (
                         <div className="border rounded-md max-h-64 overflow-auto">
                             {found.map((device, i) => {
                                 const address =
@@ -372,17 +372,25 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
                                             <Check className="h-3.5 w-3.5 text-status-online shrink-0" />
                                         )}
                                         <span className="font-mono text-xs text-muted-foreground">
-                      {address}
-                    </span>
+            {address}
+          </span>
                                         <span className="flex-1 truncate">
-                      {isUnknown
-                          ? t('device.unknown')
-                          : device.identification.profileKey ?? ''}
-                    </span>
+            {isUnknown
+                ? t('device.unknown')
+                : device.identification.profileKey ?? ''}
+          </span>
                                     </div>
                                 )
                             })}
                         </div>
+                    ) : (
+                        done &&
+                        !error && (
+                            <div className="flex items-center gap-2 p-4 border border-dashed rounded-md text-sm text-muted-foreground">
+                                <AlertCircle className="h-4 w-4 shrink-0" />
+                                <span>{t('scan.nothingFound')}</span>
+                            </div>
+                        )
                     )}
                 </div>
 

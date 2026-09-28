@@ -138,16 +138,44 @@ export default function ProjectPage({
 
         setSaving(true)
         try {
+            // 1. Сохраняем проект на диск
             const result = await api.put<{ fileName: string }>(
                 `/api/projects/${encodeURIComponent(decoded)}/save`,
                 { project, previousFileName: decoded }
             )
 
             markClean()
-            toast.success(t('project.saved'))
 
+            // 2. Если проект переименован — уходим на новый URL.
+            //    Там страница перемонтируется, sessionManager пересоздастся сам.
             if (result.fileName !== decoded) {
+                toast.success(t('project.saved'))
                 router.replace(`/projects/${encodeURIComponent(result.fileName)}`)
+                return
+            }
+
+            // 3. Переоткрываем сессию, чтобы sessionManager получил
+            //    актуальные настройки окружения (COM-порт, TCP-сеть и т. п.)
+            try {
+                await api.post(`/api/projects/${encodeURIComponent(decoded)}/close`)
+
+                const openResult = await api.post<{
+                    connectionState: string
+                    transportDescription: string | null
+                    deviceCount: number
+                }>(`/api/projects/${encodeURIComponent(decoded)}/open`)
+
+                setConnectionState(
+                    openResult.connectionState as never,
+                    openResult.transportDescription
+                )
+
+                toast.success(t('project.saved'))
+            } catch (e) {
+                // Сохранение прошло, но переоткрытие упало —
+                // сообщаем пользователю, что соединение нужно восстановить вручную
+                setConnectionState('error', null)
+                toast.warning(t('project.savedButReconnectFailed'))
             }
         } catch (e) {
             toast.error(translateError(e))

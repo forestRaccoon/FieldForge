@@ -1,21 +1,23 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { ProjectDeviceSchema } from '@core/models'
 import { sessionRegistry } from '@/app/api/_lib/sessionRegistry'
 import { ok, fail, withErrorHandling } from '@/app/api/_lib/respond'
+import { createLogger } from '@core/utils/logger'
+
+const log = createLogger('DeviceWrite')
 
 // =============================================================================
 // СХЕМА
 // =============================================================================
 
 const WriteBodySchema = z.object({
-    /**
-     * Значения для записи: ключ параметра → человекочитаемое значение.
-     */
+    device: ProjectDeviceSchema.optional(),
     values: z.record(z.string(), z.number()),
 })
 
 // =============================================================================
-// POST — запись параметров
+// POST
 // =============================================================================
 
 export async function POST(
@@ -38,7 +40,23 @@ export async function POST(
         const body = await request.json()
         const input = WriteBodySchema.parse(body)
 
-        const session = manager.getDeviceSession(deviceId)
+        if (input.device && !manager.getDeviceState(deviceId)) {
+            try {
+                await manager.ensureDeviceSessionFromFrontend(input.device)
+            } catch (e) {
+                log.warn(`ensureDeviceSessionFromFrontend: ${(e as Error).message}`)
+                return fail('device-session-error', (e as Error).message, 409)
+            }
+        }
+
+        let session
+        try {
+            session = await manager.getDeviceSession(deviceId)
+        } catch (e) {
+            log.warn(`getDeviceSession: ${(e as Error).message}`)
+            return fail('device-session-error', (e as Error).message, 409)
+        }
+
         const result = await session.writeParameters(input.values)
 
         return ok({

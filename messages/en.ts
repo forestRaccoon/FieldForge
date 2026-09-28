@@ -47,6 +47,8 @@ export const en: Record<TranslationKey, string> = {
     'project.disabledDevices': 'Disabled',
     'project.scan.rtu': 'Scan bus',
     'project.scan.tcp': 'Scan network',
+    'project.savedButReconnectFailed':
+        'Project saved, but failed to reconnect. Please reconnect manually.',
 
     // =============================================================================
     // New project
@@ -250,6 +252,7 @@ export const en: Record<TranslationKey, string> = {
     'scan.cancelled': 'Cancelled',
     'scan.connectionLost': 'Connection lost',
     'scan.startError': 'Start error',
+    'scan.nothingFound': 'No devices found',
 
     // =============================================================================
     // Digits
@@ -269,6 +272,10 @@ export const en: Record<TranslationKey, string> = {
     'error.writeError': 'Data write error',
     'error.invalidResponse': 'Server returned invalid response',
     'error.unknown': 'Unknown error',
+    'error.deviceSession':
+        'Failed to open device session. Reopen the project or reconnect.',
+    'error.deviceNotIdentified':
+        'Device is not identified. Assign a profile.',
 
     // =============================================================================
     // Toasts

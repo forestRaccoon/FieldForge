@@ -20,9 +20,6 @@ export interface ApiError {
 
 export type ApiResponse<T> = ApiSuccess<T> | ApiError
 
-/**
- * Ошибка API, которую можно поймать в UI.
- */
 export class ApiClientError extends Error {
     readonly type: string
     readonly details: unknown
@@ -45,7 +42,6 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     const response = await fetch(url, {
         ...options,
         headers: {
-            // Для multipart не ставим Content-Type — браузер сам добавит boundary
             ...(isMultipart ? {} : { 'Content-Type': 'application/json' }),
             ...options.headers,
         },
@@ -100,15 +96,13 @@ export const api = {
 }
 
 // =============================================================================
-// УТИЛИТЫ ДЛЯ URL
+// URL
 // =============================================================================
 
-/** Encode ключа профиля для URL. `veda-mc.vf-101@1.0.0` → `veda-mc.vf-101%401.0.0` */
 export function encodeProfileKey(key: string): string {
     return encodeURIComponent(key)
 }
 
-/** Encode имени файла проекта для URL. */
 export function encodeFileName(name: string): string {
     return encodeURIComponent(name)
 }
@@ -117,17 +111,8 @@ export function encodeFileName(name: string): string {
 // ЛОКАЛИЗАЦИЯ ОШИБОК
 // =============================================================================
 
-/**
- * Карта известных типов ошибок бэкенда на ключи локализации.
- *
- * Бэкенд возвращает `type` (машинный код) и `message` (человекочитаемый текст
- * на русском). UI использует эту карту, чтобы подставить перевод по ключу
- * вместо русского сообщения.
- *
- * Если тип не найден — показывается исходный message от бэкенда.
- */
 const ERROR_TYPE_TO_KEY: Record<string, TranslationKey> = {
-    // Из withErrorHandling и respond
+    // Общие
     'bad-request': 'error.invalidResponse',
     'not-found': 'error.profileNotFound',
     'conflict': 'error.missingProfiles',
@@ -135,28 +120,26 @@ const ERROR_TYPE_TO_KEY: Record<string, TranslationKey> = {
     'invalid-response': 'error.invalidResponse',
     'schema': 'error.invalidResponse',
 
-    // Из importProfile
+    // Импорт профилей
     'invalid-json': 'error.invalidResponse',
     'code-conflict': 'error.missingProfiles',
     'needs-overwrite-confirmation': 'import.exists',
     'save-failed': 'error.writeError',
 
-    // Из сессий
+    // Сессии
     'session-not-open': 'error.sessionNotOpen',
+    'device-session-error': 'error.deviceSession',
     'device-not-found': 'error.profileNotFound',
+    'device-not-identified': 'error.deviceNotIdentified',
     'scan-not-found': 'error.profileNotFound',
 
-    // Общие
+    // Чтение / запись
     'read-error': 'error.readError',
     'write-error': 'error.writeError',
     'timeout': 'error.timeout',
     'connection-error': 'error.connection',
 }
 
-/**
- * Возвращает ключ локализации для ошибки API или null.
- * Используется в UI для перевода сообщений об ошибках.
- */
 export function getErrorTranslationKey(
     error: ApiClientError
 ): TranslationKey | null {

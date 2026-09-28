@@ -1,24 +1,25 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { ProjectDeviceSchema } from '@core/models'
 import { sessionRegistry } from '@/app/api/_lib/sessionRegistry'
 import { ok, fail, withErrorHandling } from '@/app/api/_lib/respond'
+import { createLogger } from '@core/utils/logger'
+
+const log = createLogger('DeviceRead')
 
 // =============================================================================
-// СХЕМА ВХОДНЫХ ДАННЫХ
+// СХЕМА
 // =============================================================================
 
 const ReadBodySchema = z.object({
-    /**
-     * Ключи параметров для чтения.
-     * Если не заданы — читается всё (все секции).
-     * Если задан `section` — читается вся секция.
-     */
+    /** Устройство от фронта — на случай, если проект ещё не сохранён */
+    device: ProjectDeviceSchema.optional(),
     keys: z.array(z.string()).optional(),
     section: z.enum(['configuration', 'monitoring', 'communication']).optional(),
 })
 
 // =============================================================================
-// POST — чтение параметров
+// POST
 // =============================================================================
 
 export async function POST(
@@ -42,14 +43,31 @@ export async function POST(
         try {
             body = await request.json()
         } catch {
-            // Пустое тело — читаем всё
+            // пустое тело
         }
-
         const input = ReadBodySchema.parse(body)
 
-        const session = manager.getDeviceSession(deviceId)
+        // Если устройство прислал фронт — гарантируем сессию.
+        // Это обрабатывает случай, когда пользователь добавил устройство,
+        // но не сохранил проект на диск.
+        if (input.device && !manager.getDeviceState(deviceId)) {
+            try {
+                await manager.ensureDeviceSessionFromFrontend(input.device)
+            } catch (e) {
+                log.warn(`ensureDeviceSessionFromFrontend: ${(e as Error).message}`)
+                return fail('device-session-error', (e as Error).message, 409)
+            }
+        }
 
-        // Определяем, что читать
+        // Получаем сессию (может быть создана лениво)
+        let session
+        try {
+            session = await manager.getDeviceSession(deviceId)
+        } catch (e) {
+            log.warn(`getDeviceSession: ${(e as Error).message}`)
+            return fail('device-session-error', (e as Error).message, 409)
+        }
+
         let result
         if (input.keys) {
             result = await session.readParameters(input.keys)

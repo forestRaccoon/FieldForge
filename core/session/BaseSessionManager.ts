@@ -6,6 +6,7 @@ import {
 } from '@core/models'
 import { ModbusClient } from '@core/modbus'
 import { DeviceSession, RunStatusPoller } from '@core/device'
+import { profileRegistry } from '@core/profiles'
 import type { ITransport } from '@core/transport'
 import { createLogger } from '@core/utils/logger'
 import type {
@@ -33,43 +34,20 @@ export abstract class BaseSessionManager implements ISessionManager {
     > = new Set()
 
     // ===========================================================================
-    // АБСТРАКТНЫЕ МЕТОДЫ (реализуются в наследниках)
+    // АБСТРАКТНЫЕ
     // ===========================================================================
 
-    /**
-     * Открывает транспорт(ы) для проекта. Вызывается из open().
-     * Должен установить this.connectionState.
-     */
     protected abstract openTransports(): Promise<void>
-
-    /**
-     * Закрывает все транспорты. Вызывается из close() и reconnect().
-     */
     protected abstract closeTransports(): Promise<void>
+    protected abstract getTransportForDevice(
+        device: ProjectDevice
+    ): Promise<ITransport>
 
-    /**
-     * Возвращает транспорт для конкретного устройства.
-     * Для RTU — общий транспорт окружения.
-     * Для TCP — отдельный транспорт на IP устройства.
-     *
-     * ВАЖНО: транспорт должен быть уже открыт (openTransports/открытие по месту).
-     */
-    protected abstract getTransportForDevice(device: ProjectDevice): Promise<import('@core/transport').ITransport>
-
-    /**
-     * Описание транспорта для логов и UI.
-     */
     abstract getTransportDescription(): string | null
-    /**
-     * Возвращает транспорт окружения.
-     *   - RTU: единственный COM-транспорт
-     *   - TCP: null (у TCP нет общего транспорта)
-     *
-     * Используется сканером для RTU-сканирования.
-     */
     abstract getTransport(): ITransport | null
+
     // ===========================================================================
-    // ОТКРЫТИЕ И ЗАКРЫТИЕ
+    // ОТКРЫТИЕ / ЗАКРЫТИЕ
     // ===========================================================================
 
     async open(options: OpenSessionOptions): Promise<void> {
@@ -89,7 +67,6 @@ export abstract class BaseSessionManager implements ISessionManager {
         } catch (e) {
             this.connectionState = 'error'
             log.error(`Не удалось открыть соединение: ${(e as Error).message}`)
-            // Не бросаем — работаем оффлайн
             return
         }
 
@@ -130,7 +107,75 @@ export abstract class BaseSessionManager implements ISessionManager {
     }
 
     // ===========================================================================
-    // ЧТЕНИЕ СОСТОЯНИЯ
+    // ОБНОВЛЕНИЕ ПРОЕКТА
+    // ===========================================================================
+
+    /**
+     * Заменяет снимок проекта в сессии. Создаёт сессии для новых
+     * identified-устройств, удаляет для удалённых. Транспорт не трогает.
+     */
+    async refreshProject(
+        project: Project,
+        profiles: Record<string, Profile>
+    ): Promise<void> {
+        this.project = project
+        this.profiles = profiles
+
+        // 1. Убираем сессии удалённых устройств
+        const currentIds = new Set(project.devices.map((d) => d.id))
+        for (const [id, state] of Array.from(this.deviceStates.entries())) {
+            if (!currentIds.has(id)) {
+                state.poller?.stop()
+                this.deviceStates.delete(id)
+                log.debug(`Удалена сессия удалённого устройства: ${id}`)
+            }
+        }
+
+        // 2. Создаём сессии для новых identified-устройств
+        for (const device of project.devices) {
+            if (!device.enabled) continue
+            if (device.status !== 'identified') continue
+            if (this.deviceStates.has(device.id)) continue
+
+            try {
+                await this.createDeviceSession(device)
+            } catch (e) {
+                log.warn(
+                    `Не удалось создать сессию для ${device.name}: ${(e as Error).message}`
+                )
+            }
+        }
+    }
+
+    /**
+     * Используется, когда пользователь добавил устройство в UI,
+     * но проект ещё не сохранён на диск. Профиль подтягивается из реестра.
+     */
+    async ensureDeviceSessionFromFrontend(device: ProjectDevice): Promise<void> {
+        if (this.deviceStates.has(device.id)) return
+
+        if (device.status !== 'identified') {
+            throw new Error(`Устройство не опознано: ${device.id}`)
+        }
+        if (!device.profileRef) {
+            throw new Error(`У устройства нет профиля: ${device.id}`)
+        }
+
+        // Подтягиваем профиль из реестра
+        await profileRegistry.ensureLoaded()
+        const profile = await profileRegistry.getByKey(device.profileRef)
+        if (!profile) {
+            throw new Error(`Профиль не найден в каталоге: ${device.profileRef}`)
+        }
+
+        // Регистрируем профиль в сессии, чтобы createDeviceSession его нашёл
+        this.profiles = { ...this.profiles, [device.profileRef]: profile }
+
+        await this.createDeviceSession(device)
+    }
+
+    // ===========================================================================
+    // СОСТОЯНИЕ
     // ===========================================================================
 
     isOpen(): boolean {
@@ -157,16 +202,35 @@ export abstract class BaseSessionManager implements ISessionManager {
         return this.deviceStates.get(deviceId) ?? null
     }
 
-    getDeviceSession(deviceId: string): DeviceSession {
-        const state = this.deviceStates.get(deviceId)
-        if (!state) {
-            throw new Error(`Сессия устройства не найдена: ${deviceId}`)
+    async getDeviceSession(deviceId: string): Promise<DeviceSession> {
+        const existing = this.deviceStates.get(deviceId)
+        if (existing) return existing.session
+
+        // Проверяем по снимку проекта
+        if (!this.project) {
+            throw new Error('Проект не открыт')
         }
-        return state.session
+
+        const device = this.project.devices.find((d) => d.id === deviceId)
+        if (device) {
+            await this.createDeviceSession(device)
+        }
+
+        const created = this.deviceStates.get(deviceId)
+        if (!created) {
+            throw new Error(`Не удалось создать сессию устройства: ${deviceId}`)
+        }
+        return created.session
     }
 
-    getAllStatuses(): Array<{ deviceId: string; status: import('@core/device').RunStatusSnapshot }> {
-        const result: Array<{ deviceId: string; status: import('@core/device').RunStatusSnapshot }> = []
+    getAllStatuses(): Array<{
+        deviceId: string
+        status: import('@core/device').RunStatusSnapshot
+    }> {
+        const result: Array<{
+            deviceId: string
+            status: import('@core/device').RunStatusSnapshot
+        }> = []
         for (const state of this.deviceStates.values()) {
             if (state.lastStatus) {
                 result.push({ deviceId: state.deviceId, status: state.lastStatus })
@@ -174,10 +238,6 @@ export abstract class BaseSessionManager implements ISessionManager {
         }
         return result
     }
-
-    // ===========================================================================
-    // ПОДПИСКА
-    // ===========================================================================
 
     subscribeToStatuses(
         listener: (deviceId: string, status: import('@core/device').RunStatusSnapshot) => void
@@ -189,7 +249,7 @@ export abstract class BaseSessionManager implements ISessionManager {
     }
 
     // ===========================================================================
-    // СОЗДАНИЕ СЕССИЙ УСТРОЙСТВ
+    // СОЗДАНИЕ СЕССИЙ
     // ===========================================================================
 
     protected async createDeviceSessions(): Promise<void> {
@@ -212,6 +272,7 @@ export abstract class BaseSessionManager implements ISessionManager {
     protected async createDeviceSession(device: ProjectDevice): Promise<void> {
         if (device.status !== 'identified') return
         if (!this.project) return
+        if (this.deviceStates.has(device.id)) return
 
         const profile = this.profiles[device.profileRef]
         if (!profile) {
@@ -221,10 +282,8 @@ export abstract class BaseSessionManager implements ISessionManager {
 
         const transport = await this.getTransportForDevice(device)
 
-        // Slave ID / Unit ID
-        const slaveId = 'slaveId' in device.address
-            ? device.address.slaveId
-            : device.address.unitId
+        const slaveId =
+            'slaveId' in device.address ? device.address.slaveId : device.address.unitId
 
         const env = this.project.environment
         const timeout = env.type === 'rtu' ? env.rtu.timeout : env.tcp.timeout
@@ -240,7 +299,6 @@ export abstract class BaseSessionManager implements ISessionManager {
         const byteOrder: ByteOrder = device.byteOrder ?? profile.defaults.byteOrder
         const session = new DeviceSession(client, profile, byteOrder)
 
-        // Поллер статуса
         let poller: RunStatusPoller | null = null
         if (profile.status) {
             poller = new RunStatusPoller(session, profile)
@@ -265,7 +323,7 @@ export abstract class BaseSessionManager implements ISessionManager {
     }
 
     // ===========================================================================
-    // ВНУТРЕННЕЕ: УВЕДОМЛЕНИЯ
+    // УВЕДОМЛЕНИЯ
     // ===========================================================================
 
     private notifyStatusListeners(

@@ -43,9 +43,15 @@ export const ACCESS_LEVELS = ['r', 'w', 'rw'] as const
 export type AccessLevel = (typeof ACCESS_LEVELS)[number]
 
 /** Протоколы связи, поддерживаемые устройством. */
-export const PROTOCOLS = ['modbus-rtu', 'modbus-tcp', 'profibus-dp', 'can'] as const
+/** Протоколы связи, поддерживаемые устройством. */
+export const PROTOCOLS = [
+    'modbus-rtu',
+    'modbus-tcp',
+    'profibus-dp',
+    'can',
+    'bacnet',
+] as const
 export type Protocol = (typeof PROTOCOLS)[number]
-
 // =============================================================================
 // УТИЛИТЫ ТИПОВ
 // =============================================================================
