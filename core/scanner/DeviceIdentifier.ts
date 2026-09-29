@@ -13,13 +13,9 @@ const log = createLogger('DeviceIdentifier')
 export type IdentificationMethod = 'deviceId' | 'fingerprint' | 'none'
 
 export interface IdentificationResult {
-    /** Метод, которым удалось опознать (или 'none', если не удалось). */
     method: IdentificationMethod
-    /** Ключ профиля `code@version`, если опознали. */
     profileKey: string | null
-    /** Профиль, если опознали. */
     profile: Profile | null
-    /** Сырые данные от FC 0x2B (если устройство ответило). */
     deviceIdData: {
         vendorName?: string
         productName?: string
@@ -32,30 +28,23 @@ export interface IdentificationResult {
 // ОСНОВНАЯ ФУНКЦИЯ
 // =============================================================================
 
-/**
- * Идентификация устройства.
- *
- * Алгоритм:
- *   1. Пробуем FC 0x2B (Read Device Identification).
- *      Если устройство ответило — сопоставляем vendorName + productName
- *      с `identification.deviceId` профилей из каталога.
- *   2. Если 0x2B не поддерживается или не совпало —
- *      пробуем fingerprint: читаем регистры из `identification.fingerprint`
- *      каждого профиля и сверяем с ожидаемыми значениями.
- *   3. Если ничего не подошло — возвращаем method: 'none'.
- *
- * Все ошибки чтения глотаются — если устройство не отвечает, вернём 'none'.
- */
 export async function identifyDevice(
     client: ModbusClient,
     byteOrder: { swapBytes: boolean; swapWords: boolean }
 ): Promise<IdentificationResult> {
-    // 1. Пробуем Read Device Identification (FC 0x2B)
+    // ===========================================================================
+    // ШАГ 1: FC 0x2B
+    // ===========================================================================
+
     const deviceIdResult = await tryDeviceId(client)
+
     if (deviceIdResult) {
+        // 1a. Полное совпадение по vendorName + productName
         const matchedProfile = matchByDeviceId(deviceIdResult)
         if (matchedProfile) {
-            log.info(`Устройство опознано через 0x2B: ${matchedProfile.code}@${matchedProfile.version}`)
+            log.info(
+                `Устройство опознано через 0x2B: ${matchedProfile.code}@${matchedProfile.version}`
+            )
             return {
                 method: 'deviceId',
                 profileKey: `${matchedProfile.code}@${matchedProfile.version}`,
@@ -63,31 +52,73 @@ export async function identifyDevice(
                 deviceIdData: deviceIdResult,
             }
         }
-    }
 
-    // 2. Пробуем fingerprint
-    const fpResult = await tryFingerprint(client, byteOrder)
-    if (fpResult) {
-        log.info(`Устройство опознано через fingerprint: ${fpResult.code}@${fpResult.version}`)
+        // 1b. Полного совпадения нет, но есть vendorName — соберём вендорские
+        //     профили, чтобы проверить их fingerprint'ы в первую очередь.
+        const vendorCandidates = deviceIdResult.vendorName
+            ? findProfilesByVendor(deviceIdResult.vendorName)
+            : []
+
+        if (vendorCandidates.length > 0) {
+            log.debug(
+                `0x2B вернул vendor="${deviceIdResult.vendorName}", профиль не найден. ` +
+                `Приоритетный fingerprint среди ${vendorCandidates.length} профилей вендора`
+            )
+        }
+
+        const fpResult = await tryFingerprint(client, byteOrder, vendorCandidates)
+        if (fpResult) {
+            log.info(
+                `Устройство опознано через fingerprint: ${fpResult.code}@${fpResult.version}`
+            )
+            return {
+                method: 'fingerprint',
+                profileKey: `${fpResult.code}@${fpResult.version}`,
+                profile: fpResult,
+                deviceIdData: deviceIdResult,
+            }
+        }
+
+        // Не опознали, но 0x2B что-то вернул
         return {
-            method: 'fingerprint',
-            profileKey: `${fpResult.code}@${fpResult.version}`,
-            profile: fpResult,
+            method: 'none',
+            profileKey: null,
+            profile: null,
             deviceIdData: deviceIdResult,
         }
     }
 
-    // 3. Не опознали
+    // ===========================================================================
+    // ШАГ 2: fingerprint по всем профилям (0x2B не сработал)
+    // ===========================================================================
+
+    const fpResult = await tryFingerprint(client, byteOrder, [])
+    if (fpResult) {
+        log.info(
+            `Устройство опознано через fingerprint: ${fpResult.code}@${fpResult.version}`
+        )
+        return {
+            method: 'fingerprint',
+            profileKey: `${fpResult.code}@${fpResult.version}`,
+            profile: fpResult,
+            deviceIdData: null,
+        }
+    }
+
+    // ===========================================================================
+    // ШАГ 3: ничего не подошло
+    // ===========================================================================
+
     return {
         method: 'none',
         profileKey: null,
         profile: null,
-        deviceIdData: deviceIdResult,
+        deviceIdData: null,
     }
 }
 
 // =============================================================================
-// 0x2B
+// КАСКАД 1: 0x2B
 // =============================================================================
 
 async function tryDeviceId(
@@ -95,12 +126,7 @@ async function tryDeviceId(
 ): Promise<IdentificationResult['deviceIdData'] | null> {
     try {
         const data = await client.readDeviceIdentification()
-
-        // Если устройство ответило, но без ключевых полей — считаем,
-        // что 0x2B формально поддерживается, но информативности мало
-        if (!data.vendorName && !data.productName) {
-            return null
-        }
+        if (!data.vendorName && !data.productName) return null
 
         return {
             vendorName: data.vendorName,
@@ -110,10 +136,8 @@ async function tryDeviceId(
         }
     } catch (e) {
         if (e instanceof ModbusExceptionError) {
-            // Устройство явно ответило «не поддерживаю» — это нормально
             log.debug('Устройство не поддерживает 0x2B')
         } else {
-            // Таймаут или другая ошибка — тоже просто не опознали по этому методу
             log.debug(`0x2B не удалось: ${(e as Error).message}`)
         }
         return null
@@ -121,15 +145,9 @@ async function tryDeviceId(
 }
 
 // =============================================================================
-// СОПОСТАВЛЕНИЕ ПО 0x2B
+// ПОИСК ПРОФИЛЯ ПО 0x2B
 // =============================================================================
 
-/**
- * Ищет профиль, у которого `identification.deviceId.vendorName` и
- * `identification.deviceId.productName` совпадают с тем, что вернуло устройство.
- *
- * Оба поля обязаны совпасть. Частичное совпадение не считаем.
- */
 function matchByDeviceId(
     data: NonNullable<IdentificationResult['deviceIdData']>
 ): Profile | null {
@@ -139,47 +157,74 @@ function matchByDeviceId(
 
     for (const profile of allProfiles) {
         const id = profile.identification.deviceId
-        if (id.vendorName === data.vendorName && id.productName === data.productName) {
+        if (
+            id.vendorName === data.vendorName &&
+            id.productName === data.productName
+        ) {
             return profile
         }
     }
 
     log.debug(
-        `0x2B вернул vendor="${data.vendorName}", product="${data.productName}", но профиля с таким identification нет`
+        `0x2B вернул vendor="${data.vendorName}", product="${data.productName}", ` +
+        `но профиля с таким identification нет`
     )
     return null
 }
 
+/**
+ * Возвращает профили, у которых `identification.deviceId.vendorName`
+ * совпадает с указанным (регистронезависимо, trim).
+ */
+function findProfilesByVendor(vendorName: string): Profile[] {
+    const target = vendorName.trim().toLowerCase()
+    const allProfiles = profileRegistry.getAll()
+
+    return allProfiles.filter(
+        (p) =>
+            p.identification.deviceId.vendorName.trim().toLowerCase() === target
+    )
+}
+
 // =============================================================================
-// FINGERPRINT
+// КАСКАД 2: FINGERPRINT
 // =============================================================================
 
 /**
  * Пробует опознать устройство по fingerprint-регистрам.
  *
- * Для каждого профиля с непустым fingerprint:
- *   - читаем все регистры из fingerprint
- *   - сравниваем с ожидаемыми значениями
- *   - если все совпали — профиль найден
+ * @param priorityCandidates — профили, которые проверяются первыми
+ *   (например, все профили конкретного вендора, если 0x2B вернул его имя).
+ *   После них — все остальные профили каталога, исключая уже проверенные.
  */
 async function tryFingerprint(
     client: ModbusClient,
-    byteOrder: { swapBytes: boolean; swapWords: boolean }
+    byteOrder: { swapBytes: boolean; swapWords: boolean },
+    priorityCandidates: Profile[]
 ): Promise<Profile | null> {
     const allProfiles = profileRegistry.getAll()
-    const candidates = allProfiles.filter(
-        (p) => p.identification.fingerprint && p.identification.fingerprint.length > 0
+
+    const withFingerprint = (p: Profile) =>
+        p.identification.fingerprint && p.identification.fingerprint.length > 0
+
+    // Формируем очередь: сначала приоритетные, потом остальные
+    const priorityKeys = new Set(
+        priorityCandidates.map((p) => `${p.code}@${p.version}`)
     )
 
-    if (candidates.length === 0) return null
+    const priorityList = priorityCandidates.filter(withFingerprint)
+    const restList = allProfiles.filter(
+        (p) => withFingerprint(p) && !priorityKeys.has(`${p.code}@${p.version}`)
+    )
 
-    // Для каждого профиля-кандидата пробуем прочитать fingerprint
-    for (const profile of candidates) {
+    const queue = [...priorityList, ...restList]
+
+    if (queue.length === 0) return null
+
+    for (const profile of queue) {
         const fp = profile.identification.fingerprint!
         const matched = await checkFingerprint(client, fp, byteOrder)
-        if (matched) {
-            return profile
-        }
+        if (matched) return profile
     }
 
     return null
@@ -209,12 +254,10 @@ async function checkFingerprint(
                 1
             )
 
-            // Приводим expected к массиву для единообразной проверки
             const expectedValues = Array.isArray(entry.expected)
                 ? entry.expected
                 : [entry.expected]
 
-            // Совпало, если значение равно хотя бы одному из expected
             const matched = expectedValues.some((exp) => {
                 if (entry.type === 'float32') {
                     return compareFloat32Bitwise(exp, value)
@@ -222,9 +265,7 @@ async function checkFingerprint(
                 return value === exp
             })
 
-            if (!matched) {
-                return false
-            }
+            if (!matched) return false
         } catch {
             return false
         }
@@ -233,6 +274,17 @@ async function checkFingerprint(
     return true
 }
 
+// =============================================================================
+// УТИЛИТЫ СРАВНЕНИЯ
+// =============================================================================
+
+/**
+ * Побитовое сравнение двух float32-значений.
+ *
+ * Обычное сравнение через === не подходит для fingerprint: производитель
+ * записал в регистр конкретное битовое представление, и даже «одинаковые»
+ * математически значения могут отличаться в младших битах.
+ */
 function compareFloat32Bitwise(expected: number, actual: number): boolean {
     const buf = new ArrayBuffer(4)
     const view = new DataView(buf)

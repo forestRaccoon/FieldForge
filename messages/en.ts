@@ -205,7 +205,18 @@ export const en: Record<TranslationKey, string> = {
     'device.writeError': 'Write error',
     'device.loadError': 'Failed to load project',
     'device.saveError': 'Save error',
-
+    'device.identify': 'Identify',
+    'device.identified': 'Identified: {name}',
+    'device.identifyFailed': 'Failed to identify device',
+    'device.image': 'Image',
+    'device.imageUpload': 'Upload image',
+    'device.imageReplace': 'Replace image',
+    'device.imageDelete': 'Delete image',
+    'device.imageDeleteConfirm': 'Delete device image?',
+    'device.imageUploaded': 'Image uploaded',
+    'device.imageDeleted': 'Image deleted',
+    'device.imageHint': 'PNG, JPG, SVG, WebP, or GIF. Maximum 1 MB.',
+    'device.versions': 'Versions',
     // =============================================================================
     // Parameters
     // =============================================================================

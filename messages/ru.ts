@@ -203,7 +203,18 @@ export const ru = {
     'device.writeError': 'Ошибка записи',
     'device.loadError': 'Не удалось загрузить проект',
     'device.saveError': 'Ошибка сохранения',
-
+    'device.identify': 'Опознать',
+    'device.identified': 'Опознано: {name}',
+    'device.identifyFailed': 'Не удалось опознать устройство',
+    'device.image': 'Изображение',
+    'device.imageUpload': 'Загрузить изображение',
+    'device.imageReplace': 'Заменить изображение',
+    'device.imageDelete': 'Удалить изображение',
+    'device.imageDeleteConfirm': 'Удалить изображение устройства?',
+    'device.imageUploaded': 'Изображение загружено',
+    'device.imageDeleted': 'Изображение удалено',
+    'device.imageHint': 'PNG, JPG, SVG, WebP или GIF. Максимум 1 МБ.',
+    'device.versions': 'Версии',
     // =============================================================================
     // Параметры
     // =============================================================================

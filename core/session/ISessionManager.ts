@@ -6,6 +6,7 @@ import type {
 } from '@core/models'
 import type { DeviceSession, RunStatusPoller, RunStatusSnapshot } from '@core/device'
 import type { ITransport } from '@core/transport'
+import type { IdentificationResult } from '@core/scanner'
 
 // =============================================================================
 // ТИПЫ
@@ -18,12 +19,6 @@ export interface DeviceRuntimeState {
     session: DeviceSession
     poller: RunStatusPoller | null
     lastStatus: RunStatusSnapshot | null
-
-    /**
-     * Адрес, по которому была создана сессия.
-     * Нужен, чтобы понять, надо ли пересоздать сессию при смене адреса
-     * (например, пользователь поменял slaveId через Fd.02 в профиле).
-     */
     address: Address
 }
 
@@ -54,12 +49,14 @@ export interface ISessionManager {
     getDeviceState(deviceId: string): DeviceRuntimeState | null
     getDeviceSession(deviceId: string): Promise<DeviceSession>
 
-    /**
-     * Гарантирует сессию для устройства из фронта.
-     * Если сессия уже есть, но адрес устройства изменился —
-     * пересоздаёт сессию под новый адрес.
-     */
     ensureDeviceSessionFromFrontend(device: ProjectDevice): Promise<void>
+
+    /**
+     * Разово опрашивает устройство для идентификации (0x2B + fingerprint).
+     * Не создаёт долгоживущую сессию, работает через временный ModbusClient.
+     * Используется для кнопки «Опознать» у Unknown-устройств.
+     */
+    identifyDeviceOnce(device: ProjectDevice): Promise<IdentificationResult>
 
     getAllStatuses(): Array<{ deviceId: string; status: RunStatusSnapshot }>
 

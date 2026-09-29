@@ -1,8 +1,13 @@
 'use client'
 
 import { useState } from 'react'
+import { Loader2, ScanSearch } from 'lucide-react'
+import { toast } from 'sonner'
+import type { Profile } from '@core/models'
+import { api, ApiClientError, encodeProfileKey } from '@lib/api'
 import { useProjectStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
+import { useErrorMessage } from '@lib/hooks'
 import { Button } from '@components/ui/button'
 import { Input } from '@components/ui/input'
 import { Label } from '@components/ui/label'
@@ -10,20 +15,38 @@ import { AssignProfileDialog } from '@components/device/AssignProfileDialog'
 import { ByteOrderDialog } from './ByteOrderDialog'
 
 // =============================================================================
+// ТИПЫ
+// =============================================================================
+
+interface IdentifyResponse {
+    method: 'deviceId' | 'fingerprint' | 'none'
+    profileKey: string | null
+    deviceIdData: {
+        vendorName?: string
+        productName?: string
+        productCode?: string
+        majorMinorRevision?: string
+    } | null
+}
+
+// =============================================================================
 // КОМПОНЕНТ
 // =============================================================================
 
 export function DeviceProperties() {
     const { t } = useTranslation()
+    const translateError = useErrorMessage()
     const project = useProjectStore((s) => s.project)
     const selectedId = useProjectStore((s) => s.selectedDeviceId)
     const updateDevice = useProjectStore((s) => s.updateDevice)
     const profiles = useProjectStore((s) => s.profiles)
     const removeDevice = useProjectStore((s) => s.removeDevice)
     const selectDevice = useProjectStore((s) => s.selectDevice)
+    const fileName = useProjectStore((s) => s.fileName)
 
     const [assignDialogOpen, setAssignDialogOpen] = useState(false)
     const [byteOrderDialogOpen, setByteOrderDialogOpen] = useState(false)
+    const [identifying, setIdentifying] = useState(false)
 
     const device = project?.devices.find((d) => d.id === selectedId)
     if (!device) return null
@@ -31,6 +54,10 @@ export function DeviceProperties() {
     const profile =
         device.status === 'identified' ? profiles[device.profileRef] : null
     const isUnknown = device.status === 'unknown'
+
+    // ===========================================================================
+    // ДЕЙСТВИЯ
+    // ===========================================================================
 
     function handleNameChange(name: string) {
         updateDevice(device!.id, { name })
@@ -45,6 +72,54 @@ export function DeviceProperties() {
         removeDevice(device!.id)
         selectDevice(null)
     }
+
+    async function handleIdentify() {
+        if (!fileName || !device) return
+        setIdentifying(true)
+        try {
+            const result = await api.post<IdentifyResponse>(
+                `/api/projects/${encodeURIComponent(fileName)}/devices/${device.id}/identify`,
+                { device }
+            )
+
+            if (result.method === 'none' || !result.profileKey) {
+                const hint = result.deviceIdData?.vendorName
+                    ? ` (${result.deviceIdData.vendorName}${
+                        result.deviceIdData.productName
+                            ? ` / ${result.deviceIdData.productName}`
+                            : ''
+                    })`
+                    : ''
+                toast.warning(t('device.identifyFailed') + hint)
+                return
+            }
+
+            // Профиль найден — загружаем его полное содержимое и назначаем
+            const profile = await api.get<Profile>(
+                `/api/profiles/${encodeProfileKey(result.profileKey)}`
+            )
+
+            updateDevice(device.id, {
+                status: 'identified',
+                profileRef: result.profileKey,
+                byteOrder: profile.defaults.byteOrder,
+            } as never)
+
+            toast.success(
+                t('device.identified', {
+                    name: `${profile.vendor} ${profile.model}`,
+                })
+            )
+        } catch (e) {
+            toast.error(translateError(e))
+        } finally {
+            setIdentifying(false)
+        }
+    }
+
+    // ===========================================================================
+    // РЕНДЕР
+    // ===========================================================================
 
     return (
         <div className="p-4 space-y-4">
@@ -80,14 +155,30 @@ export function DeviceProperties() {
                         <div className="text-sm text-muted-foreground italic px-3 py-2 bg-muted rounded-md">
                             {t('device.profileNotAssigned')}
                         </div>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            className="w-full"
-                            onClick={() => setAssignDialogOpen(true)}
-                        >
-                            {t('device.assignProfile')}
-                        </Button>
+                        <div className="flex gap-2">
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="flex-1"
+                                onClick={() => void handleIdentify()}
+                                disabled={identifying}
+                            >
+                                {identifying ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                    <ScanSearch className="h-3.5 w-3.5" />
+                                )}
+                                {t('device.identify')}
+                            </Button>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="flex-1"
+                                onClick={() => setAssignDialogOpen(true)}
+                            >
+                                {t('device.assignProfile')}
+                            </Button>
+                        </div>
                     </div>
                 ) : (
                     <div className="space-y-2">
@@ -156,7 +247,6 @@ export function DeviceProperties() {
                 </Button>
             </div>
 
-            {/* Модалки */}
             <AssignProfileDialog
                 open={assignDialogOpen}
                 onOpenChange={setAssignDialogOpen}

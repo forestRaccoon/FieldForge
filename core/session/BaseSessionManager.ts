@@ -16,6 +16,7 @@ import type {
     DeviceRuntimeState,
     ConnectionState,
 } from './ISessionManager'
+import { identifyDevice, type IdentificationResult } from '@core/scanner'
 
 const log = createLogger('SessionManager')
 
@@ -377,7 +378,79 @@ export abstract class BaseSessionManager implements ISessionManager {
             `Создана сессия: ${device.name} (${device.id}), slaveId=${slaveId}, maxReadRegisters=${maxReadRegisters}`
         )
     }
+    // ===========================================================================
+    // РАЗОВАЯ ИДЕНТИФИКАЦИЯ
+    // ===========================================================================
 
+    /**
+     * Разово опрашивает устройство для идентификации, не создавая
+     * долгоживущую сессию.
+     *
+     * Для RTU использует уже открытый общий транспорт.
+     * Для TCP создаёт временный TcpTransport и закрывает его после опроса.
+     */
+    async identifyDeviceOnce(
+        device: ProjectDevice
+    ): Promise<IdentificationResult> {
+        if (!this.project) {
+            throw new Error('Проект не открыт')
+        }
+
+        const env = this.project.environment
+        const isRtu = env.type === 'rtu'
+
+        let transport: ITransport
+        let shouldClose = false
+
+        if (isRtu) {
+            // Переиспользуем общий транспорт RTU-шины
+            const existing = this.getTransport()
+            if (!existing || !existing.isOpen()) {
+                throw new Error('Транспорт RTU не открыт')
+            }
+            transport = existing
+        } else {
+            // TCP: временное соединение к IP устройства
+            if (!('ip' in device.address)) {
+                throw new Error('Адрес устройства не является TCP')
+            }
+            const { TcpTransport } = await import('@core/transport')
+            const tcp = new TcpTransport({
+                host: device.address.ip,
+                port: env.tcp.port,
+                connectTimeout: env.tcp.timeout,
+            })
+            await tcp.open()
+            transport = tcp
+            shouldClose = true
+        }
+
+        try {
+            const slaveId =
+                'slaveId' in device.address
+                    ? device.address.slaveId
+                    : device.address.unitId
+
+            const timeout = env.type === 'rtu' ? env.rtu.timeout : env.tcp.timeout
+            const retries = env.type === 'rtu' ? env.rtu.retries : 0
+
+            const client = new ModbusClient(transport, {
+                slaveId,
+                timeout,
+                retries,
+                protocol: env.type,
+            })
+
+            return await identifyDevice(client, {
+                swapBytes: false,
+                swapWords: false,
+            })
+        } finally {
+            if (shouldClose) {
+                await transport.close().catch(() => {})
+            }
+        }
+    }
     // ===========================================================================
     // УВЕДОМЛЕНИЯ
     // ===========================================================================
