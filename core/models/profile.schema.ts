@@ -75,6 +75,9 @@ export function getAddressRange(
     return [address, address + count - 1]
 }
 
+export type ConnectionRole = NonNullable<
+    z.infer<typeof BaseParameterSchema>['connectionRole']
+>
 // =============================================================================
 // DEFAULTS
 // =============================================================================
@@ -139,10 +142,6 @@ export type ProfileGroup = z.infer<typeof GroupSchema>
 // ПАРАМЕТРЫ
 // =============================================================================
 
-/**
- * Общие поля для всех типов параметров.
- * Различаются только по `valueType` и связанным с ним полям.
- */
 const BaseParameterSchema = z.object({
     key: z.string().min(1),
     group: z.string().min(1),
@@ -154,6 +153,15 @@ const BaseParameterSchema = z.object({
     default: z.number(),
     modes: z.array(z.enum(MOTOR_MODES)).min(1).optional(),
     requiresReconnect: z.boolean().optional().default(false),
+    connectionRole: z
+        .enum([
+            'slaveId',
+            'rtu.baudRate',
+            'rtu.dataBits',
+            'rtu.parity',
+            'rtu.stopBits',
+        ])
+        .optional(),
     description: LocalizedSchema.optional(),
 })
 

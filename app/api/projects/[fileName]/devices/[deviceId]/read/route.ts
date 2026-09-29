@@ -7,20 +7,11 @@ import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('DeviceRead')
 
-// =============================================================================
-// СХЕМА
-// =============================================================================
-
 const ReadBodySchema = z.object({
-    /** Устройство от фронта — на случай, если проект ещё не сохранён */
     device: ProjectDeviceSchema.optional(),
     keys: z.array(z.string()).optional(),
     section: z.enum(['configuration', 'monitoring', 'communication']).optional(),
 })
-
-// =============================================================================
-// POST
-// =============================================================================
 
 export async function POST(
     request: Request,
@@ -47,10 +38,10 @@ export async function POST(
         }
         const input = ReadBodySchema.parse(body)
 
-        // Если устройство прислал фронт — гарантируем сессию.
-        // Это обрабатывает случай, когда пользователь добавил устройство,
-        // но не сохранил проект на диск.
-        if (input.device && !manager.getDeviceState(deviceId)) {
+        // Если фронт прислал устройство — гарантируем сессию.
+        // Метод сам решит: создать, ничего не делать или пересоздать
+        // (если адрес устройства изменился).
+        if (input.device) {
             try {
                 await manager.ensureDeviceSessionFromFrontend(input.device)
             } catch (e) {
@@ -59,7 +50,6 @@ export async function POST(
             }
         }
 
-        // Получаем сессию (может быть создана лениво)
         let session
         try {
             session = await manager.getDeviceSession(deviceId)

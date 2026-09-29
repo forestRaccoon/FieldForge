@@ -7,18 +7,10 @@ import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('DeviceWrite')
 
-// =============================================================================
-// СХЕМА
-// =============================================================================
-
 const WriteBodySchema = z.object({
     device: ProjectDeviceSchema.optional(),
     values: z.record(z.string(), z.number()),
 })
-
-// =============================================================================
-// POST
-// =============================================================================
 
 export async function POST(
     request: Request,
@@ -40,7 +32,7 @@ export async function POST(
         const body = await request.json()
         const input = WriteBodySchema.parse(body)
 
-        if (input.device && !manager.getDeviceState(deviceId)) {
+        if (input.device) {
             try {
                 await manager.ensureDeviceSessionFromFrontend(input.device)
             } catch (e) {
@@ -64,6 +56,7 @@ export async function POST(
             written: result.written,
             errors: result.errors,
             writtenAt: new Date().toISOString(),
+            connectionChanges: result.connectionChanges,
         })
     })
 }

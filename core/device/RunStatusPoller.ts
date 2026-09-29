@@ -128,15 +128,13 @@ export class RunStatusPoller {
         }
 
         this.running = true
-        log.info(`Запущен опрос runStatus (интервал ${this.intervalMs} мс)`)
+        log.info(
+            `Запущен опрос runStatus (интервал ${this.intervalMs} мс, профиль ${this.profile.code})`
+        )
 
-        // Первый опрос — сразу, чтобы не ждать интервал
         void this.poll()
     }
 
-    /**
-     * Останавливает циклический опрос.
-     */
     stop(): void {
         if (!this.running) return
         this.running = false
@@ -146,7 +144,7 @@ export class RunStatusPoller {
             this.timer = null
         }
 
-        log.info('Опрос runStatus остановлен')
+        log.info(`Опрос runStatus остановлен (профиль ${this.profile.code})`)
     }
 
     /**

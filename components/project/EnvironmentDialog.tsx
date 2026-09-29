@@ -27,10 +27,6 @@ import { cn } from '@lib/utils'
 import { sortInterfaces, formatInterfaceLabel } from '@lib/utils/interfaces'
 import type { NetworkInterfaceInfo } from '@core/system'
 
-// =============================================================================
-// ТИПЫ
-// =============================================================================
-
 interface EnvironmentDialogProps {
     open: boolean
     onOpenChange: (open: boolean) => void
@@ -40,10 +36,6 @@ interface ComPortInfo {
     path: string
     manufacturer?: string
 }
-
-// =============================================================================
-// КОМПОНЕНТ
-// =============================================================================
 
 export function EnvironmentDialog({
                                       open,
@@ -57,7 +49,7 @@ export function EnvironmentDialog({
     const [ports, setPorts] = useState<ComPortInfo[]>([])
     const [interfaces, setInterfaces] = useState<NetworkInterfaceInfo[]>([])
 
-    // RTU-поля
+    // RTU
     const [port, setPort] = useState('')
     const [baudRate, setBaudRate] = useState(9600)
     const [dataBits, setDataBits] = useState<7 | 8>(8)
@@ -66,15 +58,17 @@ export function EnvironmentDialog({
     const [timeout, setTimeoutValue] = useState(1000)
     const [retries, setRetries] = useState(2)
     const [interFrameDelay, setInterFrameDelay] = useState(0)
+    const [rtuMaxRead, setRtuMaxRead] = useState(10)
 
-    // TCP-поля
+    // TCP
     const [network, setNetwork] = useState('')
     const [interfaceName, setInterfaceName] = useState('')
     const [tcpPort, setTcpPort] = useState(502)
     const [unitId, setUnitId] = useState(1)
     const [tcpTimeout, setTcpTimeout] = useState(1000)
+    const [tcpMaxRead, setTcpMaxRead] = useState(100)
 
-    // Настройки скана
+    // Scan
     const [scanTimeout, setScanTimeout] = useState(1500)
     const [scanConcurrency, setScanConcurrency] = useState(10)
 
@@ -94,6 +88,7 @@ export function EnvironmentDialog({
                 setTimeoutValue(rtu.timeout)
                 setRetries(rtu.retries)
                 setInterFrameDelay(rtu.interFrameDelay ?? 0)
+                setRtuMaxRead(rtu.maxReadRegisters ?? 10)
             } else {
                 const tcp = project.environment.tcp
                 setNetwork(tcp.network)
@@ -101,16 +96,13 @@ export function EnvironmentDialog({
                 setTcpPort(tcp.port)
                 setUnitId(tcp.unitId)
                 setTcpTimeout(tcp.timeout)
+                setTcpMaxRead(tcp.maxReadRegisters ?? 100)
                 setScanTimeout(tcp.scan?.timeout ?? 1500)
                 setScanConcurrency(tcp.scan?.concurrency ?? 10)
             }
         }
         onOpenChange(nextOpen)
     }
-
-    // ===========================================================================
-    // ЗАГРУЗКА СПИСКОВ
-    // ===========================================================================
 
     useEffect(() => {
         if (!open || !project) return
@@ -156,6 +148,7 @@ export function EnvironmentDialog({
                     timeout,
                     retries,
                     interFrameDelay,
+                    maxReadRegisters: rtuMaxRead,
                     scan: env.rtu.scan,
                 },
             })
@@ -169,6 +162,7 @@ export function EnvironmentDialog({
                     port: tcpPort,
                     unitId,
                     timeout: tcpTimeout,
+                    maxReadRegisters: tcpMaxRead,
                     concurrency: env.tcp.concurrency,
                     scan: {
                         timeout: scanTimeout,
@@ -341,6 +335,21 @@ export function EnvironmentDialog({
                                     {t('environment.interFrameDelayHint')}
                                 </p>
                             </div>
+
+                            {/* Максимум регистров при чтении */}
+                            <div className="space-y-2">
+                                <Label>{t('environment.maxReadRegisters')}</Label>
+                                <Input
+                                    type="number"
+                                    value={rtuMaxRead}
+                                    onChange={(e) => setRtuMaxRead(Number(e.target.value))}
+                                    min={1}
+                                    max={125}
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                    {t('environment.maxReadRegistersHint')}
+                                </p>
+                            </div>
                         </>
                     )}
 
@@ -424,7 +433,6 @@ export function EnvironmentDialog({
                                 </div>
                             </div>
 
-                            {/* Рабочие параметры */}
                             <div className="space-y-2">
                                 <Label>{t('environment.workTimeout')}</Label>
                                 <Input
@@ -438,7 +446,20 @@ export function EnvironmentDialog({
                                 </p>
                             </div>
 
-                            {/* Сканирование */}
+                            <div className="space-y-2">
+                                <Label>{t('environment.maxReadRegisters')}</Label>
+                                <Input
+                                    type="number"
+                                    value={tcpMaxRead}
+                                    onChange={(e) => setTcpMaxRead(Number(e.target.value))}
+                                    min={1}
+                                    max={125}
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                    {t('environment.maxReadRegistersHint')}
+                                </p>
+                            </div>
+
                             <div className="pt-2 border-t">
                                 <h4 className="text-sm font-medium mb-3">
                                     {t('environment.scanSection')}

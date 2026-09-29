@@ -3,6 +3,7 @@ import {
     type Profile,
     type ProjectDevice,
     type ByteOrder,
+    type Address,
 } from '@core/models'
 import { ModbusClient } from '@core/modbus'
 import { DeviceSession, RunStatusPoller } from '@core/device'
@@ -17,6 +18,24 @@ import type {
 } from './ISessionManager'
 
 const log = createLogger('SessionManager')
+
+// =============================================================================
+// ХЕЛПЕРЫ
+// =============================================================================
+
+/**
+ * Сравнивает два адреса устройства.
+ * Для RTU — по slaveId. Для TCP — по ip + unitId.
+ */
+function addressesEqual(a: Address, b: Address): boolean {
+    if ('slaveId' in a && 'slaveId' in b) {
+        return a.slaveId === b.slaveId
+    }
+    if ('ip' in a && 'ip' in b) {
+        return a.ip === b.ip && a.unitId === b.unitId
+    }
+    return false
+}
 
 // =============================================================================
 // БАЗОВЫЙ КЛАСС
@@ -110,10 +129,6 @@ export abstract class BaseSessionManager implements ISessionManager {
     // ОБНОВЛЕНИЕ ПРОЕКТА
     // ===========================================================================
 
-    /**
-     * Заменяет снимок проекта в сессии. Создаёт сессии для новых
-     * identified-устройств, удаляет для удалённых. Транспорт не трогает.
-     */
     async refreshProject(
         project: Project,
         profiles: Record<string, Profile>
@@ -121,7 +136,7 @@ export abstract class BaseSessionManager implements ISessionManager {
         this.project = project
         this.profiles = profiles
 
-        // 1. Убираем сессии удалённых устройств
+        // 1. Убираем сессии для удалённых устройств
         const currentIds = new Set(project.devices.map((d) => d.id))
         for (const [id, state] of Array.from(this.deviceStates.entries())) {
             if (!currentIds.has(id)) {
@@ -135,7 +150,20 @@ export abstract class BaseSessionManager implements ISessionManager {
         for (const device of project.devices) {
             if (!device.enabled) continue
             if (device.status !== 'identified') continue
-            if (this.deviceStates.has(device.id)) continue
+
+            const existing = this.deviceStates.get(device.id)
+            if (existing) {
+                // Если адрес изменился — пересоздаём сессию
+                if (!addressesEqual(existing.address, device.address)) {
+                    log.info(
+                        `Адрес устройства ${device.name} изменился — пересоздаю сессию`
+                    )
+                    existing.poller?.stop()
+                    this.deviceStates.delete(device.id)
+                } else {
+                    continue
+                }
+            }
 
             try {
                 await this.createDeviceSession(device)
@@ -148,12 +176,15 @@ export abstract class BaseSessionManager implements ISessionManager {
     }
 
     /**
-     * Используется, когда пользователь добавил устройство в UI,
-     * но проект ещё не сохранён на диск. Профиль подтягивается из реестра.
+     * Используется когда пользователь добавил устройство или изменил его
+     * адрес в UI, но проект ещё не сохранён на диск.
+     *
+     * Логика:
+     *   - если сессии нет → создаём
+     *   - если сессия есть и адрес совпадает → ничего
+     *   - если сессия есть и адрес отличается → пересоздаём
      */
     async ensureDeviceSessionFromFrontend(device: ProjectDevice): Promise<void> {
-        if (this.deviceStates.has(device.id)) return
-
         if (device.status !== 'identified') {
             throw new Error(`Устройство не опознано: ${device.id}`)
         }
@@ -161,7 +192,26 @@ export abstract class BaseSessionManager implements ISessionManager {
             throw new Error(`У устройства нет профиля: ${device.id}`)
         }
 
-        // Подтягиваем профиль из реестра
+        const existing = this.deviceStates.get(device.id)
+
+        // Сессия уже есть
+        if (existing) {
+            if (addressesEqual(existing.address, device.address)) {
+                // Адрес совпадает — ничего не делаем
+                return
+            }
+
+            // Адрес изменился — пересоздаём
+            log.info(
+                `Адрес устройства ${device.id} изменился (${JSON.stringify(
+                    existing.address
+                )} → ${JSON.stringify(device.address)}), пересоздаю сессию`
+            )
+            existing.poller?.stop()
+            this.deviceStates.delete(device.id)
+        }
+
+        // Подтягиваем профиль из реестра (профиль мог не быть в сессии)
         await profileRegistry.ensureLoaded()
         const profile = await profileRegistry.getByKey(device.profileRef)
         if (!profile) {
@@ -206,7 +256,6 @@ export abstract class BaseSessionManager implements ISessionManager {
         const existing = this.deviceStates.get(deviceId)
         if (existing) return existing.session
 
-        // Проверяем по снимку проекта
         if (!this.project) {
             throw new Error('Проект не открыт')
         }
@@ -288,6 +337,8 @@ export abstract class BaseSessionManager implements ISessionManager {
         const env = this.project.environment
         const timeout = env.type === 'rtu' ? env.rtu.timeout : env.tcp.timeout
         const retries = env.type === 'rtu' ? env.rtu.retries : 0
+        const maxReadRegisters =
+            env.type === 'rtu' ? env.rtu.maxReadRegisters : env.tcp.maxReadRegisters
 
         const client = new ModbusClient(transport, {
             slaveId,
@@ -297,7 +348,9 @@ export abstract class BaseSessionManager implements ISessionManager {
         })
 
         const byteOrder: ByteOrder = device.byteOrder ?? profile.defaults.byteOrder
-        const session = new DeviceSession(client, profile, byteOrder)
+        const session = new DeviceSession(client, profile, byteOrder, {
+            maxReadRegisters,
+        })
 
         let poller: RunStatusPoller | null = null
         if (profile.status) {
@@ -317,9 +370,12 @@ export abstract class BaseSessionManager implements ISessionManager {
             session,
             poller,
             lastStatus: poller ? poller.getSnapshot() : null,
+            address: device.address,
         })
 
-        log.info(`Создана сессия для устройства: ${device.name} (${device.id})`)
+        log.info(
+            `Создана сессия: ${device.name} (${device.id}), slaveId=${slaveId}, maxReadRegisters=${maxReadRegisters}`
+        )
     }
 
     // ===========================================================================

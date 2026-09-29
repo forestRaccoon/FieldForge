@@ -118,13 +118,18 @@ const RtuEnvironmentSchema = z.object({
     dataBits: z.union([z.literal(7), z.literal(8)]),
     parity: z.enum(['none', 'even', 'odd']),
     stopBits: z.union([z.literal(1), z.literal(2)]),
-    /** Таймаут чтения/записи параметров при обычной работе, мс. */
     timeout: z.number().int().positive(),
-    /** Количество повторов при таймауте в обычной работе. */
     retries: z.number().int().nonnegative(),
-    /** Дополнительная пауза между запросами, мс. */
     interFrameDelay: z.number().int().nonnegative().optional().default(0),
-    /** Настройки сканирования. Если нет — применяются дефолты. */
+
+    /**
+     * Максимум регистров в одном Modbus-запросе при чтении.
+     * Стандарт разрешает до 125, но многие устройства (особенно ПЧ)
+     * отдают только 5–16 регистров за раз. При превышении — молчат.
+     * 10 — безопасный дефолт для RTU.
+     */
+    maxReadRegisters: z.number().int().positive().max(125).default(10),
+
     scan: RtuScanSettingsSchema.optional(),
 })
 
@@ -136,7 +141,7 @@ const InterfaceFingerprintSchema = z.object({
 })
 
 const TcpEnvironmentSchema = z.object({
-    network: z.string().min(1),        // CIDR, например "192.168.1.0/24"
+    network: z.string().min(1),
     interfaceName: z.string().min(1),
     interfaceFingerprint: InterfaceFingerprintSchema.optional(),
     port: z
@@ -146,14 +151,16 @@ const TcpEnvironmentSchema = z.object({
         .max(MODBUS_TCP_MAX_PORT)
         .default(MODBUS_TCP_DEFAULT_PORT),
     unitId: z.number().int().min(SLAVE_ID_MIN).max(SLAVE_ID_MAX).default(1),
-    /** Таймаут чтения/записи параметров при обычной работе, мс. */
     timeout: z.number().int().positive(),
+
     /**
-     * Устаревшее поле. Оставлено для совместимости со старыми проектами.
-     * Для сканирования используйте `scan.concurrency`.
+     * Максимум регистров в одном Modbus-запросе при чтении.
+     * TCP-шлюзы обычно переносят до 125 регистров, но если за шлюзом
+     * стоит RTU-устройство со своими ограничениями — уменьшайте.
      */
+    maxReadRegisters: z.number().int().positive().max(125).default(100),
+
     concurrency: z.number().int().positive().optional(),
-    /** Настройки сканирования. Если нет — применяются дефолты. */
     scan: TcpScanSettingsSchema.optional(),
 })
 

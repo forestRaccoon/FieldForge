@@ -40,19 +40,24 @@ export function ParameterGroup({
             >
                 <ChevronRight
                     className={cn(
-                        'h-4 w-4 transition-transform text-muted-foreground',
+                        'h-4 w-4 transition-transform text-muted-foreground shrink-0',
                         expanded && 'rotate-90'
                     )}
                 />
 
-                <span className="font-medium text-sm">{group.name[locale]}</span>
+                {/* Номер группы */}
+                <span className="font-mono text-xs text-muted-foreground shrink-0 min-w-[2.5rem]">
+          {group.id}
+        </span>
 
-                <span className="text-xs text-muted-foreground">
+                <span className="font-medium text-sm truncate">{group.name[locale]}</span>
+
+                <span className="text-xs text-muted-foreground shrink-0">
           ({parameters.length})
         </span>
 
                 {editedCount > 0 && (
-                    <span className="ml-auto text-xs px-1.5 py-0.5 rounded bg-status-warning/20 text-status-warning">
+                    <span className="ml-auto text-xs px-1.5 py-0.5 rounded bg-status-warning/20 text-status-warning shrink-0">
             {t('parameter.shortModified', { count: editedCount })}
           </span>
                 )}

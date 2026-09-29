@@ -157,6 +157,9 @@ export const en: Record<TranslationKey, string> = {
     'environment.scanTimeout': 'Scan timeout, ms',
     'environment.scanConcurrency': 'Concurrent IPs',
     'environment.scanHint': 'Timeout — how long to wait for a Modbus response from each IP. Concurrent IPs — how many addresses to check at once. For virtual machines increase the timeout and reduce concurrency.',
+    'environment.maxReadRegisters': 'Max registers per request',
+    'environment.maxReadRegistersHint':
+        'Modbus standard allows up to 125 registers, but many devices (especially VFDs) return only 5–16. Reduce this value if parameters fail to read.',
 
     // =============================================================================
     // Interfaces
@@ -219,7 +222,11 @@ export const en: Record<TranslationKey, string> = {
     'parameter.min': 'Minimum: {value}',
     'parameter.max': 'Maximum: {value}',
     'parameter.shortModified': '{count} mod.',
-
+    'parameter.searchPlaceholder': 'Search by name, key, or address...',
+    'parameter.clearSearch': 'Clear search',
+    'parameter.searchResults': 'Found: {count}',
+    'parameter.nothingFound': 'Nothing found',
+    'parameter.toggleAddressFormat': 'Toggle address format (DEC/HEX)',
     // =============================================================================
     // Profile
     // =============================================================================

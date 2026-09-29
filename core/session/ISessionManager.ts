@@ -2,6 +2,7 @@ import type {
     Project,
     Profile,
     ProjectDevice,
+    Address,
 } from '@core/models'
 import type { DeviceSession, RunStatusPoller, RunStatusSnapshot } from '@core/device'
 import type { ITransport } from '@core/transport'
@@ -17,6 +18,13 @@ export interface DeviceRuntimeState {
     session: DeviceSession
     poller: RunStatusPoller | null
     lastStatus: RunStatusSnapshot | null
+
+    /**
+     * Адрес, по которому была создана сессия.
+     * Нужен, чтобы понять, надо ли пересоздать сессию при смене адреса
+     * (например, пользователь поменял slaveId через Fd.02 в профиле).
+     */
+    address: Address
 }
 
 export interface OpenSessionOptions {
@@ -24,10 +32,6 @@ export interface OpenSessionOptions {
     project: Project
     profiles: Record<string, Profile>
 }
-
-// =============================================================================
-// ИНТЕРФЕЙС
-// =============================================================================
 
 export interface ISessionManager {
     open(options: OpenSessionOptions): Promise<void>
@@ -51,10 +55,9 @@ export interface ISessionManager {
     getDeviceSession(deviceId: string): Promise<DeviceSession>
 
     /**
-     * Гарантирует, что для устройства есть сессия.
-     * Принимает устройство напрямую от фронта — на случай, когда пользователь
-     * добавил его в UI, но ещё не сохранил проект на диск.
-     * Профиль подтягивается из реестра по `profileRef`.
+     * Гарантирует сессию для устройства из фронта.
+     * Если сессия уже есть, но адрес устройства изменился —
+     * пересоздаёт сессию под новый адрес.
      */
     ensureDeviceSessionFromFrontend(device: ProjectDevice): Promise<void>
 
