@@ -103,7 +103,7 @@ export type ProfileDefaults = z.infer<typeof DefaultsSchema>
 const FingerprintEntrySchema = z.object({
     address: z.number().int().nonnegative(),
     type: z.enum(PARAMETER_TYPES),
-    expected: z.number(),
+    expected: z.union([z.number(), z.array(z.number()).min(1)]),
 })
 
 const DeviceIdSchema = z.object({
@@ -121,12 +121,36 @@ export type ProfileIdentification = z.infer<typeof IdentificationSchema>
 // STATUS
 // =============================================================================
 
-const StatusSchema = z.object({
+/**
+ * Битовый режим: привод считается работающим, если установлен
+ * хотя бы один из перечисленных битов в значении `runStatusKey`.
+ */
+const StatusBitSchema = z.object({
     runStatusKey: z.string().min(1),
-    runBit: z.number().int().min(0).max(15),
+    mode: z.literal('bit'),
+    /**
+     * Номера битов (0..15) в 16-битном значении.
+     * Достаточно, чтобы был установлен хотя бы один из них.
+     */
+    data: z.array(z.number().int().min(0).max(15)).min(1),
 })
-export type ProfileStatus = z.infer<typeof StatusSchema>
 
+/**
+ * Режим значения: привод считается работающим, если значение
+ * `runStatusKey` совпадает с любым из перечисленных.
+ */
+const StatusValueSchema = z.object({
+    runStatusKey: z.string().min(1),
+    mode: z.literal('value'),
+    /** Значения регистра, при которых привод работает. */
+    data: z.array(z.number()).min(1),
+})
+
+export const StatusSchema = z.discriminatedUnion('mode', [
+    StatusBitSchema,
+    StatusValueSchema,
+])
+export type ProfileStatus = z.infer<typeof StatusSchema>
 // =============================================================================
 // ГРУППЫ
 // =============================================================================

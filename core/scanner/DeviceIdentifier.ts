@@ -187,32 +187,61 @@ async function tryFingerprint(
 
 async function checkFingerprint(
     client: ModbusClient,
-    entries: Array<{ address: number; type: string; expected: number }>,
+    entries: Array<{
+        address: number
+        type: string
+        expected: number | number[]
+    }>,
     byteOrder: { swapBytes: boolean; swapWords: boolean }
 ): Promise<boolean> {
     for (const entry of entries) {
         try {
-            const registerCount = entry.type === 'int16' || entry.type === 'uint16' ? 1 : 2
-            const registers = await client.readHoldingRegisters(entry.address, registerCount)
+            const registerCount =
+                entry.type === 'int16' || entry.type === 'uint16' ? 1 : 2
+            const registers = await client.readHoldingRegisters(
+                entry.address,
+                registerCount
+            )
             const value = decodeValue(
                 registers,
                 entry.type as 'int16' | 'uint16' | 'int32' | 'uint32' | 'float32',
                 byteOrder,
-                1 // без scale
+                1
             )
 
-            // Для float32 — побитовое сравнение, но здесь мы уже получили декодированное значение.
-            // Сравниваем числа. Для побитового сравнения пришлось бы работать с сырыми uint32 —
-            // на практике для fingerprint используется совпадение именно числовых значений,
-            // которые производитель указал в документации.
-            if (value !== entry.expected) {
+            // Приводим expected к массиву для единообразной проверки
+            const expectedValues = Array.isArray(entry.expected)
+                ? entry.expected
+                : [entry.expected]
+
+            // Совпало, если значение равно хотя бы одному из expected
+            const matched = expectedValues.some((exp) => {
+                if (entry.type === 'float32') {
+                    return compareFloat32Bitwise(exp, value)
+                }
+                return value === exp
+            })
+
+            if (!matched) {
                 return false
             }
         } catch {
-            // Ошибка чтения — fingerprint не совпал
             return false
         }
     }
 
     return true
+}
+
+function compareFloat32Bitwise(expected: number, actual: number): boolean {
+    const buf = new ArrayBuffer(4)
+    const view = new DataView(buf)
+
+    view.setFloat32(0, expected)
+    const e = view.getUint32(0)
+
+    view.setFloat32(0, actual)
+    const a = view.getUint32(0)
+
+    return e === a
 }

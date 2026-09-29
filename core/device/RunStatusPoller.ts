@@ -1,4 +1,4 @@
-import type { Profile } from '@core/models'
+import type { Profile, ProfileStatus } from '@core/models'
 import type { DeviceSession } from './DeviceSession'
 import { createLogger } from '@core/utils/logger'
 
@@ -27,7 +27,7 @@ const STALE_MULTIPLIER = 3
 /**
  * Состояние привода.
  *
- *   running   — работает (бит runBit установлен)
+ *   running   — работает
  *   stopped   — остановлен
  *   unknown   — не удаётся прочитать, состояние неизвестно
  *   stale     — данные устарели (последнее успешное чтение давно)
@@ -60,7 +60,6 @@ export class RunStatusPoller {
     private readonly profile: Profile
     private readonly intervalMs: number
 
-    /** Текущее состояние. */
     private snapshot: RunStatusSnapshot = {
         state: 'unknown',
         lastReadAt: null,
@@ -68,20 +67,12 @@ export class RunStatusPoller {
         lastError: null,
     }
 
-    /** Таймер для циклов. */
     private timer: NodeJS.Timeout | null = null
-
-    /** Флаг: идёт ли цикл. */
     private running = false
-
-    /** Подписчики на изменения. */
     private listeners: Set<Listener> = new Set()
 
-    /** Индекс: key параметра runStatusKey. */
-    private readonly runStatusKey: string | null
-
-    /** Номер бита. */
-    private readonly runBit: number | null
+    /** Кэшированная конфигурация status. null — если в профиле нет. */
+    private readonly statusConfig: ProfileStatus | null
 
     constructor(
         session: DeviceSession,
@@ -94,42 +85,30 @@ export class RunStatusPoller {
         const requested = options.intervalMs ?? DEFAULT_POLL_INTERVAL_MS
         this.intervalMs = Math.max(requested, MIN_POLL_INTERVAL_MS)
 
-        // Достаём конфигурацию из status профиля
-        if (profile.status) {
-            this.runStatusKey = profile.status.runStatusKey
-            this.runBit = profile.status.runBit
-        } else {
-            this.runStatusKey = null
-            this.runBit = null
-        }
+        this.statusConfig = profile.status ?? null
     }
 
     // ===========================================================================
-    // УПРАВЛЕНИЕ ЦИКЛОМ
+    // УПРАВЛЕНИЕ
     // ===========================================================================
 
-    /**
-     * Запускает циклический опрос.
-     * Если уже запущен — ничего не делает.
-     * Если в профиле нет status — сразу переводит в unknown и не опрашивает.
-     */
     start(): void {
         if (this.running) return
 
-        if (!this.runStatusKey || this.runBit === null) {
+        if (!this.statusConfig) {
             log.warn(
                 `Запуск RunStatusPoller для профиля "${this.profile.code}" без status — опрос невозможен`
             )
             this.updateSnapshot({
                 state: 'unknown',
-                lastError: 'В профиле не задан status.runStatusKey',
+                lastError: 'В профиле не задан status',
             })
             return
         }
 
         this.running = true
         log.info(
-            `Запущен опрос runStatus (интервал ${this.intervalMs} мс, профиль ${this.profile.code})`
+            `Запущен опрос runStatus (интервал ${this.intervalMs} мс, профиль ${this.profile.code}, режим ${this.statusConfig.mode})`
         )
 
         void this.poll()
@@ -147,23 +126,13 @@ export class RunStatusPoller {
         log.info(`Опрос runStatus остановлен (профиль ${this.profile.code})`)
     }
 
-    /**
-     * Возвращает текущий снимок состояния.
-     */
     getSnapshot(): RunStatusSnapshot {
         return { ...this.snapshot }
     }
 
-    /**
-     * Подписка на изменения состояния.
-     * Возвращает функцию отписки.
-     */
     subscribe(listener: Listener): () => void {
         this.listeners.add(listener)
-
-        // Сразу отдаём текущее состояние
         listener(this.getSnapshot())
-
         return () => {
             this.listeners.delete(listener)
         }
@@ -179,25 +148,24 @@ export class RunStatusPoller {
         try {
             await this.pollOnce()
         } catch (e) {
-            // pollOnce уже обрабатывает ошибки, сюда попадаем только при совсем неожиданных
             log.error('Неожиданная ошибка в цикле опроса', e)
         }
 
-        // Планируем следующий опрос
         if (this.running) {
             this.timer = setTimeout(() => void this.poll(), this.intervalMs)
         }
     }
 
     private async pollOnce(): Promise<void> {
-        if (!this.runStatusKey || this.runBit === null) return
+        const status = this.statusConfig
+        if (!status) return
 
         try {
-            const value = await this.session.readParameter(this.runStatusKey)
-            const runBitSet = (value & (1 << this.runBit)) !== 0
+            const value = await this.session.readParameter(status.runStatusKey)
+            const isRunning = this.checkRunning(value, status)
 
             this.updateSnapshot({
-                state: runBitSet ? 'running' : 'stopped',
+                state: isRunning ? 'running' : 'stopped',
                 lastReadAt: new Date().toISOString(),
                 consecutiveFailures: 0,
                 lastError: null,
@@ -206,15 +174,14 @@ export class RunStatusPoller {
             const failures = this.snapshot.consecutiveFailures + 1
             const errorMessage = (e as Error).message
 
-            // Проверяем: не устарел ли статус
             if (failures < FAILURES_TO_UNKNOWN) {
-                // Первый провал — оставляем предыдущее состояние, но копим счётчик
+                // Первый провал — оставляем состояние, копим счётчик
                 this.updateSnapshot({
                     consecutiveFailures: failures,
                     lastError: errorMessage,
                 })
             } else {
-                // Два провала подряд — состояние неизвестно
+                // Два провала подряд — unknown
                 this.updateSnapshot({
                     state: 'unknown',
                     consecutiveFailures: failures,
@@ -225,8 +192,26 @@ export class RunStatusPoller {
     }
 
     // ===========================================================================
-    // ВНУТРЕННЕЕ: ОБНОВЛЕНИЕ СНИМКА
+    // ПРОВЕРКА СОСТОЯНИЯ
     // ===========================================================================
+
+    /**
+     * Проверяет, считается ли привод работающим по прочитанному значению.
+     *
+     *   mode: 'bit'   — работает, если установлен хотя бы один из data-битов
+     *   mode: 'value' — работает, если значение совпадает с любым из data
+     */
+    private checkRunning(value: number, status: ProfileStatus): boolean {
+        if (status.mode === 'bit') {
+            return status.data.some((bit) => (value & (1 << bit)) !== 0)
+        }
+        // mode === 'value'
+        return status.data.includes(value)
+    }
+
+    // =============================================================================
+    // ВНУТРЕННЕЕ: ОБНОВЛЕНИЕ СНИМКА
+    // =============================================================================
 
     private updateSnapshot(patch: Partial<RunStatusSnapshot>): void {
         const next: RunStatusSnapshot = {
@@ -234,7 +219,6 @@ export class RunStatusPoller {
             ...patch,
         }
 
-        // Проверяем, изменилось ли что-то существенное — чтобы не дёргать подписчиков зря
         const changed =
             next.state !== this.snapshot.state ||
             next.lastError !== this.snapshot.lastError ||
@@ -253,15 +237,10 @@ export class RunStatusPoller {
         }
     }
 
-    // ===========================================================================
+    // =============================================================================
     // ПРОВЕРКА УСТАРЕВАНИЯ
-    // ===========================================================================
+    // =============================================================================
 
-    /**
-     * Проверяет, устарел ли последний успешный статус.
-     * Устаревшим считается, если с момента последнего успешного чтения
-     * прошло больше, чем STALE_MULTIPLIER × intervalMs.
-     */
     isStale(): boolean {
         if (!this.snapshot.lastReadAt) return true
 
