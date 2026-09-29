@@ -7,6 +7,16 @@ import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('importProfiles')
 
+/**
+ * Профиль — это .json-файл, имя которого не начинается с "_".
+ * Служебные _vendor.json / _device.* не считаются.
+ */
+function isProfileFile(relativePath: string): boolean {
+    const base = relativePath.split(/[\\/]/).pop() ?? ''
+    if (base.startsWith('_')) return false
+    return base.endsWith('.json')
+}
+
 export async function POST(request: Request): Promise<NextResponse> {
     return withErrorHandling(async () => {
         const formData = await request.formData()
@@ -33,13 +43,20 @@ export async function POST(request: Request): Promise<NextResponse> {
         // Перезагружаем реестр, чтобы новые профили стали доступны
         const reloadResult = await profileRegistry.reload()
 
+        // Считаем только профили, а не все файлы подряд
+        const addedProfiles = result.addedFiles.filter(isProfileFile).length
+        const overwrittenProfiles = result.overwrittenFiles.filter(isProfileFile).length
+
         log.info(
-            `Импорт профилей: +${result.added}, перезаписано ${result.overwritten}`
+            `Импорт профилей: +${addedProfiles}, перезаписано ${overwrittenProfiles} ` +
+            `(файлов: +${result.added}, ~${result.overwritten})`
         )
 
         return ok({
-            added: result.added,
-            overwritten: result.overwritten,
+            // Осмысленные числа для UI
+            added: addedProfiles,
+            overwritten: overwrittenProfiles,
+            // Служебные — на случай отладки
             skipped: result.skipped,
             addedFiles: result.addedFiles,
             overwrittenFiles: result.overwrittenFiles,

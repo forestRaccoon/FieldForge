@@ -117,14 +117,12 @@ export const en: Record<TranslationKey, string> = {
     'settings.profilesHint': 'Profile catalog. Export for backup or migration. Import adds new files and overwrites existing ones.',
     'settings.exportProfiles': 'Export profiles',
     'settings.importProfiles': 'Import profiles',
-    'settings.importProfilesResult': 'Profiles imported: +{added}, overwritten {overwritten}',
-
     'settings.projects': 'Projects',
     'settings.projectsHint': 'Your projects. Export for backup or migration. Import adds new files and overwrites existing ones.',
     'settings.exportProjects': 'Export projects',
     'settings.importProjects': 'Import projects',
+    'settings.importProfilesResult': 'Profiles imported: +{added}, overwritten {overwritten}',
     'settings.importProjectsResult': 'Projects imported: +{added}, overwritten {overwritten}',
-
     // =============================================================================
     // Environment
     // =============================================================================
@@ -176,7 +174,7 @@ export const en: Record<TranslationKey, string> = {
     'connection.established': 'Connection established',
     'connection.closed': 'Connection closed',
     'connection.failed': 'Failed to connect to equipment',
-
+    'connection.connecting': 'Connecting...',
     // =============================================================================
     // Device
     // =============================================================================

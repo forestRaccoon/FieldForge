@@ -1,7 +1,14 @@
 'use client'
 
 import { useState } from 'react'
-import { RefreshCw, Radar, Plug, Unplug, Settings2 } from 'lucide-react'
+import {
+    Radar,
+    Plug,
+    Settings2,
+    Loader2,
+    Link as LinkIcon,
+    Unlink,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { useProjectStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
@@ -29,6 +36,9 @@ export function EnvironmentPanel({ onScan }: EnvironmentPanelProps) {
     if (!project) return null
 
     const env = project.environment
+
+    const isBusy = connectionState === 'connecting'
+    const isConnected = connectionState === 'connected'
 
     async function reconnect() {
         if (!fileName) return
@@ -108,33 +118,28 @@ export function EnvironmentPanel({ onScan }: EnvironmentPanelProps) {
                         <Settings2 className="h-3.5 w-3.5" />
                     </Button>
 
-                    {connectionState === 'connected' ? (
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7"
-                            onClick={() => void disconnect()}
-                            title={t('connection.disconnect')}
-                        >
-                            <Unplug className="h-3.5 w-3.5" />
-                        </Button>
-                    ) : (
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7"
-                            onClick={() => void reconnect()}
-                            disabled={connectionState === 'connecting'}
-                            title={t('connection.connect')}
-                        >
-                            <RefreshCw
-                                className={cn(
-                                    'h-3.5 w-3.5',
-                                    connectionState === 'connecting' && 'animate-spin'
-                                )}
-                            />
-                        </Button>
-                    )}
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7"
+                        onClick={() => (isConnected ? void disconnect() : void reconnect())}
+                        disabled={isBusy}
+                        title={
+                            isBusy
+                                ? t('connection.connecting')
+                                : isConnected
+                                    ? t('connection.disconnect')
+                                    : t('connection.connect')
+                        }
+                    >
+                        {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin opacity-60" />
+                        ) : isConnected ? (
+                            <Unlink className="h-3.5 w-3.5" />
+                        ) : (
+                            <LinkIcon className="h-3.5 w-3.5" />
+                        )}
+                    </Button>
                 </div>
             </div>
 
@@ -143,8 +148,8 @@ export function EnvironmentPanel({ onScan }: EnvironmentPanelProps) {
                     <div key={line.label} className="flex justify-between gap-2">
                         <span className="text-muted-foreground shrink-0">{line.label}</span>
                         <span className="font-mono truncate" title={line.value}>
-              {line.value}
-            </span>
+                            {line.value}
+                        </span>
                     </div>
                 ))}
             </div>

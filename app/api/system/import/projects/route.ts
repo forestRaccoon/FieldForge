@@ -6,6 +6,24 @@ import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('importProjects')
 
+// =============================================================================
+// ФИЛЬТР
+// =============================================================================
+
+/**
+ * Проект — это .json-файл, имя которого не начинается с "_".
+ * Служебные файлы (если когда-нибудь появятся) будут отфильтрованы.
+ */
+function isProjectFile(relativePath: string): boolean {
+    const base = relativePath.split(/[\\/]/).pop() ?? ''
+    if (base.startsWith('_')) return false
+    return base.endsWith('.json')
+}
+
+// =============================================================================
+// POST — импорт архива проектов
+// =============================================================================
+
 export async function POST(request: Request): Promise<NextResponse> {
     return withErrorHandling(async () => {
         const formData = await request.formData()
@@ -29,13 +47,20 @@ export async function POST(request: Request): Promise<NextResponse> {
             return errors.badRequest((e as Error).message)
         }
 
+        // Считаем только проекты, а не все файлы подряд
+        const addedProjects = result.addedFiles.filter(isProjectFile).length
+        const overwrittenProjects = result.overwrittenFiles.filter(isProjectFile).length
+
         log.info(
-            `Импорт проектов: +${result.added}, перезаписано ${result.overwritten}`
+            `Импорт проектов: +${addedProjects}, перезаписано ${overwrittenProjects} ` +
+            `(файлов: +${result.added}, ~${result.overwritten})`
         )
 
         return ok({
-            added: result.added,
-            overwritten: result.overwritten,
+            // Осмысленные числа для UI
+            added: addedProjects,
+            overwritten: overwrittenProjects,
+            // Служебные — на случай отладки
             skipped: result.skipped,
             addedFiles: result.addedFiles,
             overwrittenFiles: result.overwrittenFiles,
