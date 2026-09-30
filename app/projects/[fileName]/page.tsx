@@ -8,7 +8,6 @@ import { api } from '@lib/api'
 import { useProjectStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
 import { useDeviceStatusStream, useErrorMessage } from '@lib/hooks'
-import { AppShell } from '@components/layout/AppShell'
 import { ProjectTree } from '@components/project/ProjectTree'
 import { EnvironmentPanel } from '@components/project/EnvironmentPanel'
 import { DeviceProperties } from '@components/project/DeviceProperties'
@@ -48,7 +47,6 @@ export default function ProjectPage({
     const { t } = useTranslation()
     const translateError = useErrorMessage()
 
-    // Стор
     const project = useProjectStore((s) => s.project)
     const setProject = useProjectStore((s) => s.setProject)
     const clearProject = useProjectStore((s) => s.clearProject)
@@ -57,12 +55,10 @@ export default function ProjectPage({
     const markClean = useProjectStore((s) => s.markClean)
     const selectedId = useProjectStore((s) => s.selectedDeviceId)
 
-    // Локальное состояние
     const [loading, setLoading] = useState(true)
     const [saving, setSaving] = useState(false)
     const [scanOpen, setScanOpen] = useState(false)
 
-    // SSE-подписка на статусы устройств.
     useDeviceStatusStream()
 
     // ===========================================================================
@@ -138,7 +134,6 @@ export default function ProjectPage({
 
         setSaving(true)
         try {
-            // 1. Сохраняем проект на диск
             const result = await api.put<{ fileName: string }>(
                 `/api/projects/${encodeURIComponent(decoded)}/save`,
                 { project, previousFileName: decoded }
@@ -146,16 +141,12 @@ export default function ProjectPage({
 
             markClean()
 
-            // 2. Если проект переименован — уходим на новый URL.
-            //    Там страница перемонтируется, sessionManager пересоздастся сам.
             if (result.fileName !== decoded) {
                 toast.success(t('project.saved'))
                 router.replace(`/projects/${encodeURIComponent(result.fileName)}`)
                 return
             }
 
-            // 3. Переоткрываем сессию, чтобы sessionManager получил
-            //    актуальные настройки окружения (COM-порт, TCP-сеть и т. п.)
             try {
                 await api.post(`/api/projects/${encodeURIComponent(decoded)}/close`)
 
@@ -172,8 +163,6 @@ export default function ProjectPage({
 
                 toast.success(t('project.saved'))
             } catch (e) {
-                // Сохранение прошло, но переоткрытие упало —
-                // сообщаем пользователю, что соединение нужно восстановить вручную
                 setConnectionState('error', null)
                 toast.warning(t('project.savedButReconnectFailed'))
             }
@@ -189,8 +178,6 @@ export default function ProjectPage({
     // ===========================================================================
 
     function handleExport() {
-        // Просто скачиваем файл через навигацию браузера.
-        // Сервер отдаёт Content-Disposition: attachment — браузер сам сохранит.
         window.location.href = `/api/projects/${encodeURIComponent(decoded)}/export`
     }
 
@@ -200,12 +187,10 @@ export default function ProjectPage({
 
     if (loading) {
         return (
-            <AppShell>
-                <div className="flex items-center justify-center h-full text-muted-foreground gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    {t('app.loading')}
-                </div>
-            </AppShell>
+            <div className="flex items-center justify-center h-full text-muted-foreground gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {t('app.loading')}
+            </div>
         )
     }
 
@@ -216,84 +201,80 @@ export default function ProjectPage({
     // ===========================================================================
 
     return (
-        <AppShell>
-            <div className="flex flex-col h-full">
-                {/* Верхняя панель */}
-                <div className="h-14 border-b flex items-center justify-between px-4 shrink-0">
-                    <div className="flex items-center gap-3 min-w-0">
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => router.push('/')}
-                            title={t('project.list')}
-                        >
-                            <ArrowLeft className="h-4 w-4" />
-                        </Button>
+        <div className="flex flex-col h-full">
+            <div className="h-14 border-b flex items-center justify-between px-4 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => router.push('/')}
+                        title={t('project.list')}
+                    >
+                        <ArrowLeft className="h-4 w-4" />
+                    </Button>
 
-                        <div className="min-w-0">
-                            <div className="font-medium text-sm truncate">
-                                {project.meta.name}
-                            </div>
-                            {hasUnsavedChanges && (
-                                <div className="text-xs text-status-warning">
-                                    {t('project.unsavedChanges')}
-                                </div>
-                            )}
+                    <div className="min-w-0">
+                        <div className="font-medium text-sm truncate">
+                            {project.meta.name}
                         </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                        <Button
-                            variant="outline"
-                            onClick={handleExport}
-                            title={t('project.exportHint')}
-                        >
-                            <Download className="h-4 w-4" />
-                            {t('project.export')}
-                        </Button>
-
-                        <Button
-                            onClick={() => void handleSave()}
-                            disabled={saving || !hasUnsavedChanges}
-                        >
-                            {saving ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                                <Save className="h-4 w-4" />
-                            )}
-                            {saving ? t('project.saving') : t('project.save')}
-                        </Button>
-                    </div>
-                </div>
-
-                {/* Три колонки */}
-                <div className="flex flex-1 overflow-hidden">
-                    <aside className="w-72 border-r flex flex-col shrink-0">
-                        <EnvironmentPanel onScan={() => setScanOpen(true)} />
-                        <div className="flex-1 overflow-auto py-2">
-                            <ProjectTree />
-                        </div>
-                    </aside>
-
-                    <div className="flex-1 overflow-hidden">
-                        {selectedId ? (
-                            <ParameterTable deviceId={selectedId} />
-                        ) : (
-                            <div className="flex items-center justify-center h-full text-muted-foreground">
-                                {t('device.selectHint')}
+                        {hasUnsavedChanges && (
+                            <div className="text-xs text-status-warning">
+                                {t('project.unsavedChanges')}
                             </div>
                         )}
                     </div>
+                </div>
 
-                    {selectedId && (
-                        <aside className="w-80 border-l overflow-auto shrink-0">
-                            <DeviceProperties />
-                        </aside>
-                    )}
+                <div className="flex items-center gap-2">
+                    <Button
+                        variant="outline"
+                        onClick={handleExport}
+                        title={t('project.exportHint')}
+                    >
+                        <Download className="h-4 w-4" />
+                        {t('project.export')}
+                    </Button>
+
+                    <Button
+                        onClick={() => void handleSave()}
+                        disabled={saving || !hasUnsavedChanges}
+                    >
+                        {saving ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                            <Save className="h-4 w-4" />
+                        )}
+                        {saving ? t('project.saving') : t('project.save')}
+                    </Button>
                 </div>
             </div>
 
+            <div className="flex flex-1 overflow-hidden">
+                <aside className="w-72 border-r flex flex-col shrink-0">
+                    <EnvironmentPanel onScan={() => setScanOpen(true)} />
+                    <div className="flex-1 overflow-auto py-2">
+                        <ProjectTree />
+                    </div>
+                </aside>
+
+                <div className="flex-1 overflow-hidden">
+                    {selectedId ? (
+                        <ParameterTable deviceId={selectedId} />
+                    ) : (
+                        <div className="flex items-center justify-center h-full text-muted-foreground">
+                            {t('device.selectHint')}
+                        </div>
+                    )}
+                </div>
+
+                {selectedId && (
+                    <aside className="w-80 border-l overflow-auto shrink-0">
+                        <DeviceProperties />
+                    </aside>
+                )}
+            </div>
+
             <ScanDialog open={scanOpen} onOpenChange={setScanOpen} />
-        </AppShell>
+        </div>
     )
 }

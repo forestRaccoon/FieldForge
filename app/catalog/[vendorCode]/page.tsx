@@ -8,7 +8,6 @@ import { api } from '@lib/api'
 import { useTranslation } from '@/messages'
 import { useErrorMessage } from '@lib/hooks'
 import { Button } from '@components/ui/button'
-import { AppShell } from '@components/layout/AppShell'
 import { VendorLogo } from '@components/catalog/VendorLogo'
 import {
     DeviceCard,
@@ -90,11 +89,9 @@ export default function VendorPage({
 
     if (loading && !vendor) {
         return (
-            <AppShell>
-                <div className="flex items-center justify-center h-full text-muted-foreground">
-                    {t('app.loading')}
-                </div>
-            </AppShell>
+            <div className="flex items-center justify-center h-full text-muted-foreground">
+                {t('app.loading')}
+            </div>
         )
     }
 
@@ -112,89 +109,85 @@ export default function VendorPage({
         models.find((m) => m.code === openedModelCode) ?? null
 
     return (
-        <AppShell>
-            <div className="container mx-auto py-8">
-                {/* Шапка */}
-                <div className="mb-6 flex items-start justify-between gap-4">
-                    <div className="flex items-start gap-4 min-w-0">
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => router.push('/catalog')}
-                            title={t('catalog.backToVendors')}
-                        >
-                            <ArrowLeft className="h-4 w-4" />
-                        </Button>
+        <div className="container mx-auto py-8">
+            <div className="mb-6 flex items-start justify-between gap-4">
+                <div className="flex items-start gap-4 min-w-0">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => router.push('/catalog')}
+                        title={t('catalog.backToVendors')}
+                    >
+                        <ArrowLeft className="h-4 w-4" />
+                    </Button>
 
-                        <VendorLogo
-                            code={vendor.code}
-                            name={vendor.name}
-                            iconUrl={vendor.iconUrl}
-                            size="md"
-                        />
+                    <VendorLogo
+                        code={vendor.code}
+                        name={vendor.name}
+                        iconUrl={vendor.iconUrl}
+                        size="md"
+                    />
 
-                        <div className="min-w-0">
-                            <h1 className="text-2xl font-semibold truncate">
-                                {vendor.name}
-                            </h1>
-                            {vendor.description && (
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    {vendor.description[locale]}
-                                </p>
-                            )}
-                            {vendor.website && (
-                                <a
-                                    href={vendor.website}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-xs text-primary hover:underline mt-1 inline-block"
-                                >
-                                    {vendor.website}
-                                </a>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="flex gap-2 shrink-0">
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setEditOpen(true)}
-                            title={t('vendor.editTitle')}
-                        >
-                            <Pencil className="h-3.5 w-3.5" />
-                            {t('common.change')}
-                        </Button>
-
-                        <Button
-                            variant="outline"
-                            size="icon"
-                            onClick={() => void loadVendor()}
-                        >
-                            <RefreshCw
-                                className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
-                            />
-                        </Button>
+                    <div className="min-w-0">
+                        <h1 className="text-2xl font-semibold truncate">
+                            {vendor.name}
+                        </h1>
+                        {vendor.description && (
+                            <p className="text-sm text-muted-foreground mt-1">
+                                {vendor.description[locale]}
+                            </p>
+                        )}
+                        {vendor.website && (
+                            <a
+                                href={vendor.website}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs text-primary hover:underline mt-1 inline-block"
+                            >
+                                {vendor.website}
+                            </a>
+                        )}
                     </div>
                 </div>
 
-                {/* Плитка моделей */}
-                {models.length === 0 ? (
-                    <div className="text-center py-16 text-muted-foreground">
-                        {t('catalog.empty')}
-                    </div>
-                ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                        {models.map((model) => (
-                            <DeviceCard
-                                key={model.code}
-                                model={model}
-                                onOpen={() => setOpenedModelCode(model.code)}
-                            />
-                        ))}
-                    </div>
-                )}
+                <div className="flex gap-2 shrink-0">
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setEditOpen(true)}
+                        title={t('vendor.editTitle')}
+                    >
+                        <Pencil className="h-3.5 w-3.5" />
+                        {t('common.change')}
+                    </Button>
+
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => void loadVendor()}
+                    >
+                        <RefreshCw
+                            className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
+                        />
+                    </Button>
+                </div>
             </div>
+
+            {models.length === 0 ? (
+                <div className="text-center py-16 text-muted-foreground">
+                    {t('catalog.empty')}
+                </div>
+            ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {models.map((model) => (
+                        <DeviceCard
+                            key={model.code}
+                            model={model}
+                            onOpen={() => setOpenedModelCode(model.code)}
+                        />
+                    ))}
+                </div>
+            )}
 
             <DeviceDetailsDialog
                 open={openedModelCode !== null}
@@ -211,6 +204,6 @@ export default function VendorPage({
                 vendor={editableVendor}
                 onSaved={() => void loadVendor()}
             />
-        </AppShell>
+        </div>
     )
 }

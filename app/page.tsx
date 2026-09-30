@@ -9,7 +9,6 @@ import { useTranslation } from '@/messages'
 import { useErrorMessage } from '@lib/hooks'
 import { Button } from '@components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@components/ui/card'
-import { AppShell } from '@components/layout/AppShell'
 import { NewProjectDialog } from '@components/project/NewProjectDialog'
 
 // =============================================================================
@@ -132,89 +131,87 @@ export default function ProjectsPage() {
     // ===========================================================================
 
     return (
-        <AppShell>
-            <div className="container mx-auto py-8">
-                <div className="mb-6 flex items-center justify-between">
-                    <h1 className="text-2xl font-semibold">{t('projects.title')}</h1>
+        <div className="container mx-auto py-8">
+            <div className="mb-6 flex items-center justify-between">
+                <h1 className="text-2xl font-semibold">{t('projects.title')}</h1>
 
-                    <div className="flex gap-2">
-                        <Button
-                            variant="outline"
-                            size="icon"
-                            onClick={() => void loadProjects()}
-                            disabled={loading}
-                            title={t('common.refresh')}
-                        >
-                            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-                        </Button>
+                <div className="flex gap-2">
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => void loadProjects()}
+                        disabled={loading}
+                        title={t('common.refresh')}
+                    >
+                        <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+                    </Button>
 
-                        <Button
-                            variant="outline"
-                            onClick={() => fileInputRef.current?.click()}
-                            disabled={importing}
-                        >
-                            <Upload className="h-4 w-4" />
-                            {t('projects.import')}
-                        </Button>
+                    <Button
+                        variant="outline"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={importing}
+                    >
+                        <Upload className="h-4 w-4" />
+                        {t('projects.import')}
+                    </Button>
 
-                        <Button onClick={() => setNewDialogOpen(true)}>
-                            <Plus className="h-4 w-4" />
-                            {t('projects.new')}
-                        </Button>
-                    </div>
+                    <Button onClick={() => setNewDialogOpen(true)}>
+                        <Plus className="h-4 w-4" />
+                        {t('projects.new')}
+                    </Button>
                 </div>
-
-                <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".json,application/json"
-                    onChange={handleImportPackage}
-                    className="hidden"
-                />
-
-                {loading && projects.length === 0 ? (
-                    <div className="text-center py-16 text-muted-foreground">
-                        {t('app.loading')}
-                    </div>
-                ) : projects.length === 0 ? (
-                    <Card>
-                        <CardContent className="py-16 text-center">
-                            <p className="text-muted-foreground">{t('projects.empty')}</p>
-                        </CardContent>
-                    </Card>
-                ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {projects.map((project) => (
-                            <Card key={project.fileName}>
-                                <CardHeader>
-                                    <CardTitle className="text-base truncate">
-                                        {project.fileName}
-                                    </CardTitle>
-                                </CardHeader>
-                                <CardContent className="flex gap-2">
-                                    <Button
-                                        variant="default"
-                                        size="sm"
-                                        className="flex-1"
-                                        onClick={() => openProject(project.fileName)}
-                                    >
-                                        <FolderOpen className="h-4 w-4" />
-                                        {t('projects.open')}
-                                    </Button>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => void deleteProject(project.fileName)}
-                                        title={t('common.delete')}
-                                    >
-                                        <Trash2 className="h-4 w-4 text-destructive" />
-                                    </Button>
-                                </CardContent>
-                            </Card>
-                        ))}
-                    </div>
-                )}
             </div>
+
+            <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportPackage}
+                className="hidden"
+            />
+
+            {loading && projects.length === 0 ? (
+                <div className="text-center py-16 text-muted-foreground">
+                    {t('app.loading')}
+                </div>
+            ) : projects.length === 0 ? (
+                <Card>
+                    <CardContent className="py-16 text-center">
+                        <p className="text-muted-foreground">{t('projects.empty')}</p>
+                    </CardContent>
+                </Card>
+            ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {projects.map((project) => (
+                        <Card key={project.fileName}>
+                            <CardHeader>
+                                <CardTitle className="text-base truncate">
+                                    {project.fileName}
+                                </CardTitle>
+                            </CardHeader>
+                            <CardContent className="flex gap-2">
+                                <Button
+                                    variant="default"
+                                    size="sm"
+                                    className="flex-1"
+                                    onClick={() => openProject(project.fileName)}
+                                >
+                                    <FolderOpen className="h-4 w-4" />
+                                    {t('projects.open')}
+                                </Button>
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() => void deleteProject(project.fileName)}
+                                    title={t('common.delete')}
+                                >
+                                    <Trash2 className="h-4 w-4 text-destructive" />
+                                </Button>
+                            </CardContent>
+                        </Card>
+                    ))}
+                </div>
+            )}
 
             <NewProjectDialog
                 open={newDialogOpen}
@@ -225,6 +222,6 @@ export default function ProjectsPage() {
                     openProject(fileName)
                 }}
             />
-        </AppShell>
+        </div>
     )
 }
