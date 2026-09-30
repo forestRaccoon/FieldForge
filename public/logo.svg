@@ -1,0 +1,85 @@
+<svg width="100%" viewBox="16 11 148 30" fill="none" xmlns="http://www.w3.org/2000/svg" style="max-width: 148px; font-family: 'Inter', system-ui, -apple-system, sans-serif;">
+  <defs>
+    <linearGradient id="forgeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00E5FF" />
+      <stop offset="100%" stop-color="#0080FF" />
+    </linearGradient>
+
+    <linearGradient id="shimmerMaskGrad" gradientUnits="userSpaceOnUse" x1="-200" y1="-100" x2="-100" y2="0">
+      <stop offset="0%" stop-color="black" />
+      <stop offset="40%" stop-color="black" />
+      <stop offset="50%" stop-color="white" />
+      <stop offset="60%" stop-color="black" />
+      <stop offset="100%" stop-color="black" />
+      <animate attributeName="x1" values="-200; 300" dur="5s" repeatCount="indefinite" />
+      <animate attributeName="y1" values="-100; 100" dur="5s" repeatCount="indefinite" />
+      <animate attributeName="x2" values="-100; 400" dur="5s" repeatCount="indefinite" />
+      <animate attributeName="y2" values="0; 200" dur="5s" repeatCount="indefinite" />
+    </linearGradient>
+
+    <mask id="shimmerMask">
+      <rect x="16" y="11" width="148" height="30" fill="url(#shimmerMaskGrad)" />
+    </mask>
+
+    <clipPath id="roundedClip">
+      <rect x="16" y="11" width="148" height="30" rx="6" ry="6" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#roundedClip)">
+
+    <!-- БАЗОВЫЙ СЛОЙ -->
+    <g>
+      <g transform="translate(22, 12)">
+        <line x1="0" y1="6"  x2="18" y2="6"  stroke="#475569" stroke-width="1.8" stroke-linecap="round"/>
+        <line x1="0" y1="12" x2="18" y2="12" stroke="#475569" stroke-width="1.8" stroke-linecap="round"/>
+        <line x1="0" y1="18" x2="18" y2="18" stroke="#475569" stroke-width="1.8" stroke-linecap="round"/>
+
+        <circle cy="6" r="2.4" fill="#F8FAFC">
+          <animate attributeName="cx" values="3; 14; 3" dur="6s" repeatCount="indefinite"
+                   calcMode="spline" keySplines="0.45 0 0.55 1; 0.45 0 0.55 1" keyTimes="0; 0.5; 1"/>
+        </circle>
+        <circle cy="12" r="3" fill="#00E5FF">
+          <animate attributeName="cx" values="14; 4; 14" dur="7.5s" repeatCount="indefinite"
+                   calcMode="spline" keySplines="0.45 0 0.55 1; 0.45 0 0.55 1" keyTimes="0; 0.5; 1"/>
+          <animate attributeName="opacity" values="1; 0.85; 1" dur="3.75s" repeatCount="indefinite"/>
+        </circle>
+        <circle cy="18" r="2.4" fill="#F8FAFC">
+          <animate attributeName="cx" values="7; 16; 7" dur="9s" repeatCount="indefinite"
+                   calcMode="spline" keySplines="0.45 0 0.55 1; 0.45 0 0.55 1" keyTimes="0; 0.5; 1"/>
+        </circle>
+      </g>
+
+      <text x="48" y="32" font-weight="700" font-size="22" letter-spacing="0">
+        <tspan fill="#FFFFFF">Field</tspan><tspan fill="url(#forgeGrad)">Forge</tspan>
+      </text>
+    </g>
+
+    <!-- ОВЕРЛЕЙ ПЕРЕЛИВАНИЯ -->
+    <g mask="url(#shimmerMask)">
+      <g transform="translate(22, 12)">
+        <line x1="0" y1="6"  x2="18" y2="6"  stroke="#00E5FF" stroke-width="1.8" stroke-linecap="round"/>
+        <line x1="0" y1="12" x2="18" y2="12" stroke="#00E5FF" stroke-width="1.8" stroke-linecap="round"/>
+        <line x1="0" y1="18" x2="18" y2="18" stroke="#00E5FF" stroke-width="1.8" stroke-linecap="round"/>
+
+        <circle cy="6" r="2.4" fill="#00E5FF">
+          <animate attributeName="cx" values="3; 14; 3" dur="6s" repeatCount="indefinite"
+                   calcMode="spline" keySplines="0.45 0 0.55 1; 0.45 0 0.55 1" keyTimes="0; 0.5; 1"/>
+        </circle>
+        <circle cy="12" r="3" fill="#FFFFFF">
+          <animate attributeName="cx" values="14; 4; 14" dur="7.5s" repeatCount="indefinite"
+                   calcMode="spline" keySplines="0.45 0 0.55 1; 0.45 0 0.55 1" keyTimes="0; 0.5; 1"/>
+        </circle>
+        <circle cy="18" r="2.4" fill="#00E5FF">
+          <animate attributeName="cx" values="7; 16; 7" dur="9s" repeatCount="indefinite"
+                   calcMode="spline" keySplines="0.45 0 0.55 1; 0.45 0 0.55 1" keyTimes="0; 0.5; 1"/>
+        </circle>
+      </g>
+
+      <text x="48" y="32" font-weight="700" font-size="22" letter-spacing="0">
+        <tspan fill="#00E5FF">Field</tspan><tspan fill="#FFFFFF">Forge</tspan>
+      </text>
+    </g>
+
+  </g>
+</svg>

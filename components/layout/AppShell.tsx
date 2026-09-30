@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation'
 import { FolderKanban, Library, Settings } from 'lucide-react'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
+import { Logo } from '@components/ui/logo'
 
 export function AppShell({ children }: { children: React.ReactNode }) {
     const { t } = useTranslation()
@@ -21,7 +22,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {/* Сайдбар */}
             <aside className="w-56 border-r bg-card flex flex-col">
                 <div className="h-14 flex items-center px-4 border-b">
-                    <span className="font-semibold text-lg">{t('app.name')}</span>
+                    <Link
+                        href="/"
+                        className="inline-flex items-center"
+                        aria-label={t('app.name')}
+                    >
+                        <Logo height={36} alt={t('app.name')} />
+                    </Link>
                 </div>
 
                 <nav className="flex-1 p-2 space-y-1">
