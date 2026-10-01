@@ -1,147 +1,144 @@
-import type { TranslationKey } from '@/messages'
+import type { ErrorCode, ErrorParams, ErrorPayload } from '@core/models'
 
 // =============================================================================
-// ТИПЫ
+// ОШИБКИ
 // =============================================================================
 
-export interface ApiSuccess<T> {
-    ok: true
-    data: T
-}
-
-export interface ApiError {
-    ok: false
-    error: {
-        type: string
-        message: string
-        details?: unknown
-    }
-}
-
-export type ApiResponse<T> = ApiSuccess<T> | ApiError
+export type ClientErrorCode = ErrorCode | 'network' | 'invalid-response'
 
 export class ApiClientError extends Error {
-    readonly type: string
+    readonly code: ClientErrorCode
+    readonly status: number
+    readonly params: ErrorParams
     readonly details: unknown
 
-    constructor(type: string, message: string, details?: unknown) {
+    constructor(code: ClientErrorCode, message: string, status: number, params: ErrorParams = {}, details?: unknown) {
         super(message)
         this.name = 'ApiClientError'
-        this.type = type
+        this.code = code
+        this.status = status
+        this.params = params
         this.details = details
     }
 }
 
+export function isAbortError(e: unknown): boolean {
+    return e instanceof DOMException && e.name === 'AbortError'
+}
+
 // =============================================================================
-// БАЗОВЫЙ ЗАПРОС
+// ЗАГОЛОВКИ
 // =============================================================================
 
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-    const isMultipart = options.body instanceof FormData
+const CSRF_HEADER = 'X-FieldForge'
+const PROJECT_HEADER = 'X-Project-Id'
 
-    const response = await fetch(url, {
-        ...options,
-        headers: {
-            ...(isMultipart ? {} : { 'Content-Type': 'application/json' }),
-            ...options.headers,
-        },
-    })
+let currentProjectId: string | null = null
 
-    let body: ApiResponse<T>
+/** Страница проекта задаёт свой projectId: команды не применятся к другому открытому проекту. */
+export function setApiProjectId(projectId: string | null): void {
+    currentProjectId = projectId
+}
+
+// =============================================================================
+// ЗАПРОСЫ
+// =============================================================================
+
+interface RequestOptions {
+    signal?: AbortSignal
+}
+
+async function send(method: string, url: string, body: unknown, options: RequestOptions = {}): Promise<Response> {
+    const headers: Record<string, string> = { [CSRF_HEADER]: '1' }
+    if (currentProjectId) headers[PROJECT_HEADER] = currentProjectId
+
+    let payload: BodyInit | undefined
+    if (body instanceof FormData) {
+        payload = body
+    } else if (body !== undefined) {
+        payload = JSON.stringify(body)
+        headers['Content-Type'] = 'application/json'
+    }
+
+    try {
+        return await fetch(url, { method, headers, body: payload, signal: options.signal, cache: 'no-store' })
+    } catch (e) {
+        if (isAbortError(e)) throw e
+        throw new ApiClientError('network', 'Сервер недоступен', 0)
+    }
+}
+
+async function parse<T>(response: Response): Promise<T> {
+    let body: { ok?: boolean; data?: T; error?: ErrorPayload } | null = null
     try {
         body = await response.json()
     } catch {
-        throw new ApiClientError(
-            'invalid-response',
-            `Сервер вернул некорректный ответ (${response.status})`
-        )
+        // ниже
     }
-
-    if (!body.ok) {
-        throw new ApiClientError(body.error.type, body.error.message, body.error.details)
+    if (body?.ok === true) return body.data as T
+    if (body?.ok === false && body.error) {
+        const e = body.error
+        throw new ApiClientError(e.code, e.message, response.status, e.params ?? {}, e.details)
     }
-
-    return body.data
+    throw new ApiClientError('invalid-response', `Некорректный ответ сервера (${response.status})`, response.status)
 }
 
-// =============================================================================
-// ХЕЛПЕРЫ
-// =============================================================================
+async function request<T>(method: string, url: string, body?: unknown, options?: RequestOptions): Promise<T> {
+    return parse<T>(await send(method, url, body, options))
+}
 
 export const api = {
-    get<T>(url: string): Promise<T> {
-        return request<T>(url, { method: 'GET' })
-    },
+    get: <T>(url: string, options?: RequestOptions) => request<T>('GET', url, undefined, options),
+    post: <T>(url: string, body?: unknown, options?: RequestOptions) => request<T>('POST', url, body ?? {}, options),
+    put: <T>(url: string, body?: unknown, options?: RequestOptions) => request<T>('PUT', url, body ?? {}, options),
+    patch: <T>(url: string, body?: unknown, options?: RequestOptions) => request<T>('PATCH', url, body ?? {}, options),
+    delete: <T>(url: string, options?: RequestOptions) => request<T>('DELETE', url, undefined, options),
+    upload: <T>(url: string, form: FormData, options?: RequestOptions) => request<T>('POST', url, form, options),
+}
 
-    post<T>(url: string, body?: unknown, opts?: { multipart?: boolean }): Promise<T> {
-        if (opts?.multipart && body instanceof FormData) {
-            return request<T>(url, { method: 'POST', body })
+/**
+ * POST, ответом на который приходит поток событий (сканирование).
+ * Ошибка до начала потока приходит обычным JSON и бросается как ApiClientError.
+ */
+export async function postStream<E>(
+    url: string,
+    body: unknown,
+    onEvent: (event: E) => void,
+    signal?: AbortSignal
+): Promise<void> {
+    const response = await send('POST', url, body, { signal })
+    if (!(response.headers.get('content-type') ?? '').startsWith('text/event-stream')) {
+        await parse<unknown>(response)
+        throw new ApiClientError('invalid-response', 'Сервер не вернул поток событий', response.status)
+    }
+
+    const reader = response.body?.getReader()
+    if (!reader) throw new ApiClientError('invalid-response', 'Поток недоступен', response.status)
+
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const blocks = buffer.split(/\r?\n\r?\n/)
+        buffer = blocks.pop() ?? ''
+        for (const block of blocks) {
+            const data = block
+                .split(/\r?\n/)
+                .filter((line) => line.startsWith('data:'))
+                .map((line) => line.slice(5).trimStart())
+                .join('\n')
+            if (!data) continue
+            try {
+                onEvent(JSON.parse(data) as E)
+            } catch {
+                // повреждённое событие пропускаем
+            }
         }
-        return request<T>(url, {
-            method: 'POST',
-            body: body !== undefined ? JSON.stringify(body) : undefined,
-        })
-    },
-
-    put<T>(url: string, body?: unknown): Promise<T> {
-        return request<T>(url, {
-            method: 'PUT',
-            body: body !== undefined ? JSON.stringify(body) : undefined,
-        })
-    },
-
-    delete<T>(url: string): Promise<T> {
-        return request<T>(url, { method: 'DELETE' })
-    },
+    }
 }
 
-// =============================================================================
-// URL
-// =============================================================================
-
-export function encodeProfileKey(key: string): string {
-    return encodeURIComponent(key)
-}
-
-export function encodeFileName(name: string): string {
-    return encodeURIComponent(name)
-}
-
-// =============================================================================
-// ЛОКАЛИЗАЦИЯ ОШИБОК
-// =============================================================================
-
-const ERROR_TYPE_TO_KEY: Record<string, TranslationKey> = {
-    // Общие
-    'bad-request': 'error.invalidResponse',
-    'not-found': 'error.profileNotFound',
-    'conflict': 'error.missingProfiles',
-    'internal-error': 'error.unknown',
-    'invalid-response': 'error.invalidResponse',
-    'schema': 'error.invalidResponse',
-
-    // Импорт профилей
-    'invalid-json': 'error.invalidResponse',
-    'code-conflict': 'error.missingProfiles',
-    'needs-overwrite-confirmation': 'import.exists',
-    'save-failed': 'error.writeError',
-
-    // Сессии
-    'session-not-open': 'error.sessionNotOpen',
-    'device-session-error': 'error.deviceSession',
-    'device-not-found': 'error.profileNotFound',
-    'device-not-identified': 'error.deviceNotIdentified',
-    'scan-not-found': 'error.profileNotFound',
-
-    // Чтение / запись
-    'read-error': 'error.readError',
-    'write-error': 'error.writeError',
-    'timeout': 'error.timeout',
-    'connection-error': 'error.connection',
-}
-
-export function getErrorTranslationKey(
-    error: ApiClientError
-): TranslationKey | null {
-    return ERROR_TYPE_TO_KEY[error.type] ?? null
+export function encodeSegment(value: string): string {
+    return encodeURIComponent(value)
 }

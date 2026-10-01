@@ -77,8 +77,25 @@ export const CONNECTION_ROLES = [
     'canopen.nodeId',
     'canopen.bitrate',
     'bacnet.deviceInstance',
+    'bacnet.mstp.mac',
+    'bacnet.mstp.baudRate',
 ] as const
 export type ConnectionRole = (typeof CONNECTION_ROLES)[number]
+
+/** address — запись меняет адрес устройства в проекте; link — настройки шины окружения. */
+export const CONNECTION_ROLE_TARGET: Record<ConnectionRole, 'address' | 'link'> = {
+    'modbus.slaveId': 'address',
+    'modbus.rtu.baudRate': 'link',
+    'modbus.rtu.dataBits': 'link',
+    'modbus.rtu.parity': 'link',
+    'modbus.rtu.stopBits': 'link',
+    'canopen.nodeId': 'address',
+    'canopen.bitrate': 'link',
+    'bacnet.deviceInstance': 'address',
+    'bacnet.mstp.mac': 'address',
+    'bacnet.mstp.baudRate': 'link',
+}
+export const BACNET_MSTP_BAUD_RATES = [9600, 19200, 38400, 57600, 76800, 115200] as const
 
 export function getConnectionRoleFamily(role: ConnectionRole): ProtocolFamily {
     return role.slice(0, role.indexOf('.')) as ProtocolFamily
@@ -122,7 +139,21 @@ const BacnetDefaultsSchema = z
     .object({
         /** Только для ручного добавления; при сканировании берётся фактический. */
         deviceInstance: z.number().int().min(0).max(BACNET_MAX_INSTANCE),
+        /** Порт BACnet/IP устройства. */
         port: PortSchema.default(47808),
+        /** Заводские настройки MS/TP. Обязательны, если в protocols есть bacnet-mstp. */
+        mstp: z
+            .object({
+                mac: z.number().int().min(0).max(127),
+                baudRate: z
+                    .number()
+                    .int()
+                    .refine((v) => (BACNET_MSTP_BAUD_RATES as readonly number[]).includes(v), {
+                        message: `Скорости MS/TP: ${BACNET_MSTP_BAUD_RATES.join(', ')}`,
+                    }),
+            })
+            .strict()
+            .optional(),
     })
     .strict()
 
@@ -694,6 +725,9 @@ function checkProfile(profile: Profile, ctx: z.RefinementCtx): void {
     }
     if (profile.protocols.includes('modbus-rtu') && profile.defaults.modbus && !profile.defaults.modbus.rtu) {
         add(['defaults', 'modbus', 'rtu'], 'При modbus-rtu нужны defaults.modbus.rtu')
+    }
+    if (profile.protocols.includes('bacnet-mstp') && profile.defaults.bacnet && !profile.defaults.bacnet.mstp) {
+        add(['defaults', 'bacnet', 'mstp'], 'При bacnet-mstp нужны defaults.bacnet.mstp')
     }
 
     const all = locateParameters(profile)

@@ -1,66 +1,24 @@
-import { NextResponse } from 'next/server'
-import { getProfilesDir } from '@core/config/paths'
-import { unpackDirectory } from '@core/system/archive'
-import { profileRegistry } from '@core/profiles'
-import { ok, errors, withErrorHandling } from '@/app/api/_lib/respond'
-import { createLogger } from '@core/utils/logger'
-
-const log = createLogger('importProfiles')
+import { AppError } from '@core/models'
+import { MAX_ARCHIVE_BYTES } from '@core/system/archive'
+import { analyzeProfilesArchive, applyProfilesArchive, summarizeProfilesArchive } from '@core/system/archiveImport'
+import { ok, withErrorHandling } from '@/app/api/_lib/respond'
 
 /**
- * Профиль — это .json-файл, имя которого не начинается с "_".
- * Служебные _vendor.json / _device.* не считаются.
+ * multipart: file, mode = preview | apply, overwrite = true | false.
+ * Архив присылается дважды (просмотр и применение): применение проверяет его заново.
  */
-function isProfileFile(relativePath: string): boolean {
-    const base = relativePath.split(/[\\/]/).pop() ?? ''
-    if (base.startsWith('_')) return false
-    return base.endsWith('.json')
-}
-
-export async function POST(request: Request): Promise<NextResponse> {
+export async function POST(request: Request) {
     return withErrorHandling(async () => {
-        const formData = await request.formData()
-        const file = formData.get('file')
-
-        if (!(file instanceof File)) {
-            return errors.badRequest('Файл не передан')
+        if (Number(request.headers.get('content-length') ?? '0') > MAX_ARCHIVE_BYTES + 1024 * 1024) {
+            throw new AppError('bad-request', `Архив больше ${MAX_ARCHIVE_BYTES / 1024 / 1024} МБ`)
         }
+        const form = await request.formData()
+        const file = form.get('file')
+        if (!(file instanceof File)) throw new AppError('bad-request', 'Файл не передан')
+        if (file.size > MAX_ARCHIVE_BYTES) throw new AppError('bad-request', `Архив больше ${MAX_ARCHIVE_BYTES / 1024 / 1024} МБ`)
 
-        const arrayBuffer = await file.arrayBuffer()
-        const buffer = Buffer.from(arrayBuffer)
-
-        let result
-        try {
-            result = unpackDirectory({
-                buffer,
-                targetDir: getProfilesDir(),
-                expectedRoot: 'profiles',
-            })
-        } catch (e) {
-            return errors.badRequest((e as Error).message)
-        }
-
-        // Перезагружаем реестр, чтобы новые профили стали доступны
-        const reloadResult = await profileRegistry.reload()
-
-        // Считаем только профили, а не все файлы подряд
-        const addedProfiles = result.addedFiles.filter(isProfileFile).length
-        const overwrittenProfiles = result.overwrittenFiles.filter(isProfileFile).length
-
-        log.info(
-            `Импорт профилей: +${addedProfiles}, перезаписано ${overwrittenProfiles} ` +
-            `(файлов: +${result.added}, ~${result.overwritten})`
-        )
-
-        return ok({
-            // Осмысленные числа для UI
-            added: addedProfiles,
-            overwritten: overwrittenProfiles,
-            // Служебные — на случай отладки
-            skipped: result.skipped,
-            addedFiles: result.addedFiles,
-            overwrittenFiles: result.overwrittenFiles,
-            loadErrors: reloadResult.errors,
-        })
+        const analysis = await analyzeProfilesArchive(Buffer.from(await file.arrayBuffer()))
+        if (form.get('mode') !== 'apply') return ok(summarizeProfilesArchive(analysis))
+        return ok(await applyProfilesArchive(analysis, { overwrite: form.get('overwrite') === 'true' }))
     })
 }

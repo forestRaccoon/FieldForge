@@ -1,23 +1,32 @@
 import {
     AppError,
+    CONNECTION_ROLE_TARGET,
     hasFamilyAddress,
     isWritable,
     type ErrorPayload,
     type ParameterValue,
+    type ProfileParameter,
 } from '@core/models'
 import type { WriteItem } from '@core/protocols'
 import { validateValue } from '@core/values'
 import type { DeviceRuntime } from './DeviceRuntime'
 
 export interface PreparedWrites {
+    /** В порядке записи. */
     items: WriteItem[]
     errors: Record<string, ErrorPayload>
 }
 
+/** 0 — обычные; 1 — настройки шины; 2 — адрес устройства (после него старый адрес не ответит). */
+function writeRank(p: ProfileParameter): number {
+    if (!p.connectionRole) return 0
+    return CONNECTION_ROLE_TARGET[p.connectionRole] === 'link' ? 1 : 2
+}
+
 /**
  * Проверки до обмена: параметр есть, записываем, есть адрес протокола, значение допустимо,
- * editMode "stop" — только в останове. При неизвестном статусе — только с force.
- * Если в профиле нет status, состояние узнать нельзя, и проверка editMode не выполняется.
+ * editMode "stop" — только в останове (при неизвестном статусе — только с force).
+ * Если в профиле нет status, состояние узнать нельзя, и editMode не проверяется.
  */
 export function prepareWrites(
     device: DeviceRuntime,
@@ -80,5 +89,7 @@ export function prepareWrites(
         items.push({ parameter: p, value })
     }
 
+    // Сортировка устойчивая: внутри группы порядок как прислал клиент
+    items.sort((a, b) => writeRank(a.parameter) - writeRank(b.parameter))
     return { items, errors }
 }

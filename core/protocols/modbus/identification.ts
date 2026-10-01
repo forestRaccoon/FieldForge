@@ -1,36 +1,58 @@
-import { describeType, getProfileByteOrder, type ByteOrder, type DeviceAddress, type FingerprintEntry, type Profile } from '@core/models'
-import { DeviceExceptionError, isProtocolError, type DeviceIdentity, type RequestOptions } from '@core/protocols'
-import type { ModbusDriver } from '@core/protocols/modbus'
+import {
+    describeType,
+    getProfileByteOrder,
+    type ByteOrder,
+    type DeviceAddress,
+    type FingerprintEntry,
+    type Profile,
+} from '@core/models'
 import type { WireValue } from '@core/values'
-import { fingerprintMatches, matchModbusDeviceId, toCandidateKeys } from './match'
-
-export interface IdentificationResult {
-    method: 'identity' | 'fingerprint' | null
-    identity: DeviceIdentity | null
-    /** Ключи подходящих профилей, лучший первым. */
-    candidates: string[]
-}
+import { normalizeId, numbersMatch, toCandidateKeys } from '@core/identification'
+import { DeviceExceptionError, isProtocolError } from '../errors'
+import type { DeviceIdentity, IdentificationResult, RequestOptions } from '../types'
+import type { ModbusDriver } from './driver'
 
 type FingerprintReader = (entry: FingerprintEntry, byteOrder: ByteOrder) => Promise<WireValue | null>
 
-/** Одно чтение на адрес/тип/порядок байт за идентификацию. */
+/** Нет регистра или молчание — это просто несовпадение. Обрыв и отмена пробрасываются. */
+function isMismatchError(e: unknown): boolean {
+    return e instanceof DeviceExceptionError || isProtocolError(e, 'timeout') || isProtocolError(e, 'frame')
+}
+
+/** Одно чтение на адрес/тип/порядок байт за одну идентификацию. */
 function createReader(driver: ModbusDriver, address: DeviceAddress, options: RequestOptions): FingerprintReader {
     const cache = new Map<string, Promise<WireValue | null>>()
     return (entry, byteOrder) => {
-        const key = `${entry.address.area}:${entry.address.register}:${describeType(entry.type)}:${+byteOrder.swapBytes}${+byteOrder.swapWords}`
+        const key =
+            `${entry.address.area}:${entry.address.register}:${describeType(entry.type)}:` +
+            `${Number(byteOrder.swapBytes)}${Number(byteOrder.swapWords)}`
         let pending = cache.get(key)
         if (!pending) {
             pending = driver.readTyped(address, entry.address, entry.type, byteOrder, options).catch((e: unknown) => {
-                // «Нет такого регистра» и молчание — просто несовпадение; обрыв и отмена — пробрасываем
-                if (e instanceof DeviceExceptionError || isProtocolError(e, 'timeout') || isProtocolError(e, 'frame')) {
-                    return null
-                }
+                if (isMismatchError(e)) return null
                 throw e
             })
             cache.set(key, pending)
         }
         return pending
     }
+}
+
+function fingerprintMatches(entry: FingerprintEntry, actual: WireValue): boolean {
+    if (typeof actual !== 'number') return false
+    const expected = Array.isArray(entry.expected) ? entry.expected : [entry.expected]
+    const float32 = entry.type.kind === 'float' && entry.type.size === 4
+    return expected.some((e) => numbersMatch(e, actual, float32))
+}
+
+export function matchModbusDeviceId(identity: DeviceIdentity, profiles: Profile[]): Profile[] {
+    const vendor = normalizeId(identity.vendorName)
+    const product = normalizeId(identity.productName)
+    if (!vendor || !product) return []
+    return profiles.filter((p) => {
+        const id = p.identification.modbus?.deviceId
+        return id !== undefined && normalizeId(id.vendorName) === vendor && normalizeId(id.productName) === product
+    })
 }
 
 async function filterByFingerprint(profiles: Profile[], read: FingerprintReader): Promise<Profile[]> {
@@ -54,7 +76,7 @@ async function filterByFingerprint(profiles: Profile[], read: FingerprintReader)
 
 /**
  * 1. FC 0x2B → профили по vendorName + productName.
- *    Если подошло несколько разных моделей — уточняем по fingerprint.
+ *    Если подошли разные модели — уточняем по fingerprint.
  * 2. Иначе — fingerprint по всем профилям, поддерживающим протокол окружения.
  */
 export async function identifyModbusDevice(

@@ -3,12 +3,14 @@ import {
     AppError,
     EnvironmentSchema,
     PROJECT_FORMAT_VERSION,
+    PROTOCOL_INFO,
     formatZodIssues,
     getUsedProfileKeys,
     type Profile,
     type Project,
 } from '@core/models'
 import { profileRegistry } from '@core/profiles'
+import { isProtocolAvailable } from '@core/protocols/catalog'
 import { deleteProjectFile, findProjectFileName, readProjectFile, writeProjectFile } from './ProjectLoader'
 
 /** environment — без id; id присваивается здесь. */
@@ -20,6 +22,12 @@ export async function createProject(
     if (!env.success) {
         throw new AppError('schema', 'Настройки окружения не прошли проверку', {}, formatZodIssues(env.error, environment))
     }
+    if (!isProtocolAvailable(env.data.kind)) {
+        throw new AppError('protocol-unsupported', `${PROTOCOL_INFO[env.data.kind].label} пока не поддерживается`, {
+            kind: env.data.kind,
+        })
+    }
+
     const now = new Date().toISOString()
     return writeProjectFile(
         {

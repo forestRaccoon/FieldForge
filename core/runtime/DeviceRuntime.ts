@@ -1,7 +1,6 @@
 import {
+    AppError,
     buildParameterIndex,
-    getDeviceByteOrder,
-    getEffectiveMaxReadRegisters,
     getEnvironmentFamily,
     hasFamilyAddress,
     isReadable,
@@ -18,19 +17,39 @@ import {
     type ProtocolFamily,
     type SectionName,
 } from '@core/models'
-import { DeviceExceptionError, isProtocolError, type DeviceTarget, type RequestOptions } from '@core/protocols'
-import type { ModbusDriver } from '@core/protocols/modbus'
+import {
+    DeviceExceptionError,
+    isProtocolError,
+    type DeviceTarget,
+    type ProtocolDriver,
+    type ReadOutcome,
+    type RequestOptions,
+    type WriteItem,
+    type WriteOutcome,
+} from '@core/protocols'
 import { getBaseValue, valuesEqual } from '@core/values'
 import { toErrorPayload } from './errors'
-import type { DeviceLiveState, LinkState, LiveValue, ReadResponse, RunState, ProfileState, RuntimeEvent } from './types'
+import type {
+    DeviceLiveState,
+    LinkState,
+    LiveValue,
+    ProfileState,
+    ReadResponse,
+    RunState,
+    RuntimeEvent,
+} from './types'
 
 /** Неудачных обменов подряд до «нет связи». */
 const FAILURES_TO_OFFLINE = 2
+/** Устройство без связи опрашивается в каждом N-м проходе. */
+const OFFLINE_POLL_EVERY = 5
 
 export interface DeviceContext {
     emit(event: RuntimeEvent): void
     /** Прочитанное значение configuration отличается от сохранённого в проекте. */
     onConfigValueChanged(): void
+    /** Текущий драйвер окружения (при смене канала он пересоздаётся). */
+    getDriver(): ProtocolDriver
 }
 
 function sameAddress(a: DeviceAddress, b: DeviceAddress): boolean {
@@ -50,7 +69,7 @@ export class DeviceRuntime {
     device: ProjectDevice
     readonly profile: Profile | null
     readonly profileState: ProfileState
-    /** Устройство в процессе записи — фоновые опросы его пропускают. */
+    /** Идёт запись — фоновые опросы устройство пропускают. */
     writing = 0
     /** Адрес, на который устройство переводится записью connectionRole: значения не сбрасываются. */
     expectedAddress: DeviceAddress | null = null
@@ -58,13 +77,16 @@ export class DeviceRuntime {
     private env: ProjectEnvironment
     private readonly index: Map<string, ParameterEntry>
     private readonly live = new Map<string, LiveValue>()
+    /** Счётчик записей по ключу: чтения, начатые до записи, отбрасываются. */
     private readonly epochs = new Map<string, number>()
+    /** Счётчик сбросов: ответы на запросы до сброса отбрасываются. */
     private generation = 0
     private link: LinkState = 'unknown'
     private runState: RunState = 'unknown'
     private lastError: ErrorPayload | null = null
     private lastSeenAt: string | null
     private failures = 0
+    private offlineSkip = 0
     private lastEmitted = ''
 
     constructor(
@@ -77,7 +99,13 @@ export class DeviceRuntime {
         this.env = env
         this.profile = profile
         this.profileState =
-            device.profileRef === null ? 'none' : !profile ? 'missing' : profileSupportsEnvironment(profile, env) ? 'ok' : 'unsupported'
+            device.profileRef === null
+                ? 'none'
+                : !profile
+                    ? 'missing'
+                    : profileSupportsEnvironment(profile, env)
+                        ? 'ok'
+                        : 'unsupported'
         this.index = profile ? buildParameterIndex(profile) : new Map()
         this.lastSeenAt = device.lastSeenAt ?? null
     }
@@ -103,11 +131,10 @@ export class DeviceRuntime {
     }
 
     get target(): DeviceTarget {
-        return {
-            address: this.device.address,
-            byteOrder: getDeviceByteOrder(this.device, this.profile),
-            maxReadRegisters: getEffectiveMaxReadRegisters(this.env, this.profile),
+        if (!this.profile) {
+            throw new AppError('device-not-identified', 'Устройству не назначен профиль', { deviceId: this.id })
         }
+        return { address: this.device.address, profile: this.profile, overrides: this.device.overrides }
     }
 
     setEnvironment(env: ProjectEnvironment): void {
@@ -122,15 +149,17 @@ export class DeviceRuntime {
         return this.index.get(key)?.section ?? null
     }
 
+    /** Читаемые параметры, у которых есть адрес для протокола окружения. */
     getReadableParameters(section?: SectionName): ProfileParameter[] {
-        if (!this.profile) return []
+        const profile = this.profile
+        if (!profile) return []
         const sections = section ? [section] : SECTION_NAMES
         return sections.flatMap((s) =>
-            this.profile![s].parameters.filter((p) => isReadable(p) && hasFamilyAddress(p, this.family))
+            profile[s].parameters.filter((p) => isReadable(p) && hasFamilyAddress(p, this.family))
         )
     }
 
-    /** Параметр статуса; если status нет — первый читаемый параметр (только для проверки связи). */
+    /** Параметр статуса; если status нет — первый читаемый параметр (для проверки связи). */
     getStatusParameter(): ProfileParameter | null {
         if (!this.profile) return null
         const source = this.profile.status?.source
@@ -170,7 +199,7 @@ export class DeviceRuntime {
     // ИЗМЕНЕНИЯ УСТРОЙСТВА
     // ===========================================================================
 
-    /** Обновление на месте (имя, адрес, enabled, сохранённые значения). */
+    /** Обновление на месте: имя, адрес, enabled, заметки, сохранённые значения. */
     update(next: ProjectDevice): void {
         const prev = this.device
         this.device = next
@@ -178,25 +207,15 @@ export class DeviceRuntime {
         if (!sameAddress(prev.address, next.address)) {
             const expected = this.expectedAddress
             this.expectedAddress = null
-            // Адрес сменился вручную — по нему может отвечать другое устройство
+            // Адрес сменён вручную — по нему может отвечать другое устройство
             if (!expected || !sameAddress(expected, next.address)) this.resetValues()
-            this.failures = 0
-            this.link = 'unknown'
-            this.runState = 'unknown'
-            this.lastError = null
+            this.resetLinkState()
         }
 
-        if (!next.enabled) {
-            this.failures = 0
-            this.link = 'unknown'
-            this.runState = 'unknown'
-            this.lastError = null
-        }
-
+        if (!next.enabled) this.resetLinkState()
         this.emitState()
     }
 
-    /** Сброс прочитанного: ответы на запросы, начатые раньше, будут отброшены. */
     resetValues(): void {
         this.generation++
         this.live.clear()
@@ -205,10 +224,31 @@ export class DeviceRuntime {
 
     /** Связь отключена: состояние неизвестно, прочитанные значения остаются. */
     markDisconnected(): void {
+        this.resetLinkState()
+        this.emitState()
+    }
+
+    // ===========================================================================
+    // СОБЫТИЯ ШИНЫ (CANopen heartbeat/EMCY, BACnet I-Am)
+    // ===========================================================================
+
+    markAlive(): void {
         this.failures = 0
-        this.link = 'unknown'
-        this.runState = 'unknown'
+        this.link = 'online'
         this.lastError = null
+        this.lastSeenAt = new Date().toISOString()
+        this.emitState()
+    }
+
+    markOffline(reason: string): void {
+        this.link = 'offline'
+        this.runState = 'unknown'
+        this.lastError = { code: 'device-timeout', message: reason }
+        this.emitState()
+    }
+
+    markEmergency(code: number, message: string): void {
+        this.lastError = { code: 'device-exception', message, params: { exceptionCode: code } }
         this.emitState()
     }
 
@@ -216,20 +256,20 @@ export class DeviceRuntime {
     // ЧТЕНИЕ
     // ===========================================================================
 
-    async read(driver: ModbusDriver, parameters: ProfileParameter[], options: RequestOptions): Promise<ReadResponse> {
+    async read(parameters: ProfileParameter[], options: RequestOptions): Promise<ReadResponse> {
         const generation = this.generation
         const epochs = new Map(parameters.map((p) => [p.key, this.epochs.get(p.key) ?? 0]))
-        const results = await driver.readMany(this.target, parameters, options)
+        const results = await this.ctx.getDriver().readMany(this.target, parameters, options)
         return this.applyRead(generation, epochs, results)
     }
 
-    async pollStatus(driver: ModbusDriver, signal: AbortSignal): Promise<void> {
+    async pollStatus(signal: AbortSignal): Promise<void> {
         const parameter = this.getStatusParameter()
         if (!parameter) return
-        await this.read(driver, [parameter], { priority: 'status', signal })
+        await this.read([parameter], { priority: 'status', signal })
     }
 
-    /** Нет связи — опрашиваем реже, чтобы молчащие устройства не занимали шину. */
+    /** Устройство без связи опрашивается реже: молчащие устройства не занимают шину. */
     shouldPollStatus(): boolean {
         if (this.link !== 'offline') {
             this.offlineSkip = 0
@@ -239,9 +279,12 @@ export class DeviceRuntime {
         return this.offlineSkip === 0
     }
 
-    private applyRead(generation: number, epochs: Map<string, number>, results: ReadResults): ReadResponse {
+    private applyRead(
+        generation: number,
+        epochs: Map<string, number>,
+        results: Map<string, ReadOutcome>
+    ): ReadResponse {
         const response: ReadResponse = { values: {}, errors: {} }
-        // Устройство пересоздано или сброшено, пока шёл запрос
         if (generation !== this.generation) return response
 
         const at = new Date().toISOString()
@@ -294,7 +337,7 @@ export class DeviceRuntime {
         if (!status) return
         const running =
             status.mode === 'bit'
-                ? status.data.some((bit) => (((value >>> 0) >>> bit) & 1) === 1)
+                ? status.data.some((bit) => Math.floor(value / 2 ** bit) % 2 === 1)
                 : status.data.includes(value)
         this.runState = running ? 'running' : 'stopped'
     }
@@ -303,15 +346,15 @@ export class DeviceRuntime {
     // ЗАПИСЬ
     // ===========================================================================
 
-    /**
-     * Ключи помечаются до записи: чтения, начатые раньше (например, авто-обновление),
-     * будут отброшены и не покажут старое значение.
-     */
-    async write(driver: ModbusDriver, items: WriteItems, options: RequestOptions): Promise<WriteResults> {
-        for (const item of items) this.markWritten(item.parameter.key)
+    /** Ключи помечаются до записи: чтения, начатые раньше, будут отброшены. */
+    async write(items: WriteItem[], options: RequestOptions): Promise<Map<string, WriteOutcome>> {
+        for (const item of items) {
+            const key = item.parameter.key
+            this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1)
+        }
         this.writing++
         try {
-            const results = await driver.writeMany(this.target, items, options)
+            const results = await this.ctx.getDriver().writeMany(this.target, items, options)
             let responded = false
             let transportError: Error | null = null
             for (const r of results.values()) {
@@ -327,13 +370,16 @@ export class DeviceRuntime {
         }
     }
 
-    private markWritten(key: string): void {
-        this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1)
-    }
-
     // ===========================================================================
     // СВЯЗЬ
     // ===========================================================================
+
+    private resetLinkState(): void {
+        this.failures = 0
+        this.link = 'unknown'
+        this.runState = 'unknown'
+        this.lastError = null
+    }
 
     private recordSuccess(at: string): void {
         this.failures = 0
@@ -360,13 +406,4 @@ export class DeviceRuntime {
         this.lastEmitted = key
         this.ctx.emit({ type: 'device', deviceId: this.id, state })
     }
-
-    private offlineSkip = 0
 }
-
-/** Опрашивать устройство без связи в каждом N-м проходе. */
-const OFFLINE_POLL_EVERY = 5
-
-type ReadResults = Awaited<ReturnType<ModbusDriver['readMany']>>
-type WriteItems = Parameters<ModbusDriver['writeMany']>[1]
-type WriteResults = Awaited<ReturnType<ModbusDriver['writeMany']>>

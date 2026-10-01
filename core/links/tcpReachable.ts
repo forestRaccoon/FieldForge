@@ -1,5 +1,6 @@
 import net from 'node:net'
 
+/** Быстрая проверка, открыт ли TCP-порт (для сканирования подсети). */
 export function tcpReachable(host: string, port: number, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
     return new Promise((resolve) => {
         if (signal?.aborted) return resolve(false)

@@ -1,16 +1,21 @@
 import { randomUUID } from 'node:crypto'
 import {
     AppError,
+    CONNECTION_ROLE_TARGET,
+    PROTOCOL_INFO,
     ProjectSchema,
     SECTION_NAMES,
+    applyAddressRole,
     formatDeviceAddress,
     formatZodIssues,
     getDeviceAddressKey,
+    getLinkPatchForRole,
     getPrimaryEnvironment,
     getUsedProfileKeys,
     isReadable,
-    isRtuDeviceAddress,
+    parseDeviceAddress,
     profileSupportsEnvironment,
+    type ConnectionRole,
     type DeviceAddress,
     type DiscoveryMethod,
     type ErrorPayload,
@@ -20,10 +25,10 @@ import {
     type Project,
     type ProjectDevice,
 } from '@core/models'
-import { identifyModbusDevice, pickAutoAssign } from '@core/identification'
+import { pickAutoAssign } from '@core/identification'
 import { profileRegistry } from '@core/profiles'
 import { loadProjectById, resolveProjectProfiles, writeProjectFile } from '@core/projects'
-import type { ScanFound, ScanProgress } from '@core/scanner'
+import type { ScanFound, ScanProgress } from '@core/protocols'
 import { buildConfigurationSnapshot } from '@core/values'
 import { Listeners } from '@core/utils/listeners'
 import { createLogger } from '@core/utils/logger'
@@ -36,9 +41,9 @@ import {
     DevicePatchSchema,
     MetaPatchSchema,
     ReadRequestSchema,
-    ScanRequestSchema,
     type ConnectionChange,
     type IdentifyResponse,
+    type LinkPatch,
     type ReadResponse,
     type RuntimeEvent,
     type RuntimeSnapshot,
@@ -51,7 +56,7 @@ import { prepareWrites } from './write'
 
 const log = createLogger('ProjectRuntime')
 
-/** Через сколько после ухода последнего подписчика отключать оборудование. */
+/** Через сколько после закрытия последней вкладки отключать оборудование. */
 const IDLE_DISCONNECT_MS = 10_000
 
 interface OpenState {
@@ -61,6 +66,7 @@ interface OpenState {
     profiles: Map<string, Profile>
     missing: string[]
     env: EnvironmentRuntime
+    pendingLinkPatch: LinkPatch | null
 }
 
 export interface ScanRuntimeCallbacks {
@@ -107,7 +113,7 @@ class ProjectRuntimeImpl {
                 (key) => (key ? profiles.get(key) ?? null : null)
             )
 
-            this.state = { project, fileName, dirty: false, profiles, missing, env }
+            this.state = { project, fileName, dirty: false, profiles, missing, env, pendingLinkPatch: null }
             this.idleDisconnected = false
             await env.connect()
 
@@ -137,7 +143,7 @@ class ProjectRuntimeImpl {
         return this.state ? this.snapshot() : null
     }
 
-    /** Для API: projectId из URL должен совпадать с открытым проектом. */
+    /** projectId из запроса должен совпадать с открытым проектом. */
     requireProject(projectId?: string): RuntimeSnapshot {
         const s = this.require()
         if (projectId && s.project.meta.projectId !== projectId) {
@@ -210,15 +216,21 @@ class ProjectRuntimeImpl {
         })
     }
 
-    /** input — окружение целиком без id; вид окружения сменить нельзя (адреса устройств не подойдут). */
+    /** input — окружение целиком без id. Вид окружения сменить нельзя: адреса устройств не подойдут. */
     updateEnvironment(input: unknown): Promise<Project> {
         return this.exclusive(async () => {
             if (typeof input !== 'object' || input === null || Array.isArray(input)) {
                 throw new AppError('bad-request', 'Ожидаются настройки окружения')
             }
+            const raw = input as Record<string, unknown>
             const s = this.require()
             const current = getPrimaryEnvironment(s.project)
-            return this.commit({ ...s.project, environments: [{ ...(input as Record<string, unknown>), id: current.id }] })
+            if (raw.kind !== current.kind) {
+                throw new AppError('bad-request', 'Вид окружения изменить нельзя', { kind: String(raw.kind) })
+            }
+            const project = await this.commit({ ...s.project, environments: [{ ...raw, id: current.id }] })
+            this.setPendingLinkPatch(s, null)
+            return project
         })
     }
 
@@ -231,6 +243,9 @@ class ProjectRuntimeImpl {
 
             for (const raw of requests) {
                 const req = AddDeviceRequestSchema.parse(raw)
+                if (!parseDeviceAddress(env.kind, req.address)) {
+                    throw new AppError('bad-request', `Адрес не подходит для ${PROTOCOL_INFO[env.kind].label}`)
+                }
                 const profile = req.profileRef ? await this.loadProfileFor(req.profileRef) : null
                 added.push({
                     id: randomUUID(),
@@ -269,7 +284,7 @@ class ProjectRuntimeImpl {
         })
     }
 
-    /** Смена профиля сбрасывает сохранённые значения и переопределения порядка байт. */
+    /** Смена профиля сбрасывает сохранённые значения и переопределения. */
     assignProfile(deviceId: string, key: string | null, method?: DiscoveryMethod): Promise<Project> {
         return this.exclusive(async () => {
             const s = this.require()
@@ -306,12 +321,33 @@ class ProjectRuntimeImpl {
     }
 
     // ===========================================================================
+    // ОТЛОЖЕННЫЕ НАСТРОЙКИ ШИНЫ
+    // ===========================================================================
+
+    /** Применить настройки шины, предложенные после записи параметра (скорость и т. п.). */
+    applyPendingLinkPatch(): Promise<Project> {
+        return this.exclusive(async () => {
+            const s = this.require()
+            const patch = s.pendingLinkPatch
+            if (!patch) throw new AppError('bad-request', 'Нет отложенных изменений настроек шины')
+            const env = getPrimaryEnvironment(s.project)
+            const project = await this.commit({ ...s.project, environments: [{ ...env, link: { ...env.link, ...patch } }] })
+            this.setPendingLinkPatch(s, null)
+            return project
+        })
+    }
+
+    discardPendingLinkPatch(): void {
+        this.setPendingLinkPatch(this.require(), null)
+    }
+
+    // ===========================================================================
     // ОБМЕН С УСТРОЙСТВАМИ
     // ===========================================================================
 
     async read(deviceId: string, input: unknown, signal?: AbortSignal): Promise<ReadResponse> {
         const req = ReadRequestSchema.parse(input)
-        const { env, dev } = this.requireActive(deviceId)
+        const dev = this.requireActive(deviceId)
 
         const notFound: Record<string, ErrorPayload> = {}
         let parameters: ProfileParameter[]
@@ -326,28 +362,27 @@ class ProjectRuntimeImpl {
             }
         }
 
-        const result = await dev.read(env.driver, parameters, { priority: 'user', signal })
+        const result = await dev.read(parameters, { priority: 'user', signal })
         return { values: result.values, errors: { ...notFound, ...result.errors } }
     }
 
     /**
-     * Запись с высшим приоритетом: авто-обновление и опрос статуса продолжаются,
-     * запись выполняется после текущего запроса на шине.
-     * После записи — перечитывание (кроме access "w").
+     * Запись с высшим приоритетом: опросы продолжаются, запись идёт после текущего запроса на шине.
+     * После записи — изменение адреса (роль address), предложение настроек шины (роль link), перечитывание.
      */
     async write(
         deviceId: string,
         values: Record<string, ParameterValue>,
         options: { force?: boolean; signal?: AbortSignal } = {}
     ): Promise<WriteResponse> {
-        const { env, dev } = this.requireActive(deviceId)
+        const dev = this.requireActive(deviceId)
         const { items, errors } = prepareWrites(dev, values, options.force ?? false)
 
         const results: Record<string, WriteKeyResult> = {}
         for (const [key, error] of Object.entries(errors)) results[key] = { ok: false, error }
         if (items.length === 0) return { results, connectionChanges: [] }
 
-        const outcomes = await dev.write(env.driver, items, { priority: 'user', signal: options.signal })
+        const outcomes = await dev.write(items, { priority: 'user', signal: options.signal })
 
         const written: ProfileParameter[] = []
         for (const item of items) {
@@ -357,31 +392,37 @@ class ProjectRuntimeImpl {
                 results[key] = { ok: true }
                 written.push(item.parameter)
             } else {
-                results[key] = {
-                    ok: false,
-                    error: toErrorPayload(outcome && !outcome.ok ? outcome.error : new Error('Нет результата записи')),
-                }
+                const error = outcome && !outcome.ok ? outcome.error : new Error('Нет результата записи')
+                results[key] = { ok: false, error: toErrorPayload(error) }
             }
         }
 
-        // --- изменения связи ---
+        // --- роли подключения ---
         const connectionChanges: ConnectionChange[] = []
+        let linkPatch: LinkPatch | null = null
         for (const p of written) {
-            if (!p.connectionRole) continue
+            const role = p.connectionRole
             const value = values[p.key]
-            let applied = false
-            if (p.connectionRole === 'modbus.slaveId' && typeof value === 'number') {
-                applied = await this.applyUnitChange(deviceId, dev, value)
+            if (!role || typeof value !== 'number') continue
+
+            if (CONNECTION_ROLE_TARGET[role] === 'address') {
+                const applied = await this.applyAddressChange(deviceId, role, value)
+                connectionChanges.push({ role, value, target: 'address', applied })
+            } else {
+                const s = this.state
+                const patch = s ? getLinkPatchForRole(getPrimaryEnvironment(s.project), role, value) : null
+                if (patch) linkPatch = { ...(linkPatch ?? {}), ...patch }
+                connectionChanges.push({ role, value, target: 'link', applied: false })
             }
-            connectionChanges.push({ role: p.connectionRole, value, applied })
         }
+        if (linkPatch && this.state) this.setPendingLinkPatch(this.state, linkPatch)
 
         // --- перечитывание (по новому адресу, если он сменился) ---
         const verify = written.filter(isReadable)
         const current = this.state?.env.getDevice(deviceId)
         if (current && verify.length > 0) {
             try {
-                const r = await current.read(env.driver, verify, { priority: 'user', signal: options.signal })
+                const r = await current.read(verify, { priority: 'user', signal: options.signal })
                 for (const p of verify) {
                     const lv = r.values[p.key]
                     if (lv) results[p.key].value = lv.value
@@ -396,31 +437,14 @@ class ProjectRuntimeImpl {
         return { results, connectionChanges }
     }
 
-    /** Записан новый slaveId/unitId — адрес в проекте меняется, прочитанные значения сохраняются. */
-    private async applyUnitChange(deviceId: string, dev: DeviceRuntime, unit: number): Promise<boolean> {
-        const address = dev.device.address
-        const next: DeviceAddress = isRtuDeviceAddress(address) ? { slaveId: unit } : { ...address, unitId: unit }
-        if (JSON.stringify(next) === JSON.stringify(address)) return true
-
-        dev.expectedAddress = next
-        try {
-            await this.exclusive(() => this.updateDevice(deviceId, (d) => ({ ...d, address: next })))
-            return true
-        } catch (e) {
-            dev.expectedAddress = null
-            log.warn(`Адрес устройства не обновлён: ${(e as Error).message}`)
-            return false
-        }
-    }
-
-    /** 0x2B → fingerprint. Единственная подходящая модель назначается сразу. */
+    /** 0x2B → fingerprint (Modbus) / 0x1018 (CANopen) / Device (BACnet). Одна модель — назначается сразу. */
     async identify(deviceId: string, signal?: AbortSignal): Promise<IdentifyResponse> {
         const s = this.require()
         if (!s.env.enabled) throw notConnectedError()
         const dev = s.env.requireDevice(deviceId)
 
         await profileRegistry.ensureLoaded()
-        const identification = await identifyModbusDevice(s.env.driver, dev.device.address, profileRegistry.getAll(), {
+        const identification = await s.env.driver.identify(dev.device.address, profileRegistry.getAll(), {
             priority: 'user',
             signal,
         })
@@ -432,10 +456,15 @@ class ProjectRuntimeImpl {
         return { identification, assigned }
     }
 
+    /** Проверка параметров сканирования по схеме протокола (бросает ошибку до старта потока). */
+    validateScanRequest(input: unknown): unknown {
+        return this.require().env.validateScanRequest(input)
+    }
+
     async scan(input: unknown, signal: AbortSignal, callbacks: ScanRuntimeCallbacks = {}): Promise<ScanResultItem[]> {
-        const request = ScanRequestSchema.parse(input ?? {})
         const s = this.require()
         await profileRegistry.ensureLoaded()
+        const request = s.env.validateScanRequest(input)
 
         const toItem = (found: ScanFound): ScanResultItem => ({
             ...found,
@@ -461,8 +490,8 @@ class ProjectRuntimeImpl {
     // ===========================================================================
 
     /**
-     * Пока есть подписчики (вкладки с открытым потоком событий), связь держится.
-     * После ухода последнего — отключение через IDLE_DISCONNECT_MS; вернувшийся подписчик подключает снова.
+     * Пока есть подписчики (вкладки с потоком событий), связь держится.
+     * После ухода последнего — отключение через IDLE_DISCONNECT_MS; вернувшийся подключает снова.
      */
     subscribe(listener: (event: RuntimeEvent) => void): () => void {
         const remove = this.listeners.add(listener)
@@ -500,7 +529,8 @@ class ProjectRuntimeImpl {
         return this.state
     }
 
-    private requireActive(deviceId: string): { env: EnvironmentRuntime; dev: DeviceRuntime } {
+    /** Устройство готово к обмену: профиль есть и подходит, устройство включено, связь включена. */
+    private requireActive(deviceId: string): DeviceRuntime {
         const s = this.require()
         const dev = s.env.requireDevice(deviceId)
         const key = dev.device.profileRef ?? ''
@@ -518,7 +548,34 @@ class ProjectRuntimeImpl {
             throw new AppError('conflict', 'Устройство отключено в проекте', { deviceId, reason: 'disabled' })
         }
         if (!s.env.enabled) throw notConnectedError()
-        return { env: s.env, dev }
+        return dev
+    }
+
+    /** Записан параметр с ролью address — адрес в проекте меняется, прочитанные значения сохраняются. */
+    private async applyAddressChange(deviceId: string, role: ConnectionRole, value: number): Promise<boolean> {
+        const s = this.state
+        const dev = s?.env.getDevice(deviceId)
+        if (!s || !dev) return false
+
+        const next: DeviceAddress | null = applyAddressRole(getPrimaryEnvironment(s.project), dev.device.address, role, value)
+        if (!next) return false
+        if (JSON.stringify(next) === JSON.stringify(dev.device.address)) return true
+
+        dev.expectedAddress = next
+        try {
+            await this.exclusive(() => this.updateDevice(deviceId, (d) => ({ ...d, address: next })))
+            return true
+        } catch (e) {
+            dev.expectedAddress = null
+            log.warn(`Адрес устройства не обновлён: ${(e as Error).message}`)
+            return false
+        }
+    }
+
+    private setPendingLinkPatch(s: OpenState, patch: LinkPatch | null): void {
+        if (JSON.stringify(s.pendingLinkPatch) === JSON.stringify(patch)) return
+        s.pendingLinkPatch = patch
+        this.emit({ type: 'pendingLinkPatch', patch })
     }
 
     private async loadProfileFor(key: string): Promise<Profile> {
@@ -527,7 +584,10 @@ class ProjectRuntimeImpl {
         if (!profile) throw new AppError('profile-not-found', `Профиль ${key} не найден`, { key })
         const env = getPrimaryEnvironment(s.project)
         if (!profileSupportsEnvironment(profile, env)) {
-            throw new AppError('protocol-unsupported', `Профиль ${key} не поддерживает ${env.kind}`, { key, kind: env.kind })
+            throw new AppError('protocol-unsupported', `Профиль ${key} не поддерживает ${PROTOCOL_INFO[env.kind].label}`, {
+                key,
+                kind: env.kind,
+            })
         }
         s.profiles.set(key, profile)
         return profile
@@ -610,6 +670,7 @@ class ProjectRuntimeImpl {
             values: s.env.getValues(),
             watch: s.env.watch,
             scanning: s.env.scanning,
+            pendingLinkPatch: s.pendingLinkPatch,
         }
     }
 

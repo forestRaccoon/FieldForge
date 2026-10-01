@@ -1,11 +1,9 @@
 import { z } from 'zod'
 import {
     ByteOrderSchema,
-    CidrSchema,
     DeviceAddressSchema,
     DISCOVERY_METHODS,
     SECTION_NAMES,
-    SlaveIdSchema,
     type ConnectionRole,
     type ErrorPayload,
     type ParameterValue,
@@ -13,9 +11,7 @@ import {
     type Project,
     type SectionName,
 } from '@core/models'
-import type { DriverStatus } from '@core/protocols'
-import type { IdentificationResult } from '@core/identification'
-import type { ScanFound } from '@core/scanner'
+import type { DriverStatus, IdentificationResult, ScanFound, ScanProgress } from '@core/protocols'
 
 // =============================================================================
 // СОСТОЯНИЕ
@@ -25,6 +21,9 @@ export type LinkState = 'unknown' | 'online' | 'offline'
 export type RunState = 'unknown' | 'running' | 'stopped'
 /** none — не назначен; missing — нет в каталоге; unsupported — не поддерживает протокол окружения. */
 export type ProfileState = 'none' | 'ok' | 'missing' | 'unsupported'
+
+/** Предлагаемое изменение настроек канала: { baudRate: 38400 }, { bitrate: 500000 }. */
+export type LinkPatch = Record<string, number>
 
 export interface DeviceLiveState {
     link: LinkState
@@ -62,6 +61,8 @@ export interface RuntimeSnapshot {
     values: Record<string, Record<string, LiveValue>>
     watch: WatchTarget | null
     scanning: boolean
+    /** Записан параметр шины — UI предлагает обновить настройки окружения. */
+    pendingLinkPatch: LinkPatch | null
 }
 
 export type RuntimeEvent =
@@ -80,6 +81,7 @@ export type RuntimeEvent =
 }
     | { type: 'watch'; watch: WatchTarget | null }
     | { type: 'scan'; scanning: boolean }
+    | { type: 'pendingLinkPatch'; patch: LinkPatch | null }
     | { type: 'closed' }
 
 // =============================================================================
@@ -96,14 +98,15 @@ export interface WriteKeyResult {
     error?: ErrorPayload
     /** Перечитанное значение (кроме access "w"). */
     value?: ParameterValue
-    /** Перечитать не удалось. */
     verifyError?: ErrorPayload
 }
 
 export interface ConnectionChange {
     role: ConnectionRole
-    value: ParameterValue
-    /** Адрес устройства в проекте обновлён автоматически. */
+    value: number
+    /** address — меняется адрес устройства; link — настройки шины. */
+    target: 'address' | 'link'
+    /** address: адрес в проекте обновлён. link: всегда false — ждёт подтверждения. */
     applied: boolean
 }
 
@@ -114,7 +117,7 @@ export interface WriteResponse {
 
 export interface IdentifyResponse {
     identification: IdentificationResult
-    /** Ключ назначенного профиля; null — назначать нечего или кандидатов несколько. */
+    /** Ключ назначенного профиля; null — нечего назначать или кандидатов несколько. */
     assigned: string | null
 }
 
@@ -123,21 +126,16 @@ export interface ScanResultItem extends ScanFound {
     existingDeviceId: string | null
 }
 
-// =============================================================================
-// ВХОДНЫЕ ДАННЫЕ КОМАНД (проверяются и в API, и здесь)
-// =============================================================================
+/** События потока сканирования. */
+export type ScanStreamEvent =
+    | { type: 'progress'; progress: ScanProgress }
+    | { type: 'found'; item: ScanResultItem }
+    | { type: 'done'; items: ScanResultItem[]; cancelled: boolean }
+    | { type: 'error'; error: ErrorPayload }
 
-export const ScanRequestSchema = z
-    .object({
-        range: z.tuple([SlaveIdSchema, SlaveIdSchema]).optional(),
-        network: CidrSchema.optional(),
-        unitId: z.number().int().min(0).max(255).optional(),
-        timeout: z.number().int().min(20).max(10_000).optional(),
-        retries: z.number().int().min(0).max(3).optional(),
-        concurrency: z.number().int().min(1).max(100).optional(),
-    })
-    .strict()
-    .refine((r) => !r.range || r.range[0] <= r.range[1], { message: 'Начало диапазона больше конца', path: ['range'] })
+// =============================================================================
+// ВХОДНЫЕ ДАННЫЕ КОМАНД
+// =============================================================================
 
 export const AddDeviceRequestSchema = z
     .object({

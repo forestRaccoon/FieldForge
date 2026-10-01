@@ -1,198 +1,169 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import AdmZip from 'adm-zip'
+import { AppError } from '@core/models'
 import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('archive')
 
+export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
+
+const DEFAULT_MAX_ENTRIES = 5000
+const DEFAULT_MAX_TOTAL_BYTES = 200 * 1024 * 1024
+const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024
+
 // =============================================================================
-// ЭКСПОРТ
+// ЭКСПОРТ (без изменений)
 // =============================================================================
 
 export interface PackDirectoryOptions {
-    /** Абсолютный путь к папке, которую пакуем. */
     sourceDir: string
-    /** Префикс внутри архива (например, "profiles" или "projects"). */
     rootFolder: string
-    /** Имя файла для отчёта (не попадает в архив, только для логов). */
     archiveName: string
 }
 
-/**
- * Собирает ZIP-архив с содержимым указанной папки.
- * Внутри архива структура — <rootFolder>/<...исходная структура...>.
- *
- * Пропускает:
- *   - .tmp     (временные файлы от атомарных операций)
- *   - .gitkeep (служебные маркеры)
- */
 export function packDirectory(options: PackDirectoryOptions): Buffer {
     const { sourceDir, rootFolder, archiveName } = options
-
-    if (!fs.existsSync(sourceDir)) {
-        throw new Error(`Папка не найдена: ${sourceDir}`)
-    }
+    if (!fs.existsSync(sourceDir)) throw new AppError('not-found', `Папка не найдена: ${sourceDir}`)
 
     const zip = new AdmZip()
     addDirectory(zip, sourceDir, rootFolder)
-
     const buffer = zip.toBuffer()
-    log.info(
-        `Собран архив ${archiveName}: ${(buffer.length / 1024).toFixed(0)} КБ`
-    )
+    log.info(`Собран архив ${archiveName}: ${(buffer.length / 1024).toFixed(0)} КБ`)
     return buffer
 }
 
 function addDirectory(zip: AdmZip, dirPath: string, zipPath: string): void {
-    const entries = fs.readdirSync(dirPath, { withFileTypes: true })
-
-    for (const entry of entries) {
+    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
         const fullPath = path.join(dirPath, entry.name)
         const entryZipPath = zipPath ? `${zipPath}/${entry.name}` : entry.name
-
-        if (entry.isDirectory()) {
-            addDirectory(zip, fullPath, entryZipPath)
-        } else if (entry.isFile()) {
-            if (entry.name.endsWith('.tmp')) continue
-            if (entry.name === '.gitkeep') continue
-
+        if (entry.isDirectory()) addDirectory(zip, fullPath, entryZipPath)
+        else if (entry.isFile() && !entry.name.endsWith('.tmp') && entry.name !== '.gitkeep') {
             zip.addFile(entryZipPath, fs.readFileSync(fullPath))
         }
     }
 }
 
-// =============================================================================
-// ИМПОРТ
-// =============================================================================
-
-export interface UnpackDirectoryResult {
-    /** Сколько файлов добавлено (новых). */
-    added: number
-    /** Сколько файлов перезаписано. */
-    overwritten: number
-    /** Сколько файлов пропущено (например, служебные). */
-    skipped: number
-    /** Пути файлов, которые были добавлены. */
-    addedFiles: string[]
-    /** Пути файлов, которые были перезаписаны. */
-    overwrittenFiles: string[]
-}
-
-export interface UnpackDirectoryOptions {
-    /** Buffer с содержимым ZIP. */
-    buffer: Buffer
-    /** Абсолютный путь к папке, куда распаковываем. */
-    targetDir: string
-    /** Ожидаемый префикс внутри архива ("profiles" или "projects"). */
-    expectedRoot: string
-}
-
-/**
- * Распаковывает ZIP в указанную папку.
- *
- * Ожидаемая структура архива:
- *   <expectedRoot>/<...файлы...>
- *
- * Файлы с совпадающими путями перезаписываются. Новые добавляются.
- * Служебные (.tmp, .gitkeep) пропускаются.
- *
- * Бросает исключение, если архив не содержит expectedRoot.
- */
-export function unpackDirectory(
-    options: UnpackDirectoryOptions
-): UnpackDirectoryResult {
-    const { buffer, targetDir, expectedRoot } = options
-
-    const zip = new AdmZip(buffer)
-    const entries = zip.getEntries()
-
-    // Нормализуем префикс: должен быть "profiles/" или "projects/"
-    const rootPrefix = `${expectedRoot}/`
-
-    // Проверяем, что внутри есть хотя бы один файл с нужным префиксом
-    const hasRoot = entries.some((entry) => entry.entryName.startsWith(rootPrefix))
-    if (!hasRoot) {
-        throw new Error(
-            `Архив не содержит папку "${expectedRoot}/". Проверьте, что вы загружаете правильный файл.`
-        )
-    }
-
-    fs.mkdirSync(targetDir, { recursive: true })
-
-    let added = 0
-    let overwritten = 0
-    let skipped = 0
-    const addedFiles: string[] = []
-    const overwrittenFiles: string[] = []
-
-    for (const entry of entries) {
-        // Каталоги пропускаем — их создаст mkdir при записи файлов
-        if (entry.isDirectory) continue
-
-        if (!entry.entryName.startsWith(rootPrefix)) {
-            // Файлы вне нужной папки игнорируем (например, macOS-артефакты __MACOSX/)
-            skipped++
-            continue
-        }
-
-        // Относительный путь внутри целевой папки
-        const relativePath = entry.entryName.slice(rootPrefix.length)
-
-        // Пропускаем пустые и служебные
-        if (!relativePath) {
-            skipped++
-            continue
-        }
-
-        const baseName = path.basename(relativePath)
-        if (baseName.endsWith('.tmp') || baseName === '.gitkeep') {
-            skipped++
-            continue
-        }
-
-        const targetPath = path.join(targetDir, relativePath)
-        const targetSubdir = path.dirname(targetPath)
-
-        fs.mkdirSync(targetSubdir, { recursive: true })
-
-        const existed = fs.existsSync(targetPath)
-
-        fs.writeFileSync(targetPath, entry.getData())
-
-        if (existed) {
-            overwritten++
-            overwrittenFiles.push(relativePath)
-        } else {
-            added++
-            addedFiles.push(relativePath)
-        }
-    }
-
-    log.info(
-        `Распакован архив в ${targetDir}: +${added}, ~${overwritten}, скип ${skipped}`
-    )
-
-    return { added, overwritten, skipped, addedFiles, overwrittenFiles }
-}
-
-// =============================================================================
-// ИМЯ ФАЙЛА ЭКСПОРТА
-// =============================================================================
-
-/**
- * Формирует имя архива с датой и временем.
- * Пример: profiles-20260927-1830.zip
- */
 export function makeArchiveFileName(prefix: string): string {
     const now = new Date()
-    const stamp = [
-        now.getFullYear(),
-        String(now.getMonth() + 1).padStart(2, '0'),
-        String(now.getDate()).padStart(2, '0'),
-        '-',
-        String(now.getHours()).padStart(2, '0'),
-        String(now.getMinutes()).padStart(2, '0'),
-    ].join('')
+    const p = (n: number) => String(n).padStart(2, '0')
+    return `${prefix}-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}.zip`
+}
 
-    return `${prefix}-${stamp}.zip`
+// =============================================================================
+// БЕЗОПАСНОЕ ЧТЕНИЕ (в память, без записи на диск)
+// =============================================================================
+
+export interface ArchiveFile {
+    /** Путь внутри root, через "/". */
+    path: string
+    data: Buffer
+}
+
+export interface ReadArchiveOptions {
+    root: string
+    maxEntries?: number
+    maxTotalBytes?: number
+    maxFileBytes?: number
+}
+
+export interface ReadArchiveResult {
+    files: ArchiveFile[]
+    /** Записи вне root и служебные файлы. */
+    skipped: string[]
+}
+
+const S_IFMT = 0o170000
+const S_IFLNK = 0o120000
+
+function unsafePath(name: string): AppError {
+    return new AppError('bad-request', `Недопустимый путь в архиве: ${name}`, { path: name })
+}
+
+/**
+ * Защита от Zip Slip (../, абсолютные пути, ссылки) и zip-бомб (лимиты на число, размер записи и общий объём).
+ * Размер проверяется по заголовку до распаковки и по факту после.
+ */
+export function readArchive(buffer: Buffer, options: ReadArchiveOptions): ReadArchiveResult {
+    const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES
+    const maxTotal = options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES
+    const maxFile = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES
+
+    let zip: AdmZip
+    try {
+        zip = new AdmZip(buffer)
+    } catch {
+        throw new AppError('bad-request', 'Файл не является ZIP-архивом')
+    }
+
+    const entries = zip.getEntries()
+    if (entries.length > maxEntries) {
+        throw new AppError('bad-request', `В архиве больше ${maxEntries} записей`, { max: maxEntries })
+    }
+
+    const prefix = `${options.root}/`
+    const files: ArchiveFile[] = []
+    const skipped: string[] = []
+    let hasRoot = false
+    let total = 0
+
+    for (const entry of entries) {
+        const name = entry.entryName.replace(/\\/g, '/')
+        if (name.startsWith(prefix)) hasRoot = true
+        if (entry.isDirectory) continue
+        if (!name.startsWith(prefix)) {
+            skipped.push(name)
+            continue
+        }
+
+        const rel = name.slice(prefix.length)
+        const parts = rel.split('/')
+        if (!rel || rel.startsWith('/') || /^[a-zA-Z]:/.test(rel) || parts.some((p) => p === '' || p === '.' || p === '..')) {
+            throw unsafePath(name)
+        }
+        if (((entry.attr >>> 16) & S_IFMT) === S_IFLNK) throw unsafePath(name)
+
+        const base = parts[parts.length - 1]
+        if (base.startsWith('.') || base.endsWith('.tmp')) {
+            skipped.push(name)
+            continue
+        }
+
+        const declared = entry.header.size
+        if (declared > maxFile) {
+            throw new AppError('bad-request', `Файл ${name} больше ${maxFile / 1024 / 1024} МБ`, { path: name })
+        }
+        if (total + declared > maxTotal) {
+            throw new AppError('bad-request', `Распакованный архив больше ${maxTotal / 1024 / 1024} МБ`)
+        }
+
+        const data = entry.getData()
+        if (data.length !== declared) throw new AppError('bad-request', `Повреждённая запись архива: ${name}`, { path: name })
+        total += data.length
+        files.push({ path: rel, data })
+    }
+
+    if (!hasRoot) {
+        throw new AppError('bad-request', `Архив не содержит папку "${options.root}/"`, { root: options.root })
+    }
+    return { files, skipped }
+}
+
+// =============================================================================
+// ЗАПИСЬ
+// =============================================================================
+
+/** Абсолютный путь внутри baseDir; выход за пределы — ошибка. */
+export function resolveInside(baseDir: string, relative: string): string {
+    const base = path.resolve(baseDir)
+    const target = path.resolve(base, ...relative.split('/'))
+    if (target !== base && !target.startsWith(base + path.sep)) throw unsafePath(relative)
+    return target
+}
+
+export async function writeFileAtomic(filePath: string, data: Buffer): Promise<void> {
+    await fs.promises.mkdir(path.dirname(filePath), { recursive: true })
+    const tmp = `${filePath}.tmp`
+    await fs.promises.writeFile(tmp, data)
+    await fs.promises.rename(tmp, filePath)
 }

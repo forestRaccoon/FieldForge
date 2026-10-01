@@ -22,7 +22,7 @@ interface VendorSummary {
 
 export async function GET(): Promise<NextResponse> {
     return withErrorHandling(async () => {
-        const reloadResult = await profileRegistry.reload()
+        await profileRegistry.reload()
         const all = profileRegistry.getAll()
 
         // Группируем по вендору (первая часть code до точки)
@@ -59,7 +59,7 @@ export async function GET(): Promise<NextResponse> {
 
         return ok({
             vendors,
-            errors: reloadResult.errors,
+            errors: profileRegistry.getErrors(),
         })
     })
 }

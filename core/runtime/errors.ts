@@ -26,8 +26,10 @@ export function toErrorPayload(e: unknown): ErrorPayload {
                 return { code: 'not-connected', message: e.message }
             case 'aborted':
                 return { code: 'request-aborted', message: e.message }
-            case 'unsupported':
             case 'exception':
+                // Отказ устройства в других протоколах: SDO abort, ошибка BACnet
+                return { code: 'device-exception', message: e.message, params: e.params }
+            case 'unsupported':
                 return { code: 'protocol-unsupported', message: e.message }
         }
     }

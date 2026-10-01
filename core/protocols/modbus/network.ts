@@ -1,7 +1,6 @@
 import {
     getDeviceTcpPort,
-    isRtuDeviceAddress,
-    isTcpDeviceAddress,
+    parseDeviceAddress,
     type DeviceAddress,
     type ModbusRtuEnvironment,
     type ModbusTcpEnvironment,
@@ -12,6 +11,19 @@ import { ProtocolError, closedError } from '../errors'
 import type { DriverStatus, EndpointStatus } from '../types'
 import { RtuChannel, TcpChannel } from './channel'
 import { ModbusMaster } from './master'
+
+export type ModbusEnvironment = ModbusRtuEnvironment | ModbusTcpEnvironment
+
+export function isModbusEnvironment(env: ProjectEnvironment): env is ModbusEnvironment {
+    return env.kind === 'modbus-rtu' || env.kind === 'modbus-tcp'
+}
+
+/** slaveId (RTU) или unitId (TCP). */
+export function getModbusUnit(address: DeviceAddress): number {
+    if ('slaveId' in address) return address.slaveId
+    if ('unitId' in address) return address.unitId
+    throw new ProtocolError('unsupported', 'Адрес не является адресом Modbus')
+}
 
 export interface MasterHandle {
     master: ModbusMaster
@@ -26,22 +38,18 @@ export interface ModbusNetwork {
     acquire(address: DeviceAddress, persistent: boolean): MasterHandle
     /** TCP: закрыть постоянные соединения, которых нет в списке. */
     retain(addresses: DeviceAddress[]): Promise<void>
-    /** Применить настройки протокола без переоткрытия канала. */
+    /** Применить таймауты и повторы без переоткрытия канала. */
     applyEnvironment(env: ProjectEnvironment): void
     getStatus(): DriverStatus
     onStatusChange(listener: (status: DriverStatus) => void): () => void
 }
 
-export function createModbusNetwork(env: ProjectEnvironment): ModbusNetwork {
+export function createModbusNetwork(env: ModbusEnvironment): ModbusNetwork {
     return env.kind === 'modbus-rtu' ? new RtuNetwork(env) : new TcpNetwork(env)
 }
 
-export function getModbusUnit(address: DeviceAddress): number {
-    return isRtuDeviceAddress(address) ? address.slaveId : address.unitId
-}
-
 // =============================================================================
-// RTU
+// RTU: один канал и один мастер на шину
 // =============================================================================
 
 class RtuNetwork implements ModbusNetwork {
@@ -84,7 +92,9 @@ class RtuNetwork implements ModbusNetwork {
     }
 
     acquire(address: DeviceAddress): MasterHandle {
-        if (!isRtuDeviceAddress(address)) throw new ProtocolError('unsupported', 'Адрес не подходит для Modbus RTU')
+        if (!parseDeviceAddress('modbus-rtu', address)) {
+            throw new ProtocolError('unsupported', 'Адрес не подходит для Modbus RTU')
+        }
         return { master: this.master, release: () => undefined }
     }
 
@@ -107,7 +117,7 @@ class RtuNetwork implements ModbusNetwork {
 }
 
 // =============================================================================
-// TCP
+// TCP: пул соединений по host:port
 // =============================================================================
 
 interface Endpoint {
@@ -150,13 +160,14 @@ class TcpNetwork implements ModbusNetwork {
     }
 
     acquire(address: DeviceAddress, persistent: boolean): MasterHandle {
-        if (!isTcpDeviceAddress(address)) throw new ProtocolError('unsupported', 'Адрес не подходит для Modbus TCP')
-        const port = getDeviceTcpPort(address, this.env)
-        const key = `${address.host}:${port}`
+        const a = parseDeviceAddress('modbus-tcp', address)
+        if (!a) throw new ProtocolError('unsupported', 'Адрес не подходит для Modbus TCP')
+        const port = getDeviceTcpPort(a, this.env)
+        const key = `${a.host}:${port}`
 
         let ep = this.endpoints.get(key)
         if (!ep) {
-            ep = this.createEndpoint(key, address.host, port)
+            ep = this.createEndpoint(key, a.host, port)
             this.endpoints.set(key, ep)
         }
         ep.refs++
@@ -180,8 +191,9 @@ class TcpNetwork implements ModbusNetwork {
 
     async retain(addresses: DeviceAddress[]): Promise<void> {
         const keep = new Set<string>()
-        for (const a of addresses) {
-            if (isTcpDeviceAddress(a)) keep.add(`${a.host}:${getDeviceTcpPort(a, this.env)}`)
+        for (const address of addresses) {
+            const a = parseDeviceAddress('modbus-tcp', address)
+            if (a) keep.add(`${a.host}:${getDeviceTcpPort(a, this.env)}`)
         }
         const dropped: Endpoint[] = []
         for (const ep of this.endpoints.values()) {
@@ -226,10 +238,7 @@ class TcpNetwork implements ModbusNetwork {
     private createEndpoint(key: string, host: string, port: number): Endpoint {
         const channel = new TcpChannel({ host, port, connectTimeout: this.env.protocol.connectTimeout })
         if (this.running) channel.enable()
-        const master = new ModbusMaster(channel, {
-            timeout: this.env.protocol.timeout,
-            retries: this.env.protocol.retries,
-        })
+        const master = new ModbusMaster(channel, { timeout: this.env.protocol.timeout, retries: this.env.protocol.retries })
         const ep: Endpoint = { key, channel, master, refs: 0, persistent: false, unsubscribe: () => undefined }
         ep.unsubscribe = channel.onStatusChange(() => {
             if (ep.persistent) this.emit()

@@ -1,17 +1,18 @@
 import {
     AppError,
+    getDeviceAddressKey,
     type DeviceAddress,
     type Profile,
     type ProjectDevice,
     type ProjectEnvironment,
 } from '@core/models'
-import { ModbusDriver } from '@core/protocols/modbus'
-import { scanModbus, type ScanCallbacks, type ScanFound, type ScanRequest } from '@core/scanner'
+import { createProtocolDriver } from '@core/protocols/catalog'
+import type { ProtocolDriver, ScanCallbacks, ScanFound } from '@core/protocols'
 import { createLogger } from '@core/utils/logger'
 import { DeviceRuntime, type DeviceContext } from './DeviceRuntime'
 import { PeriodicLoop } from './loop'
 import { diffDevices, diffEnvironment } from './reconcile'
-import type { ConnectionInfo, DeviceLiveState, LiveValue, WatchTarget } from './types'
+import type { ConnectionInfo, DeviceLiveState, LiveValue, RuntimeEvent, WatchTarget } from './types'
 
 const log = createLogger('EnvironmentRuntime')
 
@@ -19,31 +20,40 @@ export function notConnectedError(): AppError {
     return new AppError('not-connected', 'Связь с оборудованием отключена')
 }
 
+/** События от окружения наружу (в ProjectRuntime). */
+export interface EnvironmentContext {
+    emit(event: RuntimeEvent): void
+    onConfigValueChanged(): void
+}
+
 /**
- * Одно окружение: драйвер, устройства, фоновый опрос статуса, авто-обновление вкладки, сканирование.
- * Все обмены идут через очередь драйвера, поэтому циклы и действия пользователя не сталкиваются на шине.
+ * Одно окружение: драйвер протокола, устройства, опрос статуса, авто-обновление вкладки, сканирование.
+ * Все обмены идут через очередь драйвера — циклы и действия пользователя не сталкиваются на шине.
  */
 export class EnvironmentRuntime {
     env: ProjectEnvironment
-    driver: ModbusDriver
+    driver: ProtocolDriver
     enabled = false
     scanning = false
     watch: WatchTarget | null = null
 
     private readonly devices = new Map<string, DeviceRuntime>()
     private unsubscribeDriver: () => void
+    private unsubscribeEvents: (() => void) | null = null
     private readonly statusLoop: PeriodicLoop
     private readonly watchLoop: PeriodicLoop
 
     constructor(
         env: ProjectEnvironment,
         devices: ProjectDevice[],
-        private readonly ctx: DeviceContext,
+        private readonly ctx: EnvironmentContext,
         private readonly lookupProfile: (key: string | null) => Profile | null
     ) {
         this.env = env
-        this.driver = new ModbusDriver(env)
-        this.unsubscribeDriver = this.subscribeDriver()
+        // Бросает protocol-unsupported, если драйвера для вида окружения ещё нет
+        this.driver = createProtocolDriver(env)
+        this.unsubscribeDriver = this.driver.onStatusChange(() => this.emitConnection())
+        this.subscribeDeviceEvents()
         for (const d of devices) this.devices.set(d.id, this.createDevice(d))
 
         this.statusLoop = new PeriodicLoop('status', (s) => this.pollStatuses(s), () => this.env.protocol.statusIntervalMs)
@@ -81,6 +91,7 @@ export class EnvironmentRuntime {
         this.statusLoop.stop()
         this.watchLoop.stop()
         this.unsubscribeDriver()
+        this.unsubscribeEvents?.()
         await this.driver.dispose()
     }
 
@@ -93,27 +104,31 @@ export class EnvironmentRuntime {
         this.env = next
         for (const dev of this.devices.values()) dev.setEnvironment(next)
 
-        if (diff.linkChanged) {
-            const wasEnabled = this.enabled
-            this.statusLoop.stop()
-            this.watchLoop.stop()
-            this.unsubscribeDriver()
-            await this.driver.dispose()
-
-            this.driver = new ModbusDriver(next)
-            this.unsubscribeDriver = this.subscribeDriver()
-            for (const dev of this.devices.values()) dev.markDisconnected()
-
-            if (wasEnabled) {
-                await this.driver.start()
-                this.statusLoop.start()
-                if (this.watch) this.watchLoop.start()
-            }
-            this.emitConnection()
-            log.info(`Канал пересоздан: ${this.driver.getStatus().description}`)
-        } else if (diff.protocolChanged) {
-            this.driver.applyProtocolSettings(next)
+        if (!diff.linkChanged) {
+            if (diff.protocolChanged) this.driver.applySettings(next)
+            return
         }
+
+        // Сменился канал (порт, скорость, подсеть) — драйвер пересоздаётся
+        const wasEnabled = this.enabled
+        this.statusLoop.stop()
+        this.watchLoop.stop()
+        this.unsubscribeDriver()
+        this.unsubscribeEvents?.()
+        await this.driver.dispose()
+
+        this.driver = createProtocolDriver(next)
+        this.unsubscribeDriver = this.driver.onStatusChange(() => this.emitConnection())
+        this.subscribeDeviceEvents()
+        for (const dev of this.devices.values()) dev.markDisconnected()
+
+        if (wasEnabled) {
+            await this.driver.start()
+            this.statusLoop.start()
+            if (this.watch) this.watchLoop.start()
+        }
+        this.emitConnection()
+        log.info(`Канал пересоздан: ${this.driver.getStatus().description}`)
     }
 
     async applyDevices(prev: ProjectDevice[], next: ProjectDevice[]): Promise<void> {
@@ -175,7 +190,7 @@ export class EnvironmentRuntime {
     }
 
     // ===========================================================================
-    // АВТО-ОБНОВЛЕНИЕ ВКЛАДКИ
+    // АВТО-ОБНОВЛЕНИЕ ВКЛАДКИ (одновременно одно)
     // ===========================================================================
 
     setWatch(target: WatchTarget | null): void {
@@ -186,7 +201,6 @@ export class EnvironmentRuntime {
             }
             if (!this.enabled) throw notConnectedError()
         }
-
         const changed = JSON.stringify(this.watch) !== JSON.stringify(target)
         this.watch = target
         if (target && this.enabled) this.watchLoop.restart()
@@ -198,19 +212,17 @@ export class EnvironmentRuntime {
     // СКАНИРОВАНИЕ
     // ===========================================================================
 
-    async scan(
-        profiles: Profile[],
-        request: ScanRequest,
-        signal: AbortSignal,
-        callbacks: ScanCallbacks
-    ): Promise<ScanFound[]> {
+    validateScanRequest(input: unknown): unknown {
+        return this.driver.parseScanRequest(input)
+    }
+
+    async scan(catalog: Profile[], request: unknown, signal: AbortSignal, callbacks: ScanCallbacks): Promise<ScanFound[]> {
         if (!this.enabled) throw notConnectedError()
         if (this.scanning) throw new AppError('scan-in-progress', 'Сканирование уже идёт')
-
         this.scanning = true
         this.ctx.emit({ type: 'scan', scanning: true })
         try {
-            return await scanModbus(this.driver, this.env, profiles, request, signal, callbacks)
+            return await this.driver.scan(request, catalog, signal, callbacks)
         } finally {
             this.scanning = false
             this.ctx.emit({ type: 'scan', scanning: false })
@@ -227,14 +239,14 @@ export class EnvironmentRuntime {
             if (!dev.isActive || dev.writing > 0) continue
             if (this.isCoveredByWatch(dev) || !dev.shouldPollStatus()) continue
             try {
-                await dev.pollStatus(this.driver, signal)
+                await dev.pollStatus(signal)
             } catch (e) {
                 if (!signal.aborted) log.debug(`Опрос статуса ${dev.device.name}: ${(e as Error).message}`)
             }
         }
     }
 
-    /** Параметр статуса и так читается на открытой вкладке — отдельный запрос не нужен. */
+    /** Параметр статуса уже читается на открытой вкладке — отдельный запрос не нужен. */
     private isCoveredByWatch(dev: DeviceRuntime): boolean {
         const w = this.watch
         if (!w || w.deviceId !== dev.id || !this.watchLoop.running) return false
@@ -249,14 +261,14 @@ export class EnvironmentRuntime {
         if (!dev?.isActive) return
         const parameters = dev.getReadableParameters(w.section)
         if (parameters.length === 0) return
-        await dev.read(this.driver, parameters, { priority: 'watch', signal })
+        await dev.read(parameters, { priority: 'watch', signal })
     }
 
     // ===========================================================================
     // ВНУТРЕННЕЕ
     // ===========================================================================
 
-    /** События устройства проходят, только пока объект актуален: ответы на запросы старого объекта не видны. */
+    /** События устройства проходят наружу, только пока этот объект актуален. */
     private createDevice(d: ProjectDevice): DeviceRuntime {
         const ctx: DeviceContext = {
             emit: (event) => {
@@ -265,6 +277,7 @@ export class EnvironmentRuntime {
             onConfigValueChanged: () => {
                 if (this.devices.get(d.id) === dev) this.ctx.onConfigValueChanged()
             },
+            getDriver: () => this.driver,
         }
         const dev: DeviceRuntime = new DeviceRuntime(d, this.lookupProfile(d.profileRef), this.env, ctx)
         return dev
@@ -276,8 +289,22 @@ export class EnvironmentRuntime {
             .map((d) => d.device.address)
     }
 
-    private subscribeDriver(): () => void {
-        return this.driver.onStatusChange(() => this.emitConnection())
+    /** Heartbeat/EMCY (CANopen), I-Am (BACnet). У Modbus событий нет. */
+    private subscribeDeviceEvents(): void {
+        if (!this.driver.onDeviceEvent) {
+            this.unsubscribeEvents = null
+            return
+        }
+        this.unsubscribeEvents = this.driver.onDeviceEvent((event) => {
+            const key = getDeviceAddressKey(event.address, this.env)
+            for (const dev of this.devices.values()) {
+                if (getDeviceAddressKey(dev.device.address, this.env) !== key) continue
+                if (event.type === 'alive') dev.markAlive()
+                else if (event.type === 'lost') dev.markOffline(event.reason)
+                else dev.markEmergency(event.code, event.message)
+                return
+            }
+        })
     }
 
     private emitConnection(): void {

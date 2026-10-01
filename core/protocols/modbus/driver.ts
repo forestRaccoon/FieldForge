@@ -1,12 +1,16 @@
 import {
+    PROTOCOL_INFO,
+    getDeviceByteOrder,
     getModbusSpan,
     isBitArea,
     isReadOnlyArea,
     MODBUS_MAX_READ_REGISTERS,
     type ByteOrder,
     type DeviceAddress,
+    type EnvironmentKind,
     type ModbusAddress,
     type ParameterType,
+    type Profile,
     type ProfileParameter,
     type ProjectEnvironment,
 } from '@core/models'
@@ -16,19 +20,24 @@ import type {
     DeviceIdentity,
     DeviceTarget,
     DriverStatus,
+    IdentificationResult,
     ProtocolDriver,
     ReadOutcome,
     RequestOptions,
+    ScanCallbacks,
+    ScanFound,
     WriteItem,
     WriteOutcome,
 } from '../types'
 import { planReadBlocks, splitBlock, type ReadBlock } from './blocks'
 import { DEVICE_ID_FIELDS, GATEWAY_EXCEPTIONS } from './constants'
+import { identifyModbusDevice } from './identification'
 import type { ModbusMaster } from './master'
-import { createModbusNetwork, getModbusUnit, type ModbusNetwork } from './network'
+import { createModbusNetwork, getModbusUnit, isModbusEnvironment, type ModbusEnvironment, type ModbusNetwork } from './network'
 import { decodeRegisters, encodeRegisters } from './registers'
+import { ModbusScanRequestSchema, scanModbus } from './scan'
 
-/** После стольких таймаутов подряд чтение устройства прекращается: оно не отвечает. */
+/** После стольких таймаутов подряд чтение устройства прекращается. */
 const MAX_CONSECUTIVE_TIMEOUTS = 2
 
 /** Ошибки, после которых продолжать обмен бессмысленно. */
@@ -43,15 +52,16 @@ type WriteOp =
 export class ModbusDriver implements ProtocolDriver {
     readonly family = 'modbus' as const
     private readonly network: ModbusNetwork
-    private env: ProjectEnvironment
+    private env: ModbusEnvironment
     private probeAddresses: ModbusAddress[] = [{ area: 'holding', register: 0 }]
 
     constructor(env: ProjectEnvironment) {
+        if (!isModbusEnvironment(env)) throw new Error(`${PROTOCOL_INFO[env.kind].label} не является Modbus`)
         this.env = env
         this.network = createModbusNetwork(env)
     }
 
-    get kind(): ProjectEnvironment['kind'] {
+    get kind(): EnvironmentKind {
         return this.env.kind
     }
 
@@ -79,27 +89,23 @@ export class ModbusDriver implements ProtocolDriver {
         return this.network.onStatusChange(listener)
     }
 
-    /**
-     * Таймауты, повторы, interFrameDelay применяются сразу.
-     * При смене link (порт, скорость, подсеть) драйвер нужно пересоздать.
-     */
-    applyProtocolSettings(env: ProjectEnvironment): void {
-        if (env.kind !== this.env.kind) throw new Error('Вид окружения изменился: драйвер нужно пересоздать')
+    applySettings(env: ProjectEnvironment): void {
+        if (!isModbusEnvironment(env) || env.kind !== this.env.kind) {
+            throw new Error('Вид окружения изменился: драйвер нужно пересоздать')
+        }
         this.env = env
         this.network.applyEnvironment(env)
     }
 
-    /** TCP: закрывает соединения устройств, которых больше нет в проекте. */
     retainDevices(addresses: DeviceAddress[]): Promise<void> {
         return this.network.retain(addresses)
     }
 
-    /** Адреса проверки присутствия; второй и следующие пробуются, только если первый не ответил. */
     setProbeAddresses(addresses: ModbusAddress[]): void {
         this.probeAddresses = addresses.length > 0 ? addresses : [{ area: 'holding', register: 0 }]
     }
 
-    /** Держит временное соединение (TCP) на время fn: скан → идентификация → fingerprint без переподключений. */
+    /** Держит временное соединение (TCP) на время fn: скан → идентификация → fingerprint. */
     async hold<T>(address: DeviceAddress, fn: () => Promise<T>): Promise<T> {
         const handle = this.network.acquire(address, false)
         try {
@@ -119,17 +125,21 @@ export class ModbusDriver implements ProtocolDriver {
         options: RequestOptions
     ): Promise<Map<string, ReadOutcome>> {
         const results = new Map<string, ReadOutcome>()
-        const maxRegisters = Math.max(1, Math.min(target.maxReadRegisters, MODBUS_MAX_READ_REGISTERS))
+
+        // Предел регистров: минимум из окружения и профиля
+        const fromProfile = target.profile.defaults.modbus?.maxReadRegisters ?? MODBUS_MAX_READ_REGISTERS
+        const maxRegisters = Math.max(1, Math.min(this.env.protocol.maxReadRegisters, fromProfile))
+
         const { blocks, rejected } = planReadBlocks(parameters, maxRegisters)
         for (const r of rejected) results.set(r.parameter.key, { ok: false, error: r.error })
         if (blocks.length === 0) return results
 
+        const byteOrder = getDeviceByteOrder(target, target.profile)
         const unit = getModbusUnit(target.address)
         const handle = this.network.acquire(target.address, true)
         try {
             let consecutiveTimeouts = 0
             let fatal: Error | null = null
-
             // Каждый блок — отдельная задача очереди: запись пользователя встаёт между блоками
             for (const block of blocks) {
                 if (fatal) {
@@ -137,16 +147,12 @@ export class ModbusDriver implements ProtocolDriver {
                     continue
                 }
                 try {
-                    await this.readBlock(handle.master, unit, block, target.byteOrder, options, results)
+                    await this.readBlock(handle.master, unit, block, byteOrder, options, results)
                     consecutiveTimeouts = 0
                 } catch (e) {
                     const error = toError(e)
                     failBlock(block, error, results)
-                    if (isFatal(error)) {
-                        fatal = error
-                    } else if (++consecutiveTimeouts >= MAX_CONSECUTIVE_TIMEOUTS) {
-                        fatal = error
-                    }
+                    if (isFatal(error) || ++consecutiveTimeouts >= MAX_CONSECUTIVE_TIMEOUTS) fatal = error
                 }
             }
         } finally {
@@ -155,10 +161,7 @@ export class ModbusDriver implements ProtocolDriver {
         return results
     }
 
-    /**
-     * Исключение устройства (недопустимый адрес) внутри блока — делим блок и ищем виновника.
-     * Таймаут и прочие ошибки пробрасываются: делить молчащее устройство бессмысленно.
-     */
+    /** Исключение устройства — делим блок и ищем виновника. Таймаут пробрасывается. */
     private async readBlock(
         master: ModbusMaster,
         unit: number,
@@ -203,30 +206,27 @@ export class ModbusDriver implements ProtocolDriver {
     }
 
     // ===========================================================================
-    // ЗАПИСЬ
+    // ЗАПИСЬ (порядок задаёт runtime)
     // ===========================================================================
 
-    /**
-     * Порядок: обычные параметры → прочие connectionRole → modbus.slaveId последним.
-     * Значение из нескольких регистров пишется одной задачей очереди (FC 0x06 подряд),
-     * поэтому другие запросы между его регистрами не вклиниваются.
-     */
     async writeMany(target: DeviceTarget, items: WriteItem[], options: RequestOptions): Promise<Map<string, WriteOutcome>> {
         const results = new Map<string, WriteOutcome>()
         if (items.length === 0) return results
 
+        const byteOrder = getDeviceByteOrder(target, target.profile)
         const unit = getModbusUnit(target.address)
         const handle = this.network.acquire(target.address, true)
         try {
             let fatal: Error | null = null
-            for (const item of orderWrites(items)) {
+            for (const item of items) {
                 const key = item.parameter.key
                 if (fatal) {
                     results.set(key, { ok: false, error: fatal })
                     continue
                 }
                 try {
-                    const op = prepareWrite(item, target.byteOrder)
+                    const op = prepareWrite(item, byteOrder)
+                    // Значение из нескольких регистров — одной задачей очереди: чужие запросы не вклиниваются
                     await handle.master.run(options, async (s) => {
                         if (op.kind === 'coil') {
                             await s.writeCoil(unit, op.address, op.on)
@@ -250,13 +250,27 @@ export class ModbusDriver implements ProtocolDriver {
     }
 
     // ===========================================================================
-    // ПРИСУТСТВИЕ И ИДЕНТИФИКАЦИЯ
+    // ИДЕНТИФИКАЦИЯ И СКАНИРОВАНИЕ
     // ===========================================================================
 
-    /**
-     * Ответ данными или исключением — устройство есть.
-     * Исключения шлюза 0x0A/0x0B — шлюз есть, устройства за ним нет.
-     */
+    identify(address: DeviceAddress, catalog: Profile[], options: RequestOptions): Promise<IdentificationResult> {
+        return identifyModbusDevice(this, address, catalog, options)
+    }
+
+    parseScanRequest(input: unknown): unknown {
+        return ModbusScanRequestSchema.parse(input ?? {})
+    }
+
+    scan(request: unknown, catalog: Profile[], signal: AbortSignal, callbacks: ScanCallbacks = {}): Promise<ScanFound[]> {
+        const parsed = ModbusScanRequestSchema.parse(request ?? {})
+        return scanModbus(this, this.env, catalog, parsed, signal, callbacks)
+    }
+
+    // ===========================================================================
+    // НИЖНИЙ УРОВЕНЬ (используют scan.ts и identification.ts)
+    // ===========================================================================
+
+    /** Ответ данными или исключением — устройство есть; исключения шлюза 0x0A/0x0B — нет. */
     async probe(address: DeviceAddress, options: RequestOptions): Promise<boolean> {
         const unit = getModbusUnit(address)
         const handle = this.network.acquire(address, false)
@@ -272,7 +286,6 @@ export class ModbusDriver implements ProtocolDriver {
                 } catch (e) {
                     if (e instanceof DeviceExceptionError) return !GATEWAY_EXCEPTIONS.has(e.exceptionCode)
                     if (isProtocolError(e, 'timeout') || isProtocolError(e, 'frame')) continue
-                    // TCP: не подключились — по этому адресу никого нет
                     if (isProtocolError(e, 'link') && this.env.kind === 'modbus-tcp') return false
                     throw e
                 }
@@ -283,7 +296,7 @@ export class ModbusDriver implements ProtocolDriver {
         }
     }
 
-    /** FC 0x2B. null — устройство не поддерживает функцию или ничего не вернуло. */
+    /** FC 0x2B. null — устройство не поддерживает функцию. */
     async readIdentity(address: DeviceAddress, options: RequestOptions): Promise<DeviceIdentity | null> {
         const unit = getModbusUnit(address)
         const handle = this.network.acquire(address, false)
@@ -306,15 +319,14 @@ export class ModbusDriver implements ProtocolDriver {
                 raw,
             }
         } catch (e) {
-            if (e instanceof DeviceExceptionError) return null
-            if (isProtocolError(e, 'timeout') || isProtocolError(e, 'frame')) return null
+            if (e instanceof DeviceExceptionError || isProtocolError(e, 'timeout') || isProtocolError(e, 'frame')) return null
             throw e
         } finally {
             handle.release()
         }
     }
 
-    /** Чтение одного значения по адресу и типу — для fingerprint. Ошибки пробрасываются. */
+    /** Одно значение по адресу и типу — для fingerprint. */
     async readTyped(
         address: DeviceAddress,
         location: ModbusAddress,
@@ -346,22 +358,8 @@ export class ModbusDriver implements ProtocolDriver {
 
 function failBlock(block: ReadBlock, error: Error, out: Map<string, ReadOutcome>): void {
     for (const item of block.items) {
-        // Результаты уже прочитанных частей разделённого блока сохраняются
         if (!out.has(item.parameter.key)) out.set(item.parameter.key, { ok: false, error })
     }
-}
-
-function writeRank(item: WriteItem): number {
-    const role = item.parameter.connectionRole
-    if (role === 'modbus.slaveId') return 2
-    return role ? 1 : 0
-}
-
-function orderWrites(items: WriteItem[]): WriteItem[] {
-    return items
-        .map((item, index) => ({ item, index }))
-        .sort((a, b) => writeRank(a.item) - writeRank(b.item) || a.index - b.index)
-        .map((x) => x.item)
 }
 
 function prepareWrite(item: WriteItem, byteOrder: ByteOrder): WriteOp {
@@ -375,7 +373,6 @@ function prepareWrite(item: WriteItem, byteOrder: ByteOrder): WriteOp {
     }
 
     const wire = toWire(p, 'modbus', item.value)
-
     if (location.area === 'coil') {
         encodeWire(wire, p.type, 'be') // проверка: только 0 или 1
         return { kind: 'coil', address: location.register, on: wire === 1 }
