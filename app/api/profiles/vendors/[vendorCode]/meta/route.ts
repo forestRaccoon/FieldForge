@@ -1,62 +1,56 @@
-import { NextResponse } from 'next/server'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { z } from 'zod'
-import { LocalizedSchema } from '@core/models'
-import {
-    loadVendorMeta,
-    saveVendorMeta,
-    ensureVendorMeta,
-} from '@core/profiles'
-import { ok, errors, withErrorHandling } from '@/app/api/_lib/respond'
+import { AppError, LocalizedSchema } from '@core/models'
+import { assertSafeSegment, getVendorDir } from '@core/config/paths'
+import { profileRegistry, readVendorMeta, saveVendorMeta } from '@core/profiles'
+import { ok, readJson, withErrorHandling } from '@/app/api/_lib/respond'
+import { describeVendor } from '@/app/api/_lib/catalog'
 
-// =============================================================================
-// СХЕМА
-// =============================================================================
+const BodySchema = z
+    .object({
+        name: z.string().trim().min(1).max(100),
+        description: LocalizedSchema.optional(),
+        website: z.union([z.literal(''), z.string().trim().url()]).optional(),
+    })
+    .strict()
 
-const UpdateVendorMetaSchema = z.object({
-    name: z.string().min(1),
-    description: LocalizedSchema.optional(),
-    website: z.string().url().optional().or(z.literal('')),
-})
+const ICON_FILES = ['_vendor.png', '_vendor.jpg', '_vendor.svg', '_vendor.webp', '_vendor.gif']
 
-// =============================================================================
-// PUT — сохранение метаданных вендора
-// =============================================================================
+/** Если _vendor.json был повреждён — логотип на диске не теряем. */
+async function findIconOnDisk(code: string): Promise<string | undefined> {
+    for (const file of ICON_FILES) {
+        try {
+            await fs.access(path.join(getVendorDir(code), file))
+            return file
+        } catch {
+            // следующий
+        }
+    }
+    return undefined
+}
 
-export async function PUT(
-    request: Request,
-    { params }: { params: Promise<{ vendorCode: string }> }
-): Promise<NextResponse> {
+type Ctx = { params: Promise<{ vendorCode: string }> }
+
+export async function PUT(request: Request, ctx: Ctx) {
     return withErrorHandling(async () => {
-        const { vendorCode } = await params
-        const code = decodeURIComponent(vendorCode)
+        const code = assertSafeSegment((await ctx.params).vendorCode, 'код производителя')
+        const body = BodySchema.parse(await readJson(request))
 
-        const body = await request.json()
-        const input = UpdateVendorMetaSchema.parse(body)
+        await profileRegistry.ensureLoaded()
+        const entries = profileRegistry.getCatalog().filter((e) => e.vendorCode === code)
+        if (entries.length === 0) throw new AppError('not-found', `Производитель не найден: ${code}`, { code })
 
-        // Проверяем, что вендор существует (есть хотя бы один профиль или _vendor.json)
-        const existing = await loadVendorMeta(code)
-        if (!existing) {
-            // Создаём метаданные с нуля
-            await ensureVendorMeta(code, input.name)
-        }
+        const current = await readVendorMeta(code)
+        const icon = current.state === 'ok' ? current.meta.icon : await findIconOnDisk(code)
 
-        const meta = {
+        await saveVendorMeta({
             code,
-            name: input.name,
-            description: input.description,
-            website: input.website || undefined,
-            icon: existing?.icon,
-        }
-
-        await saveVendorMeta(meta)
-
-        return ok({
-            vendor: {
-                ...meta,
-                iconUrl: meta.icon
-                    ? `/api/profiles/vendors/${encodeURIComponent(code)}/icon`
-                    : null,
-            },
+            name: body.name,
+            ...(body.description ? { description: body.description } : {}),
+            ...(body.website ? { website: body.website } : {}),
+            ...(icon ? { icon } : {}),
         })
+        return ok({ vendor: await describeVendor(code, entries) })
     })
 }

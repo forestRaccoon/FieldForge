@@ -1,0 +1,138 @@
+'use client'
+
+import { useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { ArrowLeft, Check, CircleDot, Download, Loader2, PencilLine, Save } from 'lucide-react'
+import { PROTOCOL_INFO } from '@core/models'
+import { countEdits, useEnvironment, useProjectStore } from '@lib/stores'
+import { useCtrlHotkey, useProjectCommands } from '@lib/hooks'
+import { useTranslation } from '@/messages'
+import { Button } from '@components/ui/button'
+
+export function ProjectHeader() {
+    const router = useRouter()
+    const { t, tp } = useTranslation()
+    const name = useProjectStore((s) => s.project?.meta.name ?? '')
+    const dirty = useProjectStore((s) => s.dirty)
+    const editsCount = useProjectStore((s) => countEdits(s.edits))
+    const ready = useProjectStore((s) => s.loadState === 'ready')
+    const env = useEnvironment()
+    const { save, saving, exportProject, rename } = useProjectCommands()
+
+    // Ctrl+S: сохранить, если есть что сохранять (браузерное «Сохранить страницу» отключено всегда)
+    useCtrlHotkey('KeyS', () => {
+        const s = useProjectStore.getState()
+        if (s.dirty && s.loadState === 'ready') void save()
+    })
+
+    return (
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+            <Button variant="ghost" size="icon" onClick={() => router.push('/')} title={t('project.back')}>
+                <ArrowLeft className="h-4 w-4" />
+            </Button>
+
+            <div className="min-w-0 flex-1">
+                <ProjectNameField name={name} onRename={rename} disabled={!ready} />
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+                    {env && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
+                            {PROTOCOL_INFO[env.kind].label}
+                        </span>
+                    )}
+                    {dirty ? (
+                        <span className="flex items-center gap-1 text-status-warning">
+                            <CircleDot className="h-3 w-3" />
+                            {t('project.unsaved')}
+                        </span>
+                    ) : (
+                        <span className="flex items-center gap-1 text-muted-foreground">
+                            <Check className="h-3 w-3" />
+                            {t('project.allSaved')}
+                        </span>
+                    )}
+                    {editsCount > 0 && (
+                        <span className="flex items-center gap-1 text-status-warning">
+                            <PencilLine className="h-3 w-3" />
+                            {tp('project.leave.edits', editsCount)}
+                        </span>
+                    )}
+                </div>
+            </div>
+
+            <Button variant="outline" onClick={() => void exportProject()} title={t('project.exportHint')} disabled={!ready}>
+                <Download className="h-4 w-4" />
+                {t('project.export')}
+            </Button>
+            <Button onClick={() => void save()} disabled={!ready || !dirty || saving} title={t('project.saveHint')}>
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                {saving ? t('project.saving') : t('project.save')}
+            </Button>
+        </header>
+    )
+}
+
+// =============================================================================
+// ИМЯ ПРОЕКТА (переименование по щелчку)
+// =============================================================================
+
+interface ProjectNameFieldProps {
+    name: string
+    onRename: (name: string) => Promise<void>
+    disabled: boolean
+}
+
+function ProjectNameField({ name, onRename, disabled }: ProjectNameFieldProps) {
+    const { t } = useTranslation()
+    const [editing, setEditing] = useState(false)
+    const [draft, setDraft] = useState(name)
+    // Enter и Esc закрывают поле, после чего браузер присылает blur — второй раз не применяем
+    const finished = useRef(false)
+
+    function start() {
+        if (disabled) return
+        finished.current = false
+        setDraft(name)
+        setEditing(true)
+    }
+
+    function finish(commit: boolean) {
+        if (finished.current) return
+        finished.current = true
+        setEditing(false)
+        if (commit) void onRename(draft)
+    }
+
+    if (editing) {
+        return (
+            <input
+                autoFocus
+                value={draft}
+                maxLength={200}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={() => finish(true)}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault()
+                        finish(true)
+                    } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        finish(false)
+                    }
+                }}
+                className="h-6 w-full max-w-md rounded border border-ring bg-background px-1.5 text-sm font-medium outline-none"
+            />
+        )
+    }
+
+    return (
+        <button
+            type="button"
+            onClick={start}
+            disabled={disabled}
+            title={t('project.renameHint')}
+            className="block max-w-full truncate text-left text-sm font-medium decoration-dotted underline-offset-4 hover:underline disabled:no-underline"
+        >
+            {name}
+        </button>
+    )
+}

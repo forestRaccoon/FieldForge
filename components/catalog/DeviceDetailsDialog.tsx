@@ -1,243 +1,206 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Download, Loader2, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, ChevronRight, Download, Loader2, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, encodeProfileKey } from '@lib/api'
+import { PROTOCOL_INFO, type SchemaIssue, type VendorModelInfo } from '@core/models'
+import { localize } from '@core/values'
+import { catalogApi } from '@lib/api'
+import { confirmAction } from '@lib/stores'
+import { useErrorToast } from '@lib/hooks'
+import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
-import { useErrorMessage } from '@lib/hooks'
 import { Button } from '@components/ui/button'
 import { Label } from '@components/ui/label'
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
 import { DeviceImage } from './DeviceImage'
-import type { VendorModelSummary } from './DeviceCard'
-
-// =============================================================================
-// ТИПЫ
-// =============================================================================
 
 interface DeviceDetailsDialogProps {
     open: boolean
     onOpenChange: (open: boolean) => void
-    model: VendorModelSummary | null
+    model: VendorModelInfo | null
     onChanged: () => void
 }
 
-// =============================================================================
-// КОМПОНЕНТ
-// =============================================================================
-
-export function DeviceDetailsDialog({
-                                        open,
-                                        onOpenChange,
-                                        model,
-                                        onChanged,
-                                    }: DeviceDetailsDialogProps) {
-    const { t, locale } = useTranslation()
-    const translateError = useErrorMessage()
-    const fileInputRef = useRef<HTMLInputElement>(null)
+export function DeviceDetailsDialog({ open, onOpenChange, model, onChanged }: DeviceDetailsDialogProps) {
+    const { t, tp, locale } = useTranslation()
+    const showError = useErrorToast()
+    const fileRef = useRef<HTMLInputElement>(null)
 
     const [imageUrl, setImageUrl] = useState<string | null>(null)
     const [uploading, setUploading] = useState(false)
     const [busyKey, setBusyKey] = useState<string | null>(null)
+    const [expanded, setExpanded] = useState<string | null>(null)
+    const [warnings, setWarnings] = useState<Record<string, SchemaIssue[]>>({})
 
-    // Синхронизируем картинку при смене модели (открытие диалога для другой плитки)
     useEffect(() => {
         setImageUrl(model?.imageUrl ?? null)
-    }, [model?.code])
+        setExpanded(null)
+    }, [model?.code, model?.imageUrl])
 
-    // ===========================================================================
-    // ИЗОБРАЖЕНИЕ
-    // ===========================================================================
-
-    async function handleImageSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    async function handleImage(e: React.ChangeEvent<HTMLInputElement>) {
         const file = e.target.files?.[0]
+        if (fileRef.current) fileRef.current.value = ''
         if (!file || !model) return
-
         setUploading(true)
         try {
-            const formData = new FormData()
-            formData.append('file', file)
-
-            const result = await api.post<{ imageUrl: string }>(
-                `/api/profiles/models/${encodeURIComponent(model.code)}/image`,
-                formData,
-                { multipart: true }
-            )
-
-            setImageUrl(result.imageUrl)
-            toast.success(t('device.imageUploaded'))
+            const { imageUrl: url } = await catalogApi.uploadModelImage(model.code, file)
+            setImageUrl(url)
+            toast.success(t('model.imageUploaded'))
             onChanged()
         } catch (err) {
-            toast.error(translateError(err))
+            showError(err)
         } finally {
             setUploading(false)
-            if (fileInputRef.current) fileInputRef.current.value = ''
         }
     }
 
-    async function handleImageDelete() {
+    async function deleteImage() {
         if (!model) return
-        if (!confirm(t('device.imageDeleteConfirm'))) return
-
+        const ok = await confirmAction({
+            title: t('model.imageDelete'),
+            description: t('model.imageDeleteConfirm'),
+            confirmText: t('common.delete'),
+            destructive: true,
+        })
+        if (!ok) return
         try {
-            await api.delete(
-                `/api/profiles/models/${encodeURIComponent(model.code)}/image`
-            )
+            await catalogApi.deleteModelImage(model.code)
             setImageUrl(null)
-            toast.success(t('device.imageDeleted'))
+            toast.success(t('model.imageDeleted'))
             onChanged()
         } catch (err) {
-            toast.error(translateError(err))
+            showError(err)
         }
     }
 
-    // ===========================================================================
-    // ВЕРСИИ
-    // ===========================================================================
-
-    async function handleExport(key: string) {
+    async function toggleWarnings(key: string) {
+        if (expanded === key) {
+            setExpanded(null)
+            return
+        }
+        setExpanded(key)
+        if (warnings[key]) return
         try {
-            const response = await fetch(
-                `/api/profiles/${encodeProfileKey(key)}/export`
-            )
-            if (!response.ok) throw new Error(String(response.status))
-
-            const blob = await response.blob()
-            const url = URL.createObjectURL(blob)
-            const a = document.createElement('a')
-            a.href = url
-            a.download = `${key.replace(/[^a-z0-9.@-]/gi, '_')}.json`
-            document.body.appendChild(a)
-            a.click()
-            document.body.removeChild(a)
-            URL.revokeObjectURL(url)
-
-            toast.success(t('catalog.exported'))
+            const { warnings: list } = await catalogApi.profile(key)
+            setWarnings((w) => ({ ...w, [key]: list }))
         } catch (err) {
-            toast.error(translateError(err))
+            showError(err)
         }
     }
 
-    async function handleDelete(key: string) {
-        if (!confirm(t('catalog.delete.confirm', { key }))) return
+    async function exportVersion(key: string) {
+        try {
+            await catalogApi.exportProfile(key)
+        } catch (err) {
+            showError(err)
+        }
+    }
 
+    async function deleteVersion(key: string) {
+        const ok = await confirmAction({
+            title: t('model.deleteVersion'),
+            description: t('model.deleteConfirm', { key }),
+            confirmText: t('common.delete'),
+            destructive: true,
+        })
+        if (!ok) return
         setBusyKey(key)
         try {
-            await api.delete(`/api/profiles/${encodeProfileKey(key)}`)
-            toast.success(t('catalog.deleted', { key }))
+            await catalogApi.deleteProfile(key)
+            toast.success(t('model.deleted', { key }))
+            if ((model?.versions.length ?? 0) <= 1) onOpenChange(false)
             onChanged()
         } catch (err) {
-            toast.error(translateError(err))
+            showError(err)
         } finally {
             setBusyKey(null)
         }
     }
 
-    // ===========================================================================
-    // РЕНДЕР
-    // ===========================================================================
-
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
+            <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden sm:max-w-2xl">
                 <DialogHeader>
                     <DialogTitle>{model?.model ?? ''}</DialogTitle>
                     {model && (
                         <DialogDescription>
-                            {model.type[locale]} · {model.code}
+                            {model.vendor} · {localize(model.type, locale)} · <span className="font-mono">{model.code}</span>
                         </DialogDescription>
                     )}
                 </DialogHeader>
 
-                <div className="flex-1 overflow-auto space-y-6 py-2">
-                    {/* Изображение */}
+                <div className="-mx-6 flex-1 space-y-6 overflow-y-auto px-6 py-1">
                     <div className="space-y-2">
-                        <Label>{t('device.image')}</Label>
+                        <Label>{t('model.image')}</Label>
                         <div className="flex items-start gap-4">
-                            <DeviceImage
-                                code={model?.code ?? ''}
-                                name={model?.model ?? ''}
-                                imageUrl={imageUrl}
-                                size="lg"
-                            />
-
-                            <div className="flex flex-col gap-2 min-w-0">
+                            <DeviceImage code={model?.code ?? ''} name={model?.model ?? ''} imageUrl={imageUrl} size="lg" />
+                            <div className="flex min-w-0 flex-col gap-2">
                                 <input
-                                    ref={fileInputRef}
+                                    ref={fileRef}
                                     type="file"
                                     accept="image/png,image/jpeg,image/svg+xml,image/webp,image/gif"
-                                    onChange={handleImageSelected}
                                     className="hidden"
+                                    onChange={handleImage}
                                 />
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => fileInputRef.current?.click()}
-                                    disabled={uploading}
-                                >
-                                    {uploading ? (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    ) : (
-                                        <Upload className="h-3.5 w-3.5" />
-                                    )}
-                                    {imageUrl
-                                        ? t('device.imageReplace')
-                                        : t('device.imageUpload')}
+                                <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={uploading}>
+                                    {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                                    {imageUrl ? t('model.imageReplace') : t('model.imageUpload')}
                                 </Button>
-
                                 {imageUrl && (
                                     <Button
                                         variant="ghost"
                                         size="sm"
-                                        onClick={() => void handleImageDelete()}
                                         className="text-destructive hover:text-destructive"
+                                        onClick={() => void deleteImage()}
                                     >
                                         <Trash2 className="h-3.5 w-3.5" />
-                                        {t('device.imageDelete')}
+                                        {t('model.imageDelete')}
                                     </Button>
                                 )}
-
-                                <p className="text-xs text-muted-foreground">
-                                    {t('device.imageHint')}
-                                </p>
+                                <p className="text-xs text-muted-foreground">{t('model.imageHint')}</p>
                             </div>
                         </div>
                     </div>
 
-                    {/* Версии */}
                     <div className="space-y-2">
-                        <Label>{t('device.versions')}</Label>
-                        <div className="border rounded-md divide-y">
-                            {(model?.versions ?? []).map((v) => (
-                                <div
-                                    key={v.key}
-                                    className="flex items-center justify-between gap-2 py-2 px-3 hover:bg-accent/30"
-                                >
-                                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                                        <span className="font-mono text-sm shrink-0">
-                                            v{v.version}
-                                        </span>
-                                        <span className="text-muted-foreground text-xs truncate">
-                                            {v.protocols.join(', ')}
-                                        </span>
-                                    </div>
-
-                                    <div className="flex items-center gap-1 shrink-0">
+                        <Label>{t('model.versions')}</Label>
+                        <div className="divide-y rounded-md border">
+                            {(model?.versions ?? []).map((v, index) => (
+                                <div key={v.key}>
+                                    <div className="flex items-center gap-2 px-3 py-2 hover:bg-accent/30">
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-center gap-2">
+                                                <span className="font-mono text-sm">v{v.version}</span>
+                                                {index === 0 && (
+                                                    <span className="rounded bg-primary/15 px-1.5 text-[10px] text-primary">
+                                                        {t('model.latest')}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="truncate text-xs text-muted-foreground">
+                                                {v.protocols.map((p) => PROTOCOL_INFO[p].label).join(', ')}
+                                            </div>
+                                        </div>
+                                        {v.warningCount > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => void toggleWarnings(v.key)}
+                                                className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-status-warning hover:bg-status-warning/10"
+                                            >
+                                                <AlertTriangle className="h-3 w-3" />
+                                                {tp('catalog.warnings', v.warningCount)}
+                                                <ChevronRight
+                                                    className={cn('h-3 w-3 transition-transform', expanded === v.key && 'rotate-90')}
+                                                />
+                                            </button>
+                                        )}
                                         <Button
                                             variant="ghost"
                                             size="icon"
                                             className="h-7 w-7"
-                                            onClick={() => void handleExport(v.key)}
-                                            title={t('catalog.export')}
-                                            disabled={busyKey === v.key}
+                                            onClick={() => void exportVersion(v.key)}
+                                            title={t('model.export')}
                                         >
                                             <Download className="h-3.5 w-3.5" />
                                         </Button>
@@ -245,9 +208,9 @@ export function DeviceDetailsDialog({
                                             variant="ghost"
                                             size="icon"
                                             className="h-7 w-7 text-destructive hover:text-destructive"
-                                            onClick={() => void handleDelete(v.key)}
-                                            title={t('common.delete')}
+                                            onClick={() => void deleteVersion(v.key)}
                                             disabled={busyKey === v.key}
+                                            title={t('model.deleteVersion')}
                                         >
                                             {busyKey === v.key ? (
                                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -256,13 +219,28 @@ export function DeviceDetailsDialog({
                                             )}
                                         </Button>
                                     </div>
+                                    {expanded === v.key && (
+                                        <div className="space-y-1 bg-muted/30 px-3 py-2 text-xs">
+                                            {!warnings[v.key] ? (
+                                                <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                                            ) : warnings[v.key].length === 0 ? (
+                                                <span className="text-muted-foreground">{t('model.noWarnings')}</span>
+                                            ) : (
+                                                warnings[v.key].map((w, i) => (
+                                                    <div key={i}>
+                                                        <span className="font-mono text-muted-foreground">{w.path}:</span> {w.message}
+                                                    </div>
+                                                ))
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
                             ))}
                         </div>
                     </div>
                 </div>
 
-                <DialogFooter className="shrink-0">
+                <DialogFooter>
                     <Button variant="outline" onClick={() => onOpenChange(false)}>
                         {t('common.close')}
                     </Button>

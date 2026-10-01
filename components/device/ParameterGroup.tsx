@@ -1,75 +1,57 @@
 'use client'
 
-import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
-import type { ProfileGroup, ProfileParameter } from '@core/models'
-import { useTranslation } from '@/messages'
+import type { Localized, ProfileParameter, SectionName } from '@core/models'
+import { localize } from '@core/values'
+import { useProjectStore, useUIStore } from '@lib/stores'
 import { cn } from '@lib/utils'
+import { useTranslation } from '@/messages'
 import { ParameterRow } from './ParameterRow'
-
-// =============================================================================
-// ТИПЫ
-// =============================================================================
+import { useParameterContext } from './ParameterContext'
 
 interface ParameterGroupProps {
-    deviceId: string
-    group: ProfileGroup
+    id: string
+    name: Localized
     parameters: ProfileParameter[]
-    editedCount: number
+    section: SectionName
+    /** Ключ свёрнутости: профиль|раздел|группа. */
+    collapseKey: string
 }
 
-// =============================================================================
-// КОМПОНЕНТ
-// =============================================================================
+export function ParameterGroup({ id, name, parameters, section, collapseKey }: ParameterGroupProps) {
+    const { t, tp, locale } = useTranslation()
+    const { deviceId } = useParameterContext()
+    const collapsed = useUIStore((s) => s.collapsedGroups[collapseKey] === true)
+    const toggle = useUIStore((s) => s.toggleGroup)
 
-export function ParameterGroup({
-                                   deviceId,
-                                   group,
-                                   parameters,
-                                   editedCount,
-                               }: ParameterGroupProps) {
-    const { t, locale } = useTranslation()
-    const [expanded, setExpanded] = useState(true)
+    const edited = useProjectStore((s) => {
+        const edits = s.edits[deviceId]
+        if (!edits) return 0
+        let n = 0
+        for (const p of parameters) if (p.key in edits) n++
+        return n
+    })
 
     return (
-        <div className="border-b last:border-b-0">
+        <section className="border-b last:border-b-0">
             <button
                 type="button"
-                onClick={() => setExpanded((v) => !v)}
-                className="w-full flex items-center gap-2 px-4 py-2 text-left hover:bg-accent/40 transition-colors"
+                onClick={() => toggle(collapseKey)}
+                className="sticky top-8 z-[5] flex w-full items-center gap-2 bg-background/95 px-4 py-2 text-left backdrop-blur hover:bg-accent/40"
             >
                 <ChevronRight
-                    className={cn(
-                        'h-4 w-4 transition-transform text-muted-foreground shrink-0',
-                        expanded && 'rotate-90'
-                    )}
+                    className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', !collapsed && 'rotate-90')}
                 />
-
-                {/* Номер группы */}
-                <span className="font-mono text-xs text-muted-foreground shrink-0 min-w-[2.5rem]">
-          {group.id}
-        </span>
-
-                <span className="font-medium text-sm truncate">{group.name[locale]}</span>
-
-                <span className="text-xs text-muted-foreground shrink-0">
-          ({parameters.length})
-        </span>
-
-                {editedCount > 0 && (
-                    <span className="ml-auto text-xs px-1.5 py-0.5 rounded bg-status-warning/20 text-status-warning shrink-0">
-            {t('parameter.shortModified', { count: editedCount })}
-          </span>
+                <span className="min-w-[2.5rem] shrink-0 font-mono text-xs text-muted-foreground">{id}</span>
+                <span className="truncate text-sm font-medium">{localize(name, locale)}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{tp('count.parameters', parameters.length)}</span>
+                {edited > 0 && (
+                    <span className="ml-auto shrink-0 rounded bg-status-warning/20 px-1.5 py-0.5 text-xs text-status-warning">
+                        {t('parameter.groupModified', { count: edited })}
+                    </span>
                 )}
             </button>
-
-            {expanded && (
-                <div>
-                    {parameters.map((p) => (
-                        <ParameterRow key={p.key} deviceId={deviceId} parameter={p} />
-                    ))}
-                </div>
-            )}
-        </div>
+            {!collapsed && parameters.map((p) => <ParameterRow key={p.key} parameter={p} section={section} />)}
+        </section>
     )
 }

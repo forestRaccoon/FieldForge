@@ -1,83 +1,44 @@
 'use client'
 
-import type { ProfileParameter } from '@core/models'
-import { useProjectStore, useUIStore } from '@lib/stores'
+import { formatParameterAddress, type ProfileParameter, type SectionName } from '@core/models'
+import { localize, localizeOptional } from '@core/values'
+import { useUIStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
 import { ParameterCell } from './ParameterCell'
+import { useParameterContext } from './ParameterContext'
 
-// =============================================================================
-// ТИПЫ
-// =============================================================================
+/** Строки за пределами экрана браузер не отрисовывает — большие профили не тормозят. */
+const ROW_STYLE = { contentVisibility: 'auto', containIntrinsicSize: 'auto 44px' } as React.CSSProperties
+
+export const ROW_GRID = 'grid grid-cols-[minmax(4.5rem,7rem)_minmax(4.5rem,7rem)_minmax(0,1fr)_16rem] gap-3'
 
 interface ParameterRowProps {
-    deviceId: string
     parameter: ProfileParameter
+    section: SectionName
 }
 
-// =============================================================================
-// ФОРМАТИРОВАНИЕ АДРЕСА
-// =============================================================================
-
-function formatAddress(address: number, format: 'dec' | 'hex'): string {
-    if (format === 'hex') {
-        return `0x${address.toString(16).toUpperCase()}`
-    }
-    return String(address)
-}
-
-// =============================================================================
-// КОМПОНЕНТ
-// =============================================================================
-
-export function ParameterRow({ deviceId, parameter }: ParameterRowProps) {
+export function ParameterRow({ parameter, section }: ParameterRowProps) {
     const { locale } = useTranslation()
-    const device = useProjectStore((s) =>
-        s.project?.devices.find((d) => d.id === deviceId)
-    )
-    const editedValue = useProjectStore(
-        (s) => s.editedValues[deviceId]?.[parameter.key]
-    )
-    const addressFormat = useUIStore((s) => s.addressFormat)
+    const { family } = useParameterContext()
+    const format = useUIStore((s) => s.addressFormat)
 
-    if (!device || device.status !== 'identified') return null
-
-    const readValue = device.values[parameter.key]
-    const addressText = formatAddress(parameter.address, addressFormat)
+    const address = formatParameterAddress(parameter.address, family, format) ?? '—'
+    const name = localize(parameter.name, locale)
+    const description = localizeOptional(parameter.description, locale)
 
     return (
-        <div className="grid grid-cols-[auto_auto_1fr_180px] items-center gap-3 px-4 py-1.5 border-b border-border/40 last:border-b-0 hover:bg-accent/20">
-            {/* Номер параметра */}
-            <span className="font-mono text-xs text-muted-foreground shrink-0 min-w-[3.5rem]">
-        {parameter.key}
-      </span>
-
-            {/* Адрес */}
-            <span
-                className="font-mono text-xs text-muted-foreground/70 shrink-0 min-w-[4.5rem]"
-                title={`${parameter.address} (dec) / 0x${parameter.address.toString(16).toUpperCase()} (hex)`}
-            >
-        {addressText}
-      </span>
-
-            {/* Имя и описание */}
-            <div className="min-w-0">
-                <div className="text-sm truncate" title={parameter.name[locale]}>
-                    {parameter.name[locale]}
-                </div>
-                {parameter.description && (
-                    <div className="text-xs text-muted-foreground truncate">
-                        {parameter.description[locale]}
-                    </div>
-                )}
+        <div style={ROW_STYLE} className={`${ROW_GRID} items-start border-b border-border/40 px-4 py-1.5 hover:bg-accent/20`}>
+            <span className="truncate pt-1.5 font-mono text-xs text-muted-foreground" title={parameter.key}>
+                {parameter.key}
+            </span>
+            <span className="truncate pt-1.5 font-mono text-xs text-muted-foreground/80" title={address}>
+                {address}
+            </span>
+            <div className="min-w-0 pt-1" title={description ? `${name}\n${description}` : name}>
+                <div className="truncate text-sm">{name}</div>
+                {description && <div className="truncate text-xs text-muted-foreground">{description}</div>}
             </div>
-
-            {/* Значение */}
-            <ParameterCell
-                deviceId={deviceId}
-                parameter={parameter}
-                readValue={readValue}
-                editedValue={editedValue}
-            />
+            <ParameterCell parameter={parameter} section={section} />
         </div>
     )
 }

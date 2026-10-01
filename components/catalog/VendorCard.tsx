@@ -2,126 +2,88 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Trash2, Loader2 } from 'lucide-react'
+import { AlertTriangle, Loader2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api } from '@lib/api'
+import type { VendorSummary } from '@core/models'
+import { localize } from '@core/values'
+import { catalogApi } from '@lib/api'
+import { confirmAction } from '@lib/stores'
+import { useErrorToast } from '@lib/hooks'
 import { useTranslation } from '@/messages'
-import { useErrorMessage } from '@lib/hooks'
-import { Card, CardContent } from '@components/ui/card'
 import { Button } from '@components/ui/button'
+import { Card, CardContent } from '@components/ui/card'
 import { VendorLogo } from './VendorLogo'
 
-// =============================================================================
-// ТИПЫ
-// =============================================================================
-
-export interface VendorSummary {
-    code: string
-    name: string
-    description?: { en: string; ru: string }
-    website?: string
-    iconUrl: string | null
-    modelsCount: number
-    versionsCount: number
-}
+export type { VendorSummary }
 
 interface VendorCardProps {
     vendor: VendorSummary
     onDeleted: () => void
 }
 
-// =============================================================================
-// КОМПОНЕНТ
-// =============================================================================
-
 export function VendorCard({ vendor, onDeleted }: VendorCardProps) {
-    const { t, locale } = useTranslation()
-    const translateError = useErrorMessage()
-
+    const { t, tp, locale } = useTranslation()
+    const showError = useErrorToast()
     const [deleting, setDeleting] = useState(false)
-
-    // ===========================================================================
-    // УДАЛЕНИЕ
-    // ===========================================================================
 
     async function handleDelete(e: React.MouseEvent) {
         e.preventDefault()
         e.stopPropagation()
-
-        const confirmed = window.confirm(
-            t('vendor.deleteConfirm', {
-                name: vendor.name,
-                count: vendor.versionsCount,
-            })
-        )
-        if (!confirmed) return
-
+        const ok = await confirmAction({
+            title: t('vendor.delete'),
+            description: t('vendor.deleteConfirm', { name: vendor.name, count: tp('count.profiles', vendor.versionsCount) }),
+            confirmText: t('common.delete'),
+            destructive: true,
+        })
+        if (!ok) return
         setDeleting(true)
         try {
-            await api.delete(
-                `/api/profiles/vendors/${encodeURIComponent(vendor.code)}`
-            )
-            toast.success(
-                t('vendor.deleted', {
-                    name: vendor.name,
-                    count: vendor.versionsCount,
-                })
-            )
+            await catalogApi.deleteVendor(vendor.code)
+            toast.success(t('vendor.deleted', { name: vendor.name }))
             onDeleted()
         } catch (err) {
-            toast.error(translateError(err))
+            showError(err)
         } finally {
             setDeleting(false)
         }
     }
 
-    // ===========================================================================
-    // РЕНДЕР
-    // ===========================================================================
-
     return (
-        <div className="relative group">
+        <div className="group relative">
             <Link href={`/catalog/${encodeURIComponent(vendor.code)}`}>
-                <Card className="h-full hover:bg-accent/50 hover:border-primary/50 transition-colors cursor-pointer">
-                    <CardContent className="p-6 flex flex-col items-center text-center gap-4">
-                        <VendorLogo
-                            code={vendor.code}
-                            name={vendor.name}
-                            iconUrl={vendor.iconUrl}
-                            size="lg"
-                        />
-
-                        <div className="min-w-0">
-                            <h3 className="font-medium truncate">{vendor.name}</h3>
+                <Card className="h-full cursor-pointer transition-colors hover:border-primary/50 hover:bg-accent/50">
+                    <CardContent className="flex flex-col items-center gap-3 p-6 text-center">
+                        <VendorLogo code={vendor.code} name={vendor.name} iconUrl={vendor.iconUrl} size="lg" />
+                        <div className="min-w-0 w-full">
+                            <h3 className="truncate font-medium">{vendor.name}</h3>
                             {vendor.description && (
-                                <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
-                                    {vendor.description[locale]}
+                                <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                                    {localize(vendor.description, locale)}
                                 </p>
                             )}
                         </div>
-
                         <div className="text-xs text-muted-foreground">
-                            {vendor.modelsCount} {t('catalog.modelsCount')} ·{' '}
-                            {vendor.versionsCount} {t('catalog.versionsCount')}
+                            {tp('count.models', vendor.modelsCount)} · {tp('count.versions', vendor.versionsCount)}
                         </div>
+                        {(vendor.warningCount > 0 || vendor.metaProblem) && (
+                            <div className="flex items-center gap-1 text-xs text-status-warning">
+                                <AlertTriangle className="h-3 w-3" />
+                                {vendor.metaProblem ? '_vendor.json' : tp('catalog.warnings', vendor.warningCount)}
+                            </div>
+                        )}
                     </CardContent>
                 </Card>
             </Link>
 
-            {/* Кнопка удаления — вне Link, позиционирована абсолютно */}
             <Button
                 variant="ghost"
                 size="icon"
-                className="absolute top-2 right-2 h-8 w-8 opacity-0 group-hover:opacity-100 transition-opacity text-destructive hover:text-destructive hover:bg-destructive/10"
-                onClick={handleDelete}
+                className="absolute right-2 top-2 h-8 w-8 text-destructive opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus:opacity-100 group-hover:opacity-100"
+                onClick={(e) => void handleDelete(e)}
                 disabled={deleting}
                 title={t('vendor.delete')}
             >
-                {deleting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                    <Trash2 className="h-4 w-4" />
-                )}
+                {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
             </Button>
         </div>
     )

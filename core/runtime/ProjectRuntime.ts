@@ -578,6 +578,7 @@ class ProjectRuntimeImpl {
         this.emit({ type: 'pendingLinkPatch', patch })
     }
 
+    /** Только проверка. В карту профилей профиль кладёт syncProfiles — и рассылает событие браузеру. */
     private async loadProfileFor(key: string): Promise<Profile> {
         const s = this.require()
         const profile = await profileRegistry.getOrLoad(key)
@@ -589,7 +590,6 @@ class ProjectRuntimeImpl {
                 kind: env.kind,
             })
         }
-        s.profiles.set(key, profile)
         return profile
     }
 

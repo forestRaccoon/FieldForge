@@ -1,103 +1,66 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import {
-    loadVendorMeta,
-    getVendorIconPath,
-    saveVendorIcon,
-    deleteVendorIcon,
-} from '@core/profiles'
-import { ok, errors, withErrorHandling } from '@/app/api/_lib/respond'
+import { AppError } from '@core/models'
+import { assertSafeSegment } from '@core/config/paths'
+import { deleteVendorIcon, getVendorIconPath, loadVendorMeta, profileRegistry, saveVendorIcon } from '@core/profiles'
+import { ok, withErrorHandling } from '@/app/api/_lib/respond'
+import { fileVersion, imageResponse } from '@/app/api/_lib/files'
 
-const MIME_BY_EXT: Record<string, string> = {
+const MIME: Record<string, string> = {
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
     '.svg': 'image/svg+xml',
     '.webp': 'image/webp',
     '.gif': 'image/gif',
 }
 
-// =============================================================================
-// GET — отдача иконки
-// =============================================================================
+const MAX_UPLOAD = 2 * 1024 * 1024
 
-export async function GET(
-    request: Request,
-    { params }: { params: Promise<{ vendorCode: string }> }
-): Promise<Response> {
-    const { vendorCode } = await params
-    const code = decodeURIComponent(vendorCode)
+type Ctx = { params: Promise<{ vendorCode: string }> }
 
-    const meta = await loadVendorMeta(code)
-    if (!meta?.icon) {
-        return new Response('Not found', { status: 404 })
-    }
-
-    try {
-        const file = await fs.readFile(getVendorIconPath(code, meta.icon))
-        const ext = path.extname(meta.icon).toLowerCase()
-
-        return new Response(file, {
-            headers: {
-                'Content-Type': MIME_BY_EXT[ext] ?? 'application/octet-stream',
-                'Cache-Control': 'public, max-age=3600',
-            },
-        })
-    } catch {
-        return new Response('Not found', { status: 404 })
-    }
+async function vendorCode(ctx: Ctx): Promise<string> {
+    return assertSafeSegment((await ctx.params).vendorCode, 'код производителя')
 }
 
-// =============================================================================
-// POST — загрузка иконки
-// =============================================================================
-
-export async function POST(
-    request: Request,
-    { params }: { params: Promise<{ vendorCode: string }> }
-): Promise<Response> {
+export async function GET(request: Request, ctx: Ctx) {
     return withErrorHandling(async () => {
-        const { vendorCode } = await params
-        const code = decodeURIComponent(vendorCode)
-
-        const formData = await request.formData()
-        const file = formData.get('file')
-
-        if (!(file instanceof File)) {
-            return errors.badRequest('Файл не передан')
-        }
-
-        const arrayBuffer = await file.arrayBuffer()
-        const buffer = Buffer.from(arrayBuffer)
-
-        try {
-            const iconFileName = await saveVendorIcon(code, {
-                buffer,
-                mimetype: file.type,
-            })
-            return ok({
-                icon: iconFileName,
-                iconUrl: `/api/profiles/vendors/${encodeURIComponent(code)}/icon?v=${Date.now()}`,
-            })
-        } catch (e) {
-            return errors.badRequest((e as Error).message)
-        }
+        const code = await vendorCode(ctx)
+        const meta = await loadVendorMeta(code)
+        if (!meta?.icon) throw new AppError('not-found', 'Логотипа нет')
+        const data = await fs.readFile(getVendorIconPath(code, meta.icon)).catch(() => null)
+        if (!data) throw new AppError('not-found', 'Логотипа нет')
+        const mime = MIME[path.extname(meta.icon).toLowerCase()] ?? 'application/octet-stream'
+        return imageResponse(data, mime, new URL(request.url).searchParams.has('v'))
     })
 }
 
-// =============================================================================
-// DELETE — удаление иконки
-// =============================================================================
-
-export async function DELETE(
-    request: Request,
-    { params }: { params: Promise<{ vendorCode: string }> }
-): Promise<Response> {
+export async function POST(request: Request, ctx: Ctx) {
     return withErrorHandling(async () => {
-        const { vendorCode } = await params
-        const code = decodeURIComponent(vendorCode)
+        const code = await vendorCode(ctx)
+        await profileRegistry.ensureLoaded()
+        if (!profileRegistry.getCatalog().some((e) => e.vendorCode === code)) {
+            throw new AppError('not-found', `Производитель не найден: ${code}`, { code })
+        }
 
-        await deleteVendorIcon(code)
+        const form = await request.formData()
+        const file = form.get('file')
+        if (!(file instanceof File)) throw new AppError('bad-request', 'Файл не передан')
+        if (file.size > MAX_UPLOAD) throw new AppError('bad-request', 'Файл слишком большой')
+
+        let iconFile: string
+        try {
+            iconFile = await saveVendorIcon(code, { buffer: Buffer.from(await file.arrayBuffer()), mimetype: file.type })
+        } catch (e) {
+            throw new AppError('bad-request', (e as Error).message)
+        }
+        const version = await fileVersion(getVendorIconPath(code, iconFile))
+        return ok({ iconUrl: `/api/profiles/vendors/${code}/icon?v=${version}` })
+    })
+}
+
+export async function DELETE(_request: Request, ctx: Ctx) {
+    return withErrorHandling(async () => {
+        await deleteVendorIcon(await vendorCode(ctx))
         return ok({ deleted: true })
     })
 }

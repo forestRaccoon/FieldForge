@@ -1,0 +1,27 @@
+import type { Translations } from '../types'
+import type { ru } from '../ru'
+import { commonEn } from './common'
+import { errorsEn } from './errors'
+import { connectionEn } from './connection'
+import { projectEn } from './project'
+import { deviceEn } from './device'
+import { parameterEn } from './parameter'
+import { workspaceEn } from './workspace'
+import { setupEn } from './setup'
+import { tableEn } from './table'
+import { catalogEn } from './catalog'
+import { toolsEn } from './tools'
+
+export const en: Translations<typeof ru> = {
+    ...commonEn,
+    ...errorsEn,
+    ...connectionEn,
+    ...projectEn,
+    ...deviceEn,
+    ...parameterEn,
+    ...workspaceEn,
+    ...setupEn,
+    ...tableEn,
+    ...catalogEn,
+    ...toolsEn,
+}

@@ -1,0 +1,122 @@
+'use client'
+
+import { Activity, AlertTriangle, CircleDashed } from 'lucide-react'
+import type { ProjectDevice } from '@core/models'
+import type { DeviceLiveState } from '@core/runtime/types'
+import { cn } from '@lib/utils'
+import { describeError } from '@lib/i18n/errors'
+import { formatAgo } from '@lib/i18n/time'
+import type { Translate, TranslatePlural, TranslationKey } from '@/messages'
+
+/**
+ * Что показывает лампа:
+ *   серая — нет связи / ждём ответа; красная — связь была и пропала;
+ *   зелёная — на связи; зелёная с пульсом — работает (по status профиля).
+ */
+export type IndicatorKind =
+    | 'disconnected'
+    | 'disabled'
+    | 'noProfile'
+    | 'profileIssue'
+    | 'unknown'
+    | 'offline'
+    | 'online'
+    | 'running'
+
+export function getIndicator(
+    device: ProjectDevice,
+    live: DeviceLiveState | undefined,
+    connectionEnabled: boolean
+): IndicatorKind {
+    if (!device.enabled) return 'disabled'
+    const profileState = live?.profileState ?? (device.profileRef ? 'ok' : 'none')
+    if (profileState === 'none') return 'noProfile'
+    if (profileState !== 'ok') return 'profileIssue'
+    if (!connectionEnabled) return 'disconnected'
+    if (!live || live.link === 'unknown') return 'unknown'
+    if (live.link === 'offline') return 'offline'
+    return live.run === 'running' ? 'running' : 'online'
+}
+
+function labelKey(kind: IndicatorKind, live: DeviceLiveState | undefined): TranslationKey {
+    switch (kind) {
+        case 'running':
+            return 'device.state.running'
+        case 'online':
+            // Профиль умеет определять «работает» — значит, сейчас остановлен
+            return live?.hasStatus ? 'device.state.stopped' : 'device.state.online'
+        case 'offline':
+            return 'device.state.offline'
+        case 'unknown':
+            return 'device.state.unknown'
+        case 'disconnected':
+            return 'device.state.disconnected'
+        case 'disabled':
+            return 'device.state.disabled'
+        case 'noProfile':
+            return 'device.state.noProfile'
+        case 'profileIssue':
+            return live?.profileState === 'unsupported' ? 'device.state.profileUnsupported' : 'device.state.profileMissing'
+    }
+}
+
+/** Текст подсказки: состояние, последняя ошибка, время последнего ответа. */
+export function describeIndicator(
+    kind: IndicatorKind,
+    live: DeviceLiveState | undefined,
+    t: Translate,
+    tp: TranslatePlural,
+    now: number,
+    locale: string
+): string {
+    const lines = [t(labelKey(kind, live))]
+    if (live?.lastError && (kind === 'offline' || kind === 'unknown')) {
+        lines.push(t('device.lastError', { error: describeError(live.lastError, t) }))
+    }
+    if (kind !== 'noProfile' && kind !== 'profileIssue' && kind !== 'disabled') {
+        const ago = formatAgo(live?.lastSeenAt, now, t, tp, locale)
+        if (ago) lines.push(t('device.lastSeen', { time: ago }))
+    }
+    return lines.join('\n')
+}
+
+export function DeviceStatusLamp({ kind, title, className }: { kind: IndicatorKind; title?: string; className?: string }) {
+    const dot = 'h-2.5 w-2.5 rounded-full'
+    let content: React.ReactNode
+    switch (kind) {
+        case 'running':
+            content = <Activity className="h-3.5 w-3.5 animate-pulse text-status-online" />
+            break
+        case 'online':
+            content = <span className={cn(dot, 'bg-status-online')} />
+            break
+        case 'offline':
+            content = <span className={cn(dot, 'bg-status-error')} />
+            break
+        case 'unknown':
+            content = <span className={cn(dot, 'animate-pulse bg-status-unknown')} />
+            break
+        case 'disconnected':
+            content = <span className={cn(dot, 'bg-status-unknown/50')} />
+            break
+        case 'disabled':
+            content = <span className={cn(dot, 'border border-status-unknown')} />
+            break
+        case 'noProfile':
+            content = <CircleDashed className="h-3.5 w-3.5 text-status-unknown" />
+            break
+        case 'profileIssue':
+            content = <AlertTriangle className="h-3.5 w-3.5 text-status-warning" />
+            break
+    }
+    return (
+        <span
+            role="img"
+            aria-label={title}
+            title={title}
+            className={cn('inline-flex h-4 w-4 shrink-0 items-center justify-center', className)}
+        >
+            {content}
+        </span>
+    )
+}

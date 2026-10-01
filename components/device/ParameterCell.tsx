@@ -1,340 +1,374 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { Check, X } from 'lucide-react'
-import type { ProfileParameter } from '@core/models'
-import { useProjectStore } from '@lib/stores'
-import { useTranslation } from '@/messages'
+import { useRef, useState } from 'react'
+import { AlertCircle, Check, Lock, Save, Send, X } from 'lucide-react'
 import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@components/ui/select'
+    getEnumLabel,
+    isReadable,
+    isWritable,
+    type EnumParameter,
+    type ParameterValue,
+    type ProfileParameter,
+    type SectionName,
+} from '@core/models'
+import { formatForInput, formatValue, getNumericRange, getUnit, localize, parseInput, valuesEqual } from '@core/values'
+import { findDevice, useProjectStore } from '@lib/stores'
+import { describeError, describeValueIssue } from '@lib/i18n/errors'
 import { cn } from '@lib/utils'
-import { DigitsEditor } from './DigitsEditor'
+import { useTranslation, type Translate } from '@/messages'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@components/ui/select'
+import { DigitsDialog } from './DigitsDialog'
+import { useParameterContext } from './ParameterContext'
+import { resolveCell, type CellView } from './parameter-model'
 
-// =============================================================================
-// ТИПЫ
-// =============================================================================
+const SOURCE_STYLE: Record<CellView['source'], string> = {
+    edited: 'bg-status-warning/10 ring-1 ring-status-warning/50 font-medium',
+    read: '',
+    sent: 'text-primary',
+    stored: 'text-foreground/80',
+    default: 'italic text-muted-foreground',
+    error: 'text-destructive',
+    empty: 'text-muted-foreground',
+}
 
 interface ParameterCellProps {
-    deviceId: string
     parameter: ProfileParameter
-    readValue: number | undefined
-    editedValue: number | undefined
+    section: SectionName
+}
+
+export function ParameterCell({ parameter: p, section }: ParameterCellProps) {
+    const { t, locale } = useTranslation()
+    const { deviceId, connected, writing, write } = useParameterContext()
+
+    const edit = useProjectStore((s) => s.edits[deviceId]?.[p.key])
+    const live = useProjectStore((s) => s.values[deviceId]?.[p.key])
+    const sent = useProjectStore((s) => s.sent[deviceId]?.[p.key])
+    const error = useProjectStore((s) => s.valueErrors[deviceId]?.[p.key])
+    const stored = useProjectStore((s) => findDevice(s.project, deviceId)?.values[p.key])
+    const running = useProjectStore((s) => s.devices[deviceId]?.run === 'running')
+
+    const [digitsOpen, setDigitsOpen] = useState(false)
+
+    const view = resolveCell(p, { section, edit, live, sent, stored, error })
+    const editable = isWritable(p)
+    const commit = (value: ParameterValue) => useProjectStore.getState().commitEdit(deviceId, p, value)
+    const cancel = () => useProjectStore.getState().clearEdits(deviceId, [p.key])
+
+    const tooltip = buildTooltip(p, view, editable, running, t, locale)
+    const showDeviceValue =
+        view.source === 'edited' && view.deviceValue !== undefined && !valuesEqual(p, view.deviceValue, view.value)
+
+    let content: React.ReactNode
+    if (p.valueType === 'enum') {
+        content = <EnumEditor parameter={p} value={view.value} editable={editable} onCommit={commit} />
+    } else if (p.valueType === 'digits') {
+        content = (
+            <>
+                <button
+                    type="button"
+                    disabled={!editable}
+                    onClick={() => setDigitsOpen(true)}
+                    className="min-w-0 flex-1 truncate rounded px-1 text-left font-mono text-sm enabled:hover:bg-accent/50"
+                >
+                    <ValueText parameter={p} value={view.value} />
+                </button>
+                {editable && (
+                    <DigitsDialog
+                        open={digitsOpen}
+                        onOpenChange={setDigitsOpen}
+                        parameter={p}
+                        value={typeof view.value === 'number' ? view.value : undefined}
+                        onApply={commit}
+                    />
+                )}
+            </>
+        )
+    } else {
+        content = <InlineEditor parameter={p} value={view.value} editable={editable} onCommit={commit} />
+    }
+
+    return (
+        <div className="min-w-0">
+            <div
+                title={tooltip}
+                className={cn('group flex min-h-8 items-center gap-1 rounded px-1', SOURCE_STYLE[view.source])}
+            >
+                <SourceIcon view={view} />
+                {content}
+                {p.editMode === 'stop' && editable && running && (
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-status-warning" aria-label={t('cell.stopOnly')} />
+                )}
+                {view.source === 'edited' && (
+                    <>
+                        <button
+                            type="button"
+                            onClick={() => void write([p.key])}
+                            disabled={!connected || writing}
+                            title={t('cell.writeOne')}
+                            className="shrink-0 rounded p-0.5 text-status-online hover:bg-status-online/15 disabled:opacity-40"
+                        >
+                            <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={cancel}
+                            title={t('cell.cancelEdit')}
+                            className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                            <X className="h-3.5 w-3.5" />
+                        </button>
+                    </>
+                )}
+            </div>
+            {showDeviceValue && view.deviceValue !== undefined && (
+                <div className="truncate px-1 text-[11px] text-muted-foreground">
+                    {t('cell.onDevice', { value: formatWithUnit(p, view.deviceValue, locale, t) })}
+                </div>
+            )}
+        </div>
+    )
 }
 
 // =============================================================================
-// ФОРМАТИРОВАНИЕ
+// ОТОБРАЖЕНИЕ
 // =============================================================================
 
-function formatValue(value: number, parameter: ProfileParameter): string {
-    if (parameter.valueType === 'enum') {
-        const entry = parameter.values[String(value)]
-        return entry ? entry.ru : String(value)
-    }
-
-    if (parameter.valueType === 'digits') {
-        return String(value)
-    }
-
-    const scale = parameter.scale ?? 1
-    if (scale < 1) {
-        const decimals = Math.max(0, Math.ceil(-Math.log10(scale)))
-        return value.toFixed(decimals)
-    }
-    return String(value)
+function formatWithUnit(p: ProfileParameter, value: ParameterValue, locale: 'ru' | 'en', t: Translate): string {
+    const f = formatValue(p, value, locale)
+    const text = f.known ? f.text : t('cell.unknownEnum', { value: f.text })
+    const unit = getUnit(p, locale)
+    return unit ? `${text} ${unit}` : text
 }
 
-function getUnitText(parameter: ProfileParameter): string | null {
-    if (parameter.valueType === 'numeric' && parameter.unit) {
-        return parameter.unit.ru
+function ValueText({ parameter, value }: { parameter: ProfileParameter; value: ParameterValue | undefined }) {
+    const { t, locale } = useTranslation()
+    if (value === undefined) return <span>{t('common.none')}</span>
+    const f = formatValue(parameter, value, locale)
+    const unit = getUnit(parameter, locale)
+    return (
+        <>
+            <span className={cn(!f.known && 'text-status-warning')}>
+                {f.known ? f.text : t('cell.unknownEnum', { value: f.text })}
+            </span>
+            {unit && <span className="ml-1 text-xs text-muted-foreground">{unit}</span>}
+        </>
+    )
+}
+
+function SourceIcon({ view }: { view: CellView }) {
+    const cls = 'h-3 w-3 shrink-0'
+    if (view.source === 'stored') return <Save className={cn(cls, 'text-muted-foreground')} />
+    if (view.source === 'sent') return <Send className={cn(cls, 'text-primary')} />
+    if (view.source === 'error' || (view.source === 'read' && view.error)) {
+        return <AlertCircle className={cn(cls, 'text-status-warning')} />
     }
     return null
 }
 
+function buildTooltip(
+    p: ProfileParameter,
+    view: CellView,
+    editable: boolean,
+    running: boolean,
+    t: Translate,
+    locale: 'ru' | 'en'
+): string {
+    const lines: string[] = []
+    const time = (iso: string) => new Date(iso).toLocaleTimeString(locale)
+
+    switch (view.source) {
+        case 'edited':
+            lines.push(t('cell.edited'))
+            break
+        case 'read':
+            if (view.live) lines.push(t('cell.readAt', { time: time(view.live.at) }))
+            if (view.error) lines.push(t('cell.stale', { error: describeError(view.error, t) }))
+            break
+        case 'sent':
+            lines.push(t('cell.sent', { time: '' }).trim())
+            break
+        case 'stored':
+            lines.push(t('cell.stored'))
+            break
+        case 'default':
+            lines.push(t('cell.default'))
+            break
+        case 'error':
+            if (view.error) lines.push(t('cell.error', { error: describeError(view.error, t) }))
+            break
+        case 'empty':
+            lines.push(isReadable(p) ? t('cell.empty') : t('cell.writeOnly'))
+            break
+    }
+
+    if (!editable) lines.push(t('cell.readOnly'))
+    if (p.editMode === 'stop' && editable) lines.push(running ? `🔒 ${t('cell.stopOnly')}` : t('cell.stopOnly'))
+
+    if (p.valueType === 'numeric') {
+        const range = getNumericRange(p)
+        const finite = (n: number) => Number.isFinite(n) && Math.abs(n) < 1e15
+        if (finite(range.min) && finite(range.max)) {
+            lines.push(
+                t('cell.range', {
+                    min: formatValue(p, range.min, locale).text,
+                    max: formatValue(p, range.max, locale).text,
+                })
+            )
+        }
+        if (p.type.kind === 'int' && (p.scale ?? 1) !== 1) lines.push(t('cell.step', { step: p.scale ?? 1 }))
+    }
+    return lines.join('\n')
+}
+
 // =============================================================================
-// КОМПОНЕНТ
+// РЕДАКТОР СПИСКА
 // =============================================================================
 
-export function ParameterCell({
-                                  deviceId,
-                                  parameter,
-                                  readValue,
-                                  editedValue,
-                              }: ParameterCellProps) {
+interface EnumEditorProps {
+    parameter: EnumParameter
+    value: ParameterValue | undefined
+    editable: boolean
+    onCommit: (value: ParameterValue) => void
+}
+
+function EnumEditor({ parameter, value, editable, onCommit }: EnumEditorProps) {
+    const { t, locale } = useTranslation()
+
+    if (!editable) {
+        return (
+            <span className="min-w-0 flex-1 truncate px-1 text-sm">
+                <ValueText parameter={parameter} value={value} />
+            </span>
+        )
+    }
+
+    const current = value === undefined ? '' : String(value)
+    const known = typeof value === 'number' && getEnumLabel(parameter, value) !== undefined
+    const options = Object.entries(parameter.values).sort((a, b) => Number(a[0]) - Number(b[0]))
+
+    return (
+        <Select value={current} onValueChange={(v) => onCommit(Number(v))}>
+            <SelectTrigger className="h-7 min-w-0 flex-1 border-none bg-transparent px-1 text-sm shadow-none hover:bg-accent/50 focus:ring-0">
+                <SelectValue placeholder={t('common.none')} />
+            </SelectTrigger>
+            <SelectContent>
+                {value !== undefined && !known && (
+                    <SelectItem value={current}>{t('cell.unknownEnum', { value: current })}</SelectItem>
+                )}
+                {options.map(([code, label]) => (
+                    <SelectItem key={code} value={code}>
+                        {localize(label, locale)}
+                    </SelectItem>
+                ))}
+            </SelectContent>
+        </Select>
+    )
+}
+
+// =============================================================================
+// РЕДАКТОР В ЯЧЕЙКЕ (числа, текст, байты)
+// =============================================================================
+
+interface InlineEditorProps {
+    parameter: ProfileParameter
+    value: ParameterValue | undefined
+    editable: boolean
+    onCommit: (value: ParameterValue) => void
+}
+
+function InlineEditor({ parameter, value, editable, onCommit }: InlineEditorProps) {
     const { t } = useTranslation()
-    const setEditedValue = useProjectStore((s) => s.setEditedValue)
-    const clearEditedValue = useProjectStore((s) => s.clearEditedValue)
-
-    const isReadOnly = parameter.access === 'r'
-    const hasEdited = editedValue !== undefined
-    const hasRead = readValue !== undefined
-
-    const displayValue = hasEdited
-        ? editedValue
-        : hasRead
-            ? readValue
-            : parameter.default
-
-    const state: 'edited' | 'read' | 'default' = hasEdited
-        ? 'edited'
-        : hasRead
-            ? 'read'
-            : 'default'
-
     const [editing, setEditing] = useState(false)
     const [draft, setDraft] = useState('')
-    const [validationError, setValidationError] = useState<string | null>(null)
-    const [digitsEditorOpen, setDigitsEditorOpen] = useState(false)
-    const inputRef = useRef<HTMLInputElement>(null)
+    const [issue, setIssue] = useState<string | null>(null)
+    // После Enter/Esc браузер присылает blur — повторно не обрабатываем
+    const finished = useRef(false)
 
-    useEffect(() => {
-        if (editing && inputRef.current) {
-            inputRef.current.focus()
-            inputRef.current.select()
-        }
-    }, [editing])
-
-    // ===========================================================================
-    // ENUM
-    // ===========================================================================
-
-    if (parameter.valueType === 'enum') {
-        const isEnumReadOnly = isReadOnly
-        const currentValue = String(displayValue)
-
-        return (
-            <div
-                className={cn(
-                    'flex items-center justify-between gap-2',
-                    state === 'edited' && 'bg-status-warning/10 rounded'
-                )}
-            >
-                <Select
-                    value={currentValue}
-                    disabled={isEnumReadOnly}
-                    onValueChange={(v) => {
-                        const parsed = parseInt(v, 10)
-                        if (
-                            parsed === readValue ||
-                            (readValue === undefined && parsed === parameter.default)
-                        ) {
-                            clearEditedValue(deviceId, parameter.key)
-                        } else {
-                            setEditedValue(deviceId, parameter.key, parsed)
-                        }
-                    }}
-                >
-                    <SelectTrigger className="h-7 text-xs border-none bg-transparent hover:bg-accent/50 focus:ring-0 px-2">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {Object.entries(parameter.values).map(([code, label]) => (
-                            <SelectItem key={code} value={code}>
-                                {label.ru}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-
-                {state === 'edited' && (
-                    <button
-                        type="button"
-                        onClick={() => clearEditedValue(deviceId, parameter.key)}
-                        className="text-xs text-muted-foreground hover:text-foreground shrink-0 px-1"
-                        title={t('parameter.cancelEdit')}
-                    >
-                        <X className="h-3 w-3" />
-                    </button>
-                )}
-            </div>
-        )
-    }
-
-    // ===========================================================================
-    // DIGITS
-    // ===========================================================================
-
-    if (parameter.valueType === 'digits') {
-        return (
-            <>
-                <div
-                    className={cn(
-                        'group flex items-center justify-between gap-2 px-2 py-1 rounded',
-                        !isReadOnly && 'cursor-pointer hover:bg-accent/50',
-                        state === 'edited' && 'bg-status-warning/10 font-medium',
-                        state === 'default' && 'text-muted-foreground italic'
-                    )}
-                    onClick={() => !isReadOnly && setDigitsEditorOpen(true)}
-                >
-          <span className="font-mono text-sm truncate">
-            {String(displayValue)}
-          </span>
-
-                    {state === 'edited' && (
-                        <button
-                            type="button"
-                            onClick={(e) => {
-                                e.stopPropagation()
-                                clearEditedValue(deviceId, parameter.key)
-                            }}
-                            className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground shrink-0"
-                            title={t('parameter.cancelEdit')}
-                        >
-                            <X className="h-3 w-3" />
-                        </button>
-                    )}
-                </div>
-
-                <DigitsEditor
-                    open={digitsEditorOpen}
-                    onOpenChange={setDigitsEditorOpen}
-                    deviceId={deviceId}
-                    parameter={parameter}
-                    currentValue={displayValue}
-                />
-            </>
-        )
-    }
-
-    // ===========================================================================
-    // NUMERIC (число)
-    // ===========================================================================
-
-    function startEdit() {
-        if (isReadOnly) return
-        setDraft(String(displayValue))
-        setValidationError(null)
+    function start() {
+        if (!editable) return
+        finished.current = false
+        setDraft(value === undefined ? '' : formatForInput(parameter, value))
+        setIssue(null)
         setEditing(true)
     }
 
-    function commit() {
-        const parsed = parseFloat(draft.replace(',', '.'))
-        if (isNaN(parsed)) {
-            setEditing(false)
-            setValidationError(null)
-            return
-        }
+    function close() {
+        finished.current = true
+        setEditing(false)
+        setIssue(null)
+    }
 
-        // Валидация min/max
-        if (parameter.valueType === 'numeric') {
-            if (parsed < parameter.min) {
-                setValidationError(t('parameter.min', { value: parameter.min }))
-                return
-            }
-            if (parsed > parameter.max) {
-                setValidationError(t('parameter.max', { value: parameter.max }))
-                return
-            }
-        }
-
-        if (parsed === readValue) {
-            clearEditedValue(deviceId, parameter.key)
+    /** strict: при ошибке оставить поле открытым (Enter); иначе — закрыть без изменений (blur). */
+    function apply(strict: boolean) {
+        if (finished.current) return
+        const result = parseInput(parameter, draft)
+        if (result.ok) {
+            onCommit(result.value)
+            close()
+        } else if (strict) {
+            setIssue(describeValueIssue(result.issue, t))
         } else {
-            setEditedValue(deviceId, parameter.key, parsed)
-        }
-
-        setEditing(false)
-        setValidationError(null)
-    }
-
-    function cancel() {
-        setEditing(false)
-        setValidationError(null)
-    }
-
-    function handleKeyDown(e: React.KeyboardEvent) {
-        if (e.key === 'Enter') {
-            e.preventDefault()
-            commit()
-        } else if (e.key === 'Escape') {
-            e.preventDefault()
-            cancel()
+            close()
         }
     }
 
-    if (editing) {
+    if (!editing) {
         return (
-            <div className="relative">
-                <div className="flex items-center gap-1">
-                    <input
-                        ref={inputRef}
-                        value={draft}
-                        onChange={(e) => {
-                            setDraft(e.target.value)
-                            setValidationError(null)
-                        }}
-                        onKeyDown={handleKeyDown}
-                        className={cn(
-                            'flex-1 w-full px-2 py-1 text-sm font-mono bg-background border rounded',
-                            validationError ? 'border-destructive' : 'border-ring'
-                        )}
-                    />
-                    <button
-                        type="button"
-                        onClick={commit}
-                        className="text-status-online hover:bg-status-online/10 rounded p-0.5"
-                        title={t('parameter.apply')}
-                    >
-                        <Check className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={cancel}
-                        className="text-muted-foreground hover:bg-accent rounded p-0.5"
-                        title={t('parameter.cancel')}
-                    >
-                        <X className="h-3.5 w-3.5" />
-                    </button>
-                </div>
-                {validationError && (
-                    <div className="absolute left-0 right-0 top-full mt-1 text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-2 py-1 z-10">
-                        {validationError}
-                    </div>
+            <button
+                type="button"
+                onClick={start}
+                disabled={!editable}
+                className={cn(
+                    'min-w-0 flex-1 truncate rounded px-1 text-left text-sm',
+                    parameter.valueType !== 'text' && 'font-mono',
+                    editable && 'cursor-text hover:bg-accent/50'
                 )}
-            </div>
+            >
+                <ValueText parameter={parameter} value={value} />
+            </button>
         )
     }
 
-    const unit = getUnitText(parameter)
+    const placeholder =
+        parameter.valueType === 'text'
+            ? t('cell.textPlaceholder')
+            : parameter.valueType === 'bytes'
+                ? t('cell.hexPlaceholder')
+                : undefined
 
     return (
-        <div
-            className={cn(
-                'group flex items-center justify-between gap-2 px-2 py-1 rounded',
-                !isReadOnly && 'cursor-text hover:bg-accent/50',
-                state === 'edited' && 'bg-status-warning/10 font-medium',
-                state === 'default' && 'text-muted-foreground italic'
-            )}
-            onClick={startEdit}
-            title={
-                state === 'default'
-                    ? t('parameter.default')
-                    : undefined
-            }
-        >
-      <span className="font-mono text-sm truncate">
-        {formatValue(displayValue, parameter)}
-          {unit && (
-              <span className="text-muted-foreground ml-1 text-xs">{unit}</span>
-          )}
-      </span>
-
-            {state === 'edited' && (
-                <button
-                    type="button"
-                    onClick={(e) => {
-                        e.stopPropagation()
-                        clearEditedValue(deviceId, parameter.key)
-                    }}
-                    className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground shrink-0"
-                    title={t('parameter.cancelEdit')}
-                >
-                    <X className="h-3 w-3" />
-                </button>
+        <div className="relative min-w-0 flex-1">
+            <input
+                autoFocus
+                value={draft}
+                placeholder={placeholder}
+                inputMode={parameter.valueType === 'numeric' ? 'decimal' : undefined}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => {
+                    setDraft(e.target.value)
+                    setIssue(null)
+                }}
+                onBlur={() => apply(false)}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault()
+                        apply(true)
+                    } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        close()
+                    }
+                }}
+                title={t('cell.enter')}
+                className={cn(
+                    'h-7 w-full rounded border bg-background px-1.5 text-sm outline-none',
+                    parameter.valueType !== 'text' && 'font-mono',
+                    issue ? 'border-destructive' : 'border-ring'
+                )}
+            />
+            {issue && (
+                <div className="absolute left-0 right-0 top-full z-20 mt-1 rounded border border-destructive/40 bg-background px-2 py-1 text-xs text-destructive shadow">
+                    {issue}
+                </div>
             )}
         </div>
     )

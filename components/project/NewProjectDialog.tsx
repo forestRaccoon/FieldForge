@@ -1,321 +1,200 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertCircle, ChevronRight, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, ApiClientError } from '@lib/api'
+import { PROTOCOL_INFO } from '@core/models'
+import { api, toClientError } from '@lib/api'
+import { useErrorToast, useSystemResources } from '@lib/hooks'
+import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Input } from '@components/ui/input'
-import { Label } from '@components/ui/label'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
+import { FormField } from '@components/setup/FormField'
+import { LinkFields } from '@components/setup/LinkFields'
+import { ProtocolPicker } from '@components/setup/ProtocolPicker'
+import { SettingsFields } from '@components/setup/SettingsFields'
 import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@components/ui/dialog'
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@components/ui/select'
-import { cn } from '@lib/utils'
-import { sortInterfaces, formatInterfaceLabel } from '@lib/utils/interfaces'
-import type { NetworkInterfaceInfo } from '@core/system'
-
-// =============================================================================
-// ТИПЫ
-// =============================================================================
+    PROTOCOL_SETTINGS,
+    autoFillLink,
+    buildEnvironmentInput,
+    changeKind,
+    createDraft,
+    getUnplacedErrors,
+    validateDraft,
+    type EnvironmentDraft,
+} from '@components/setup/environment-form'
 
 interface NewProjectDialogProps {
     open: boolean
     onOpenChange: (open: boolean) => void
-    onCreated: (fileName: string) => void
+    onCreated: (projectId: string) => void
 }
 
-interface ComPortInfo {
-    path: string
-    manufacturer?: string
-}
-
-type EnvironmentType = 'rtu' | 'tcp'
-
-// =============================================================================
-// КОМПОНЕНТ
-// =============================================================================
-
-export function NewProjectDialog({
-                                     open,
-                                     onOpenChange,
-                                     onCreated,
-                                 }: NewProjectDialogProps) {
+export function NewProjectDialog({ open, onOpenChange, onCreated }: NewProjectDialogProps) {
     const { t } = useTranslation()
+    const showError = useErrorToast()
+    const resources = useSystemResources(open)
 
     const [name, setName] = useState('')
-    const [envType, setEnvType] = useState<EnvironmentType>('rtu')
+    const [nameError, setNameError] = useState<string | null>(null)
+    const [draft, setDraft] = useState<EnvironmentDraft>(() => createDraft('modbus-rtu'))
+    const [advanced, setAdvanced] = useState(false)
+    const [submitted, setSubmitted] = useState(false)
     const [busy, setBusy] = useState(false)
 
-    // RTU
-    const [ports, setPorts] = useState<ComPortInfo[]>([])
-    const [selectedPort, setSelectedPort] = useState('')
-    const [baudRate, setBaudRate] = useState(9600)
-
-    // TCP
-    const [interfaces, setInterfaces] = useState<NetworkInterfaceInfo[]>([])
-    const [selectedInterface, setSelectedInterface] = useState('')
-
-    // ===========================================================================
-    // ОТКРЫТИЕ/ЗАКРЫТИЕ ДИАЛОГА
-    // ===========================================================================
-
-    function handleOpenChange(nextOpen: boolean) {
-        if (nextOpen) {
-            // Сброс формы при открытии
-            setName('')
-            setEnvType('rtu')
-            setSelectedPort('')
-            setSelectedInterface('')
-        }
-        onOpenChange(nextOpen)
-    }
-
-    // ===========================================================================
-    // ЗАГРУЗКА СПИСКОВ
-    // ===========================================================================
-
+    // Форма очищается при каждом открытии
+    const wasOpen = useRef(false)
     useEffect(() => {
-        if (!open) return
+        if (open && !wasOpen.current) {
+            setName('')
+            setNameError(null)
+            setDraft(createDraft('modbus-rtu'))
+            setAdvanced(false)
+            setSubmitted(false)
+        }
+        wasOpen.current = open
+    }, [open])
 
-        void (async () => {
-            try {
-                const [portsData, interfacesData] = await Promise.all([
-                    api.get<ComPortInfo[]>('/api/system/ports'),
-                    api.get<NetworkInterfaceInfo[]>('/api/system/interfaces'),
-                ])
+    // Первый порт или интерфейс подставляется сам
+    useEffect(() => {
+        setDraft((d) => autoFillLink(d, resources.ports, resources.interfaces))
+    }, [resources.ports, resources.interfaces, draft.kind])
 
-                setPorts(portsData)
-                setInterfaces(interfacesData)
-
-                if (portsData.length > 0) setSelectedPort(portsData[0].path)
-
-                // Автовыбор первого НЕ-APIPA интерфейса
-                const sortedIfaces = sortInterfaces(interfacesData)
-                const firstUsable = sortedIfaces.find((i) => !i.isApipa)
-                if (firstUsable) setSelectedInterface(firstUsable.name)
-            } catch {
-                toast.error(t('newProject.loadInterfacesError'))
-            }
-        })()
-    }, [open, t])
-
-    // ===========================================================================
-    // СОЗДАНИЕ
-    // ===========================================================================
+    const errors = useMemo(() => validateDraft(draft, t), [draft, t])
+    const shown = submitted ? errors : {}
+    const unplaced = submitted ? getUnplacedErrors(errors, draft.kind) : []
+    const availability = resources.protocols.find((p) => p.kind === draft.kind)
+    const unavailable = availability ? !availability.available : false
 
     async function handleCreate() {
-        if (!name.trim()) {
-            toast.error(t('newProject.nameRequired'))
+        setSubmitted(true)
+        const trimmed = name.trim()
+        if (!trimmed) {
+            setNameError(t('setup.error.required'))
+            return
+        }
+        if (Object.keys(errors).length > 0 || unavailable) {
+            if (!advanced && Object.keys(errors).some((k) => k.startsWith('protocol'))) setAdvanced(true)
             return
         }
 
         setBusy(true)
         try {
-            const environment =
-                envType === 'rtu'
-                    ? {
-                        type: 'rtu' as const,
-                        rtu: {
-                            port: selectedPort,
-                            baudRate,
-                            dataBits: 8,
-                            parity: 'none',
-                            stopBits: 1,
-                            timeout: 1000,
-                            retries: 2,
-                            interFrameDelay: 0,
-                        },
-                    }
-                    : {
-                        type: 'tcp' as const,
-                        tcp: {
-                            network:
-                                interfaces.find((i) => i.name === selectedInterface)?.cidr ??
-                                '',
-                            interfaceName: selectedInterface,
-                            port: 502,
-                            unitId: 1,
-                            timeout: 1000,
-                            concurrency: 50,
-                        },
-                    }
-
-            const result = await api.post<{ fileName: string }>('/api/projects', {
-                name: name.trim(),
-                environment,
-                saveImmediately: true,
+            const result = await api.post<{ projectId: string; fileName: string }>('/api/projects', {
+                name: trimmed,
+                environment: buildEnvironmentInput(draft),
             })
-
-            toast.success(t('project.created', { name: name.trim() }))
-            onCreated(result.fileName)
+            toast.success(t('setup.created', { name: trimmed }))
+            onCreated(result.projectId)
         } catch (e) {
-            const message =
-                e instanceof ApiClientError ? e.message : t('newProject.createError')
-            toast.error(message)
+            if (toClientError(e).code === 'project-exists') setNameError(t('error.code.project-exists'))
+            else showError(e)
         } finally {
             setBusy(false)
         }
     }
 
-    // ===========================================================================
-    // РЕНДЕР
-    // ===========================================================================
-
     return (
-        <Dialog open={open} onOpenChange={handleOpenChange}>
-            <DialogContent className="sm:max-w-md">
+        <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
+            <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden sm:max-w-xl">
                 <DialogHeader>
-                    <DialogTitle>{t('newProject.title')}</DialogTitle>
-                    <DialogDescription>{t('newProject.description')}</DialogDescription>
+                    <DialogTitle>{t('setup.newProject')}</DialogTitle>
+                    <DialogDescription>{t('setup.newProject.text')}</DialogDescription>
                 </DialogHeader>
 
-                <div className="space-y-4 py-2">
-                    {/* Имя */}
-                    <div className="space-y-2">
-                        <Label htmlFor="project-name">{t('project.name')}</Label>
+                <form
+                    id="new-project-form"
+                    className="-mx-6 flex-1 space-y-5 overflow-y-auto px-6 py-1"
+                    onSubmit={(e) => {
+                        e.preventDefault()
+                        void handleCreate()
+                    }}
+                >
+                    <FormField label={t('setup.name')} htmlFor="project-name" error={nameError ?? undefined}>
                         <Input
                             id="project-name"
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            placeholder={t('newProject.namePlaceholder')}
                             autoFocus
+                            value={name}
+                            maxLength={200}
+                            placeholder={t('setup.namePlaceholder')}
+                            onChange={(e) => {
+                                setName(e.target.value)
+                                setNameError(null)
+                            }}
+                            className={cn(nameError && 'border-destructive')}
+                        />
+                    </FormField>
+
+                    <FormField
+                        label={t('setup.protocol')}
+                        error={unavailable ? t('setup.protocol.unavailable', { protocol: PROTOCOL_INFO[draft.kind].label }) : undefined}
+                    >
+                        <ProtocolPicker
+                            value={draft.kind}
+                            protocols={resources.protocols}
+                            onChange={(kind) => setDraft((d) => changeKind(d, kind))}
+                        />
+                    </FormField>
+
+                    <div className="space-y-4 rounded-md border p-4">
+                        <div className="text-sm font-medium">{t('setup.connection')}</div>
+                        <LinkFields
+                            kind={draft.kind}
+                            link={draft.link}
+                            errors={shown}
+                            resources={resources}
+                            onChange={(link) => setDraft((d) => ({ ...d, link }))}
                         />
                     </div>
 
-                    {/* Тип окружения */}
-                    <div className="space-y-2">
-                        <Label>{t('newProject.connectionType')}</Label>
-                        <Select
-                            value={envType}
-                            onValueChange={(v) => setEnvType(v as EnvironmentType)}
+                    <div>
+                        <button
+                            type="button"
+                            onClick={() => setAdvanced((a) => !a)}
+                            className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
                         >
-                            <SelectTrigger>
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="rtu">
-                                    {t('newProject.connectionType.rtu')}
-                                </SelectItem>
-                                <SelectItem value="tcp">
-                                    {t('newProject.connectionType.tcp')}
-                                </SelectItem>
-                            </SelectContent>
-                        </Select>
+                            <ChevronRight className={cn('h-4 w-4 transition-transform', advanced && 'rotate-90')} />
+                            {t('setup.advanced')}
+                        </button>
+                        {advanced && (
+                            <div className="mt-3">
+                                <SettingsFields
+                                    specs={PROTOCOL_SETTINGS[draft.kind]}
+                                    values={draft.protocol}
+                                    prefix="protocol"
+                                    errors={shown}
+                                    onChange={(key, value) =>
+                                        setDraft((d) => ({ ...d, protocol: { ...d.protocol, [key]: value } }))
+                                    }
+                                />
+                            </div>
+                        )}
                     </div>
 
-                    {/* RTU */}
-                    {envType === 'rtu' && (
-                        <>
-                            <div className="space-y-2">
-                                <Label>{t('newProject.comPort')}</Label>
-                                {ports.length === 0 ? (
-                                    <p className="text-sm text-muted-foreground">
-                                        {t('newProject.noComPorts')}
-                                    </p>
-                                ) : (
-                                    <Select value={selectedPort} onValueChange={setSelectedPort}>
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {ports.map((port) => (
-                                                <SelectItem key={port.path} value={port.path}>
-                                                    {port.path}
-                                                    {port.manufacturer ? ` — ${port.manufacturer}` : ''}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                )}
+                    {unplaced.length > 0 && (
+                        <div className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs">
+                            <AlertCircle className="h-4 w-4 shrink-0 text-destructive" />
+                            <div>
+                                <div className="font-medium">{t('setup.fixErrors')}</div>
+                                {unplaced.map((m) => (
+                                    <div key={m} className="font-mono">
+                                        {m}
+                                    </div>
+                                ))}
                             </div>
-
-                            <div className="space-y-2">
-                                <Label>{t('newProject.baudRate')}</Label>
-                                <Select
-                                    value={String(baudRate)}
-                                    onValueChange={(v) => setBaudRate(Number(v))}
-                                >
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {[1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map(
-                                            (rate) => (
-                                                <SelectItem key={rate} value={String(rate)}>
-                                                    {t('newProject.baudRate.unit', { rate })}
-                                                </SelectItem>
-                                            )
-                                        )}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                        </>
-                    )}
-
-                    {/* TCP */}
-                    {envType === 'tcp' && (
-                        <div className="space-y-2">
-                            <Label>{t('newProject.networkInterface')}</Label>
-                            {interfaces.length === 0 ? (
-                                <p className="text-sm text-muted-foreground">
-                                    {t('newProject.noInterfaces')}
-                                </p>
-                            ) : (
-                                <Select
-                                    value={selectedInterface}
-                                    onValueChange={setSelectedInterface}
-                                >
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {sortInterfaces(interfaces).map((iface) => (
-                                            <SelectItem
-                                                key={iface.name}
-                                                value={iface.name}
-                                                disabled={iface.isApipa}
-                                                className={cn(
-                                                    iface.isApipa && 'text-muted-foreground opacity-60',
-                                                    iface.isVirtual &&
-                                                    !iface.isApipa &&
-                                                    'text-muted-foreground'
-                                                )}
-                                            >
-                                                {formatInterfaceLabel(iface, t)}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            )}
                         </div>
                     )}
-                </div>
+                </form>
 
                 <DialogFooter>
-                    <Button
-                        variant="outline"
-                        onClick={() => handleOpenChange(false)}
-                        disabled={busy}
-                    >
+                    <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
                         {t('common.cancel')}
                     </Button>
-                    <Button
-                        onClick={() => void handleCreate()}
-                        disabled={busy || !name.trim()}
-                    >
-                        {busy ? t('newProject.creating') : t('newProject.create')}
+                    <Button type="submit" form="new-project-form" disabled={busy || unavailable}>
+                        {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                        {busy ? t('setup.creating') : t('setup.create')}
                     </Button>
                 </DialogFooter>
             </DialogContent>

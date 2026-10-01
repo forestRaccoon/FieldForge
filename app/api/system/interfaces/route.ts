@@ -1,10 +1,8 @@
-import { NextResponse } from 'next/server'
-import { listNetworkInterfaces } from '@core/system'
+import { listNetworkInterfaces } from '@core/system/listNetworkInterfaces'
 import { ok, withErrorHandling } from '@/app/api/_lib/respond'
 
-export async function GET(): Promise<NextResponse> {
-    return withErrorHandling(async () => {
-        const interfaces = listNetworkInterfaces()
-        return ok(interfaces)
-    })
+export const dynamic = 'force-dynamic'
+
+export async function GET() {
+    return withErrorHandling(async () => ok(listNetworkInterfaces()))
 }

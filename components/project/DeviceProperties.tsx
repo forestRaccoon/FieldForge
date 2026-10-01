@@ -1,277 +1,262 @@
 'use client'
 
-import { useState } from 'react'
-import { Loader2, ScanSearch } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Binary, Loader2, PackageSearch, ScanSearch, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { Profile } from '@core/models'
-import { api, ApiClientError, encodeProfileKey } from '@lib/api'
-import { useProjectStore } from '@lib/stores'
+import {
+    getDeviceByteOrder,
+    getEnvironmentFamily,
+    isByteOrderOverridden,
+    type DeviceAddress,
+    type ProjectDevice,
+} from '@core/models'
+import type { DevicePatch } from '@core/runtime/types'
+import { runtimeApi } from '@lib/api'
+import { confirmAction, useDevice, useDeviceProfile, useEnvironment, useProjectStore } from '@lib/stores'
+import { useDeviceActions, useErrorToast, useNow } from '@lib/hooks'
 import { useTranslation } from '@/messages'
-import { useErrorMessage } from '@lib/hooks'
 import { Button } from '@components/ui/button'
 import { Input } from '@components/ui/input'
 import { Label } from '@components/ui/label'
-import { AssignProfileDialog } from '@components/device/AssignProfileDialog'
-import { ByteOrderDialog } from './ByteOrderDialog'
+import { AddressEditor } from '@components/setup/AddressEditor'
+import { AssignProfileDialog } from './AssignProfileDialog'
+import { ByteOrderDialog, formatByteOrder } from './ByteOrderDialog'
+import { DeviceStatusLamp, describeIndicator, getIndicator } from './DeviceStatusLamp'
 
-// =============================================================================
-// ТИПЫ
-// =============================================================================
+const NO_DEVICES: ProjectDevice[] = []
 
-interface IdentifyResponse {
-    method: 'deviceId' | 'fingerprint' | 'none'
-    profileKey: string | null
-    deviceIdData: {
-        vendorName?: string
-        productName?: string
-        productCode?: string
-        majorMinorRevision?: string
-    } | null
-}
+export function DeviceProperties({ deviceId }: { deviceId: string }) {
+    const { t, tp, locale } = useTranslation()
+    const showError = useErrorToast()
+    const device = useDevice(deviceId)
+    const profile = useDeviceProfile(deviceId)
+    const env = useEnvironment()
+    const devices = useProjectStore((s) => s.project?.devices ?? NO_DEVICES)
+    const live = useProjectStore((s) => s.devices[deviceId])
+    const connected = useProjectStore((s) => s.connection?.enabled ?? false)
+    const { identify, identifying } = useDeviceActions(deviceId)
+    const now = useNow(5000)
 
-// =============================================================================
-// КОМПОНЕНТ
-// =============================================================================
+    const [name, setName] = useState(device?.name ?? '')
+    const [notes, setNotes] = useState(device?.notes ?? '')
+    const [assignOpen, setAssignOpen] = useState(false)
+    const [candidates, setCandidates] = useState<string[] | undefined>(undefined)
+    const [byteOrderOpen, setByteOrderOpen] = useState(false)
 
-export function DeviceProperties() {
-    const { t } = useTranslation()
-    const translateError = useErrorMessage()
-    const project = useProjectStore((s) => s.project)
-    const selectedId = useProjectStore((s) => s.selectedDeviceId)
-    const updateDevice = useProjectStore((s) => s.updateDevice)
-    const profiles = useProjectStore((s) => s.profiles)
-    const removeDevice = useProjectStore((s) => s.removeDevice)
-    const selectDevice = useProjectStore((s) => s.selectDevice)
-    const fileName = useProjectStore((s) => s.fileName)
+    useEffect(() => setName(device?.name ?? ''), [device?.name])
+    useEffect(() => setNotes(device?.notes ?? ''), [device?.notes])
 
-    const [assignDialogOpen, setAssignDialogOpen] = useState(false)
-    const [byteOrderDialogOpen, setByteOrderDialogOpen] = useState(false)
-    const [identifying, setIdentifying] = useState(false)
+    if (!device || !env) return null
 
-    const device = project?.devices.find((d) => d.id === selectedId)
-    if (!device) return null
-
-    const profile =
-        device.status === 'identified' ? profiles[device.profileRef] : null
-    const isUnknown = device.status === 'unknown'
-
-    // ===========================================================================
-    // ДЕЙСТВИЯ
-    // ===========================================================================
-
-    function handleNameChange(name: string) {
-        updateDevice(device!.id, { name })
-    }
-
-    function handleEnabledChange(enabled: boolean) {
-        updateDevice(device!.id, { enabled })
-    }
-
-    function handleDelete() {
-        if (!confirm(t('device.delete.confirm', { name: device!.name }))) return
-        removeDevice(device!.id)
-        selectDevice(null)
-    }
-
-    async function handleIdentify() {
-        if (!fileName || !device) return
-        setIdentifying(true)
+    async function patch(p: DevicePatch): Promise<boolean> {
         try {
-            const result = await api.post<IdentifyResponse>(
-                `/api/projects/${encodeURIComponent(fileName)}/devices/${device.id}/identify`,
-                { device }
-            )
-
-            if (result.method === 'none' || !result.profileKey) {
-                const hint = result.deviceIdData?.vendorName
-                    ? ` (${result.deviceIdData.vendorName}${
-                        result.deviceIdData.productName
-                            ? ` / ${result.deviceIdData.productName}`
-                            : ''
-                    })`
-                    : ''
-                toast.warning(t('device.identifyFailed') + hint)
-                return
-            }
-
-            // Профиль найден — загружаем его полное содержимое и назначаем
-            const profile = await api.get<Profile>(
-                `/api/profiles/${encodeProfileKey(result.profileKey)}`
-            )
-
-            updateDevice(device.id, {
-                status: 'identified',
-                profileRef: result.profileKey,
-                byteOrder: profile.defaults.byteOrder,
-            } as never)
-
-            toast.success(
-                t('device.identified', {
-                    name: `${profile.vendor} ${profile.model}`,
-                })
-            )
+            const { project } = await runtimeApi.patchDevice(deviceId, p)
+            useProjectStore.getState().applyProject(project)
+            return true
         } catch (e) {
-            toast.error(translateError(e))
-        } finally {
-            setIdentifying(false)
+            showError(e)
+            return false
         }
     }
 
-    // ===========================================================================
-    // РЕНДЕР
-    // ===========================================================================
+    function commitName() {
+        const trimmed = name.trim()
+        if (!trimmed) setName(device!.name)
+        else if (trimmed !== device!.name) void patch({ name: trimmed })
+    }
+
+    function commitNotes() {
+        if (notes !== device!.notes) void patch({ notes })
+    }
+
+    async function saveAddress(address: DeviceAddress): Promise<boolean> {
+        const ok = await patch({ address })
+        if (ok) toast.success(t('props.addressSaved'))
+        return ok
+    }
+
+    async function handleIdentify() {
+        const result = await identify()
+        if (result && !result.assigned && result.identification.candidates.length > 1) {
+            setCandidates(result.identification.candidates)
+            setAssignOpen(true)
+        }
+    }
+
+    function openAssign() {
+        setCandidates(undefined)
+        setAssignOpen(true)
+    }
+
+    async function remove() {
+        const ok = await confirmAction({
+            title: t('device.delete'),
+            description: t('device.deleteConfirm', { name: device!.name }),
+            confirmText: t('common.delete'),
+            destructive: true,
+        })
+        if (!ok) return
+        try {
+            const { project } = await runtimeApi.removeDevice(deviceId)
+            useProjectStore.getState().applyProject(project)
+            toast.success(t('device.deleted'))
+        } catch (e) {
+            showError(e)
+        }
+    }
+
+    const kind = getIndicator(device, live, connected)
+    const stateLines = describeIndicator(kind, live, t, tp, now, locale).split('\n')
+    const isModbus = getEnvironmentFamily(env) === 'modbus'
 
     return (
-        <div className="p-4 space-y-4">
-            <div className="flex items-center justify-between">
-                <h3 className="font-medium text-sm">{t('device.properties')}</h3>
-            </div>
+        <div className="space-y-5 p-4">
+            <h3 className="text-sm font-medium">{t('device.properties')}</h3>
 
-            {/* Имя */}
-            <div className="space-y-2">
-                <Label htmlFor="device-name">{t('device.name')}</Label>
-                <Input
-                    id="device-name"
-                    value={device.name}
-                    onChange={(e) => handleNameChange(e.target.value)}
-                />
-            </div>
-
-            {/* Адрес */}
-            <div className="space-y-2">
-                <Label>{t('device.address')}</Label>
-                <div className="text-sm font-mono text-muted-foreground px-3 py-2 bg-muted rounded-md">
-                    {'slaveId' in device.address
-                        ? `slaveId: ${device.address.slaveId}`
-                        : `${device.address.ip}:${device.address.unitId}`}
+            {/* --- состояние --- */}
+            <div className="flex items-start gap-2 rounded-md bg-muted/50 px-3 py-2">
+                <DeviceStatusLamp kind={kind} className="mt-0.5" />
+                <div className="min-w-0 text-xs">
+                    <div className="font-medium">{stateLines[0]}</div>
+                    {stateLines.slice(1).map((line) => (
+                        <div key={line} className="text-muted-foreground">
+                            {line}
+                        </div>
+                    ))}
                 </div>
             </div>
 
-            {/* Профиль */}
-            <div className="space-y-2">
-                <Label>{t('device.profile')}</Label>
-                {isUnknown ? (
-                    <div className="space-y-2">
-                        <div className="text-sm text-muted-foreground italic px-3 py-2 bg-muted rounded-md">
-                            {t('device.profileNotAssigned')}
-                        </div>
-                        <div className="flex gap-2">
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                className="flex-1"
-                                onClick={() => void handleIdentify()}
-                                disabled={identifying}
-                            >
-                                {identifying ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                    <ScanSearch className="h-3.5 w-3.5" />
-                                )}
-                                {t('device.identify')}
-                            </Button>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                className="flex-1"
-                                onClick={() => setAssignDialogOpen(true)}
-                            >
-                                {t('device.assignProfile')}
-                            </Button>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="space-y-2">
-                        <div className="text-sm px-3 py-2 bg-muted rounded-md">
-                            <div className="font-medium">
-                                {profile?.vendor} {profile?.model}
-                            </div>
-                            <div className="text-xs text-muted-foreground font-mono mt-0.5">
-                                v{profile?.version} · {device.profileRef}
-                            </div>
-                        </div>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            className="w-full"
-                            onClick={() => setAssignDialogOpen(true)}
-                        >
-                            {t('device.changeProfile')}
-                        </Button>
-                    </div>
-                )}
+            {/* --- имя --- */}
+            <div className="space-y-1.5">
+                <Label htmlFor="device-name">{t('device.name')}</Label>
+                <Input
+                    id="device-name"
+                    value={name}
+                    maxLength={100}
+                    onChange={(e) => setName(e.target.value)}
+                    onBlur={commitName}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                        if (e.key === 'Escape') {
+                            setName(device.name)
+                            ;(e.target as HTMLInputElement).blur()
+                        }
+                    }}
+                />
             </div>
 
-            {/* ByteOrder */}
-            {!isUnknown && device.byteOrder && (
-                <div className="space-y-2">
+            {/* --- адрес --- */}
+            <div className="space-y-1.5">
+                <Label>{t('device.address')}</Label>
+                <AddressEditor device={device} env={env} devices={devices} onSave={saveAddress} />
+            </div>
+
+            {/* --- профиль --- */}
+            <div className="space-y-2">
+                <Label>{t('device.profile')}</Label>
+                <div className="rounded-md bg-muted/50 px-3 py-2 text-sm">
+                    {profile ? (
+                        <>
+                            <div className="font-medium">
+                                {profile.vendor} {profile.model}
+                            </div>
+                            <div className="font-mono text-xs text-muted-foreground">v{profile.version}</div>
+                        </>
+                    ) : device.profileRef ? (
+                        <div className="font-mono text-xs text-status-warning">{device.profileRef}</div>
+                    ) : (
+                        <div className="italic text-muted-foreground">{t('device.profileNotAssigned')}</div>
+                    )}
+                    <div className="mt-1 text-xs text-muted-foreground">
+                        {t('props.discovered', { method: t(`device.discovery.${device.discovery.method}`) })}
+                    </div>
+                </div>
+                <div className="flex gap-2">
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        className="flex-1"
+                        onClick={() => void handleIdentify()}
+                        disabled={!connected || identifying}
+                        title={connected ? undefined : t('device.identifyNeedsConnection')}
+                    >
+                        {identifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanSearch className="h-3.5 w-3.5" />}
+                        {identifying ? t('device.identifying') : t('device.identify')}
+                    </Button>
+                    <Button variant="outline" size="sm" className="flex-1" onClick={openAssign}>
+                        <PackageSearch className="h-3.5 w-3.5" />
+                        {device.profileRef ? t('device.changeProfile') : t('device.assignProfile')}
+                    </Button>
+                </div>
+            </div>
+
+            {/* --- порядок байт (Modbus) --- */}
+            {isModbus && profile && (
+                <div className="space-y-1.5">
                     <Label>{t('device.byteOrder')}</Label>
                     <div className="flex items-center gap-2">
-                        <div className="flex-1 text-sm font-mono px-3 py-2 bg-muted rounded-md">
-                            {formatByteOrder(device.byteOrder)}
+                        <div className="flex-1 rounded-md bg-muted/50 px-3 py-1.5 text-sm">
+                            <span className="font-mono font-medium">{formatByteOrder(getDeviceByteOrder(device, profile))}</span>
+                            <span className="ml-2 text-xs text-muted-foreground">
+                                {isByteOrderOverridden(device) ? t('device.byteOrder.custom') : t('device.byteOrder.fromProfile')}
+                            </span>
                         </div>
                         <Button
                             variant="outline"
-                            size="sm"
-                            onClick={() => setByteOrderDialogOpen(true)}
+                            size="icon"
+                            className="h-8 w-8"
+                            onClick={() => setByteOrderOpen(true)}
+                            title={t('props.byteOrderChange')}
                         >
-                            {t('common.change')}
+                            <Binary className="h-4 w-4" />
                         </Button>
                     </div>
                 </div>
             )}
 
-            {/* Enabled */}
-            <div className="flex items-center gap-2 pt-2">
+            {/* --- опрос --- */}
+            <label className="flex cursor-pointer items-start gap-2">
                 <input
                     type="checkbox"
-                    id="device-enabled"
+                    className="mt-0.5 h-4 w-4"
                     checked={device.enabled}
-                    onChange={(e) => handleEnabledChange(e.target.checked)}
-                    className="h-4 w-4"
+                    onChange={(e) => void patch({ enabled: e.target.checked })}
                 />
-                <Label htmlFor="device-enabled" className="cursor-pointer">
-                    {t('device.enabled')}
-                </Label>
+                <span>
+                    <span className="block text-sm">{t('device.enabled')}</span>
+                    <span className="block text-xs text-muted-foreground">{t('device.enabledHint')}</span>
+                </span>
+            </label>
+
+            {/* --- заметки --- */}
+            <div className="space-y-1.5">
+                <Label htmlFor="device-notes">{t('device.notes')}</Label>
+                <textarea
+                    id="device-notes"
+                    value={notes}
+                    maxLength={10_000}
+                    placeholder={t('device.notesPlaceholder')}
+                    onChange={(e) => setNotes(e.target.value)}
+                    onBlur={commitNotes}
+                    rows={3}
+                    className="w-full resize-y rounded-md border bg-transparent px-3 py-2 text-sm shadow-sm outline-none focus:ring-1 focus:ring-ring"
+                />
             </div>
 
-            {/* Удалить */}
-            <div className="pt-4 border-t">
+            <div className="border-t pt-4">
                 <Button
                     variant="ghost"
                     size="sm"
-                    className="text-destructive hover:text-destructive w-full"
-                    onClick={handleDelete}
+                    className="w-full text-destructive hover:text-destructive"
+                    onClick={() => void remove()}
                 >
-                    {t('device.deleteDevice')}
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {t('device.delete')}
                 </Button>
             </div>
 
-            <AssignProfileDialog
-                open={assignDialogOpen}
-                onOpenChange={setAssignDialogOpen}
-                deviceId={device.id}
-            />
-            <ByteOrderDialog
-                open={byteOrderDialogOpen}
-                onOpenChange={setByteOrderDialogOpen}
-                deviceId={device.id}
-            />
+            <AssignProfileDialog open={assignOpen} onOpenChange={setAssignOpen} deviceId={deviceId} candidates={candidates} />
+            <ByteOrderDialog open={byteOrderOpen} onOpenChange={setByteOrderOpen} deviceId={deviceId} />
         </div>
     )
-}
-
-// =============================================================================
-// УТИЛИТА
-// =============================================================================
-
-function formatByteOrder(order: {
-    swapBytes: boolean
-    swapWords: boolean
-}): string {
-    const { swapBytes, swapWords } = order
-    if (!swapBytes && !swapWords) return 'ABCD'
-    if (swapBytes && !swapWords) return 'BADC'
-    if (!swapBytes && swapWords) return 'CDAB'
-    return 'DCBA'
 }

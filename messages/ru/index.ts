@@ -1,0 +1,25 @@
+import { commonRu } from './common'
+import { errorsRu } from './errors'
+import { connectionRu } from './connection'
+import { projectRu } from './project'
+import { deviceRu } from './device'
+import { parameterRu } from './parameter'
+import { workspaceRu } from './workspace'
+import { setupRu } from './setup'
+import { tableRu } from './table'
+import { catalogRu } from './catalog'
+import { toolsRu } from './tools'
+
+export const ru = {
+    ...commonRu,
+    ...errorsRu,
+    ...connectionRu,
+    ...projectRu,
+    ...deviceRu,
+    ...parameterRu,
+    ...workspaceRu,
+    ...setupRu,
+    ...tableRu,
+    ...catalogRu,
+    ...toolsRu,
+}

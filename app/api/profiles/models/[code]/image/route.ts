@@ -1,93 +1,53 @@
 import fs from 'node:fs/promises'
-import {
-    loadDeviceImageInfo,
-    saveDeviceImage,
-    deleteDeviceImage,
-    MIME_BY_IMAGE_EXT,
-} from '@core/profiles'
-import { ok, errors, withErrorHandling } from '@/app/api/_lib/respond'
+import { AppError, CODE_REGEX } from '@core/models'
+import { MIME_BY_IMAGE_EXT, deleteDeviceImage, loadDeviceImageInfo, profileRegistry, saveDeviceImage } from '@core/profiles'
+import { ok, withErrorHandling } from '@/app/api/_lib/respond'
+import { imageResponse } from '@/app/api/_lib/files'
 
-// =============================================================================
-// GET — отдать изображение
-// =============================================================================
+const MAX_UPLOAD = 2 * 1024 * 1024
 
-export async function GET(
-    request: Request,
-    { params }: { params: Promise<{ code: string }> }
-): Promise<Response> {
-    const { code } = await params
-    const decoded = decodeURIComponent(code)
+type Ctx = { params: Promise<{ code: string }> }
 
-    const info = await loadDeviceImageInfo(decoded)
-    if (!info) {
-        return new Response('Not found', { status: 404 })
-    }
-
-    try {
-        const buffer = await fs.readFile(info.filePath)
-
-        return new Response(buffer, {
-            headers: {
-                'Content-Type':
-                    MIME_BY_IMAGE_EXT[info.ext] ?? 'application/octet-stream',
-                'Cache-Control': 'public, max-age=3600',
-            },
-        })
-    } catch {
-        return new Response('Not found', { status: 404 })
-    }
-}
-
-// =============================================================================
-// POST — загрузка изображения
-// =============================================================================
-
-export async function POST(
-    request: Request,
-    { params }: { params: Promise<{ code: string }> }
-): Promise<Response> {
-    return withErrorHandling(async () => {
-        const { code } = await params
-        const decoded = decodeURIComponent(code)
-
-        const formData = await request.formData()
-        const file = formData.get('file')
-
-        if (!(file instanceof File)) {
-            return errors.badRequest('Файл не передан')
-        }
-
-        const buffer = Buffer.from(await file.arrayBuffer())
-
+async function modelCode(ctx: Ctx): Promise<string> {
+    let value = (await ctx.params).code
+    if (value.includes('%')) {
         try {
-            const fileName = await saveDeviceImage(decoded, {
-                buffer,
-                mimetype: file.type,
-            })
-
-            return ok({
-                image: fileName,
-                imageUrl: `/api/profiles/models/${encodeURIComponent(decoded)}/image?v=${Date.now()}`,
-            })
-        } catch (e) {
-            return errors.badRequest((e as Error).message)
+            value = decodeURIComponent(value)
+        } catch {
+            // оставляем как есть — проверка ниже
         }
+    }
+    if (!CODE_REGEX.test(value)) throw new AppError('bad-request', `Некорректный код модели: ${value}`)
+    return value
+}
+
+export async function GET(request: Request, ctx: Ctx) {
+    return withErrorHandling(async () => {
+        const info = await loadDeviceImageInfo(await modelCode(ctx))
+        if (!info) throw new AppError('not-found', 'Изображения нет')
+        const data = await fs.readFile(info.filePath).catch(() => null)
+        if (!data) throw new AppError('not-found', 'Изображения нет')
+        return imageResponse(data, MIME_BY_IMAGE_EXT[info.ext], new URL(request.url).searchParams.has('v'))
     })
 }
 
-// =============================================================================
-// DELETE — удаление изображения
-// =============================================================================
-
-export async function DELETE(
-    request: Request,
-    { params }: { params: Promise<{ code: string }> }
-): Promise<Response> {
+/** Изображение можно загрузить только для модели из каталога — иначе появится папка без профилей. */
+export async function POST(request: Request, ctx: Ctx) {
     return withErrorHandling(async () => {
-        const { code } = await params
-        const decoded = decodeURIComponent(code)
+        const code = await modelCode(ctx)
+        await profileRegistry.ensureLoaded()
+        if (profileRegistry.getByCode(code).length === 0) throw new AppError('not-found', `Модель не найдена: ${code}`)
 
-        const deleted = await deleteDeviceImage(decoded)
-        return ok({ deleted })
+        const form = await request.formData()
+        const file = form.get('file')
+        if (!(file instanceof File)) throw new AppError('bad-request', 'Файл не передан')
+        if (file.size > MAX_UPLOAD) throw new AppError('bad-request', 'Файл слишком большой')
+
+        const info = await saveDeviceImage(code, { buffer: Buffer.from(await file.arrayBuffer()), mimetype: file.type })
+        return ok({ imageUrl: `/api/profiles/models/${encodeURIComponent(code)}/image?v=${Math.floor(info.mtimeMs)}` })
     })
+}
+
+export async function DELETE(_request: Request, ctx: Ctx) {
+    return withErrorHandling(async () => ok({ deleted: await deleteDeviceImage(await modelCode(ctx)) }))
 }

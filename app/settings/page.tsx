@@ -1,249 +1,126 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import {
-    Download,
-    Upload,
-    Loader2,
-    FolderKanban,
-    Library,
-} from 'lucide-react'
-import { toast } from 'sonner'
-import { api } from '@lib/api'
+import { Download, FolderKanban, Info, Languages, Library, Upload } from 'lucide-react'
+import { LOCALES, type Locale } from '@core/models'
+import { downloadFile, type ArchiveKind } from '@lib/api'
+import { useLocaleStore } from '@lib/stores'
+import { useErrorToast } from '@lib/hooks'
 import { useTranslation } from '@/messages'
-import { useErrorMessage } from '@lib/hooks'
-import { useLocaleStore, type Locale } from '@lib/stores'
 import { Button } from '@components/ui/button'
-import {
-    Card,
-    CardContent,
-    CardHeader,
-    CardTitle,
-    CardDescription,
-} from '@components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@components/ui/card'
+import { ArchiveImportDialog } from '@components/settings/ArchiveImportDialog'
+import pkg from '@/package.json'
 
-// =============================================================================
-// ТИПЫ
-// =============================================================================
-
-interface ImportResult {
-    added: number
-    overwritten: number
-    skipped: number
-}
-
-// =============================================================================
-// СТРАНИЦА
-// =============================================================================
+const LANGUAGE_NAMES: Record<Locale, string> = { ru: 'Русский', en: 'English' }
 
 export default function SettingsPage() {
-    const { t } = useTranslation()
-    const translateError = useErrorMessage()
-    const locale = useLocaleStore((s) => s.locale)
+    const { t, locale } = useTranslation()
     const setLocale = useLocaleStore((s) => s.setLocale)
+    const showError = useErrorToast()
 
-    const profilesInputRef = useRef<HTMLInputElement>(null)
-    const projectsInputRef = useRef<HTMLInputElement>(null)
+    const fileRef = useRef<HTMLInputElement>(null)
+    const [pendingKind, setPendingKind] = useState<ArchiveKind>('profiles')
+    const [archive, setArchive] = useState<{ kind: ArchiveKind; file: File } | null>(null)
 
-    const [importingProfiles, setImportingProfiles] = useState(false)
-    const [importingProjects, setImportingProjects] = useState(false)
+    function chooseArchive(kind: ArchiveKind) {
+        setPendingKind(kind)
+        fileRef.current?.click()
+    }
 
-    const languages: Array<{ value: Locale; label: string }> = [
-        { value: 'ru', label: 'Русский' },
-        { value: 'en', label: 'English' },
+    async function exportArchive(kind: ArchiveKind) {
+        try {
+            await downloadFile(`/api/system/export/${kind}`, `${kind}.zip`)
+        } catch (e) {
+            showError(e)
+        }
+    }
+
+    const sections: Array<{ kind: ArchiveKind; icon: typeof Library; title: string; hint: string }> = [
+        { kind: 'profiles', icon: Library, title: t('settings.profiles'), hint: t('settings.profilesHint') },
+        { kind: 'projects', icon: FolderKanban, title: t('settings.projects'), hint: t('settings.projectsHint') },
     ]
 
-    // ===========================================================================
-    // ЭКСПОРТ
-    // ===========================================================================
-
-    function handleExportProfiles() {
-        window.location.href = '/api/system/export/profiles'
-    }
-
-    function handleExportProjects() {
-        window.location.href = '/api/system/export/projects'
-    }
-
-    // ===========================================================================
-    // ИМПОРТ
-    // ===========================================================================
-
-    async function handleImportProfiles(e: React.ChangeEvent<HTMLInputElement>) {
-        const file = e.target.files?.[0]
-        if (!file) return
-
-        setImportingProfiles(true)
-        try {
-            const formData = new FormData()
-            formData.append('file', file)
-
-            const result = await api.post<ImportResult>(
-                '/api/system/import/profiles',
-                formData,
-                { multipart: true }
-            )
-
-            toast.success(
-                t('settings.importProfilesResult', {
-                    added: result.added,
-                    overwritten: result.overwritten,
-                })
-            )
-        } catch (e) {
-            toast.error(translateError(e))
-        } finally {
-            setImportingProfiles(false)
-            if (profilesInputRef.current) profilesInputRef.current.value = ''
-        }
-    }
-
-    async function handleImportProjects(e: React.ChangeEvent<HTMLInputElement>) {
-        const file = e.target.files?.[0]
-        if (!file) return
-
-        setImportingProjects(true)
-        try {
-            const formData = new FormData()
-            formData.append('file', file)
-
-            const result = await api.post<ImportResult>(
-                '/api/system/import/projects',
-                formData,
-                { multipart: true }
-            )
-
-            toast.success(
-                t('settings.importProjectsResult', {
-                    added: result.added,
-                    overwritten: result.overwritten,
-                })
-            )
-        } catch (e) {
-            toast.error(translateError(e))
-        } finally {
-            setImportingProjects(false)
-            if (projectsInputRef.current) projectsInputRef.current.value = ''
-        }
-    }
-
-    // ===========================================================================
-    // РЕНДЕР
-    // ===========================================================================
-
     return (
-        <div className="container mx-auto py-8 max-w-2xl space-y-4">
-            <h1 className="text-2xl font-semibold mb-6">{t('settings.title')}</h1>
+        <div className="container mx-auto max-w-2xl space-y-4 py-8">
+            <div className="mb-6">
+                <h1 className="text-2xl font-semibold">{t('settings.title')}</h1>
+                <p className="text-sm text-muted-foreground">{t('settings.subtitle')}</p>
+            </div>
 
             <Card>
                 <CardHeader>
-                    <CardTitle className="text-base">{t('settings.language')}</CardTitle>
+                    <CardTitle className="flex items-center gap-2 text-base">
+                        <Languages className="h-4 w-4" />
+                        {t('settings.language')}
+                    </CardTitle>
                 </CardHeader>
                 <CardContent>
                     <div className="flex gap-2">
-                        {languages.map((lang) => (
-                            <Button
-                                key={lang.value}
-                                variant={locale === lang.value ? 'default' : 'outline'}
-                                onClick={() => setLocale(lang.value)}
-                            >
-                                {lang.label}
+                        {LOCALES.map((l) => (
+                            <Button key={l} variant={locale === l ? 'default' : 'outline'} onClick={() => setLocale(l)}>
+                                {LANGUAGE_NAMES[l]}
                             </Button>
                         ))}
                     </div>
                 </CardContent>
             </Card>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-base flex items-center gap-2">
-                        <Library className="h-4 w-4" />
-                        {t('settings.profiles')}
-                    </CardTitle>
-                    <CardDescription>
-                        {t('settings.profilesHint')}
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="flex flex-wrap gap-2">
-                        <Button variant="outline" onClick={handleExportProfiles}>
+            {sections.map(({ kind, icon: Icon, title, hint }) => (
+                <Card key={kind}>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <Icon className="h-4 w-4" />
+                            {title}
+                        </CardTitle>
+                        <CardDescription>{hint}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="flex flex-wrap gap-2">
+                        <Button variant="outline" onClick={() => void exportArchive(kind)}>
                             <Download className="h-4 w-4" />
-                            {t('settings.exportProfiles')}
+                            {t('settings.export')}
                         </Button>
-                        <Button
-                            variant="outline"
-                            onClick={() => profilesInputRef.current?.click()}
-                            disabled={importingProfiles}
-                        >
-                            {importingProfiles ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                                <Upload className="h-4 w-4" />
-                            )}
-                            {t('settings.importProfiles')}
+                        <Button variant="outline" onClick={() => chooseArchive(kind)}>
+                            <Upload className="h-4 w-4" />
+                            {t('settings.import')}
                         </Button>
-                    </div>
-                    <input
-                        ref={profilesInputRef}
-                        type="file"
-                        accept=".zip,application/zip"
-                        onChange={handleImportProfiles}
-                        className="hidden"
-                    />
-                </CardContent>
-            </Card>
+                    </CardContent>
+                </Card>
+            ))}
+
+            <input
+                ref={fileRef}
+                type="file"
+                accept=".zip,application/zip"
+                className="hidden"
+                onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (fileRef.current) fileRef.current.value = ''
+                    if (file) setArchive({ kind: pendingKind, file })
+                }}
+            />
 
             <Card>
                 <CardHeader>
-                    <CardTitle className="text-base flex items-center gap-2">
-                        <FolderKanban className="h-4 w-4" />
-                        {t('settings.projects')}
+                    <CardTitle className="flex items-center gap-2 text-base">
+                        <Info className="h-4 w-4" />
+                        {t('settings.about')}
                     </CardTitle>
-                    <CardDescription>
-                        {t('settings.projectsHint')}
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="flex flex-wrap gap-2">
-                        <Button variant="outline" onClick={handleExportProjects}>
-                            <Download className="h-4 w-4" />
-                            {t('settings.exportProjects')}
-                        </Button>
-                        <Button
-                            variant="outline"
-                            onClick={() => projectsInputRef.current?.click()}
-                            disabled={importingProjects}
-                        >
-                            {importingProjects ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                                <Upload className="h-4 w-4" />
-                            )}
-                            {t('settings.importProjects')}
-                        </Button>
-                    </div>
-                    <input
-                        ref={projectsInputRef}
-                        type="file"
-                        accept=".zip,application/zip"
-                        onChange={handleImportProjects}
-                        className="hidden"
-                    />
-                </CardContent>
-            </Card>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-base">{t('settings.about')}</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 text-sm text-muted-foreground">
                     <p>
-                        <span className="font-medium text-foreground">{t('app.name')}</span>{' '}
-                        — {t('settings.description')}
+                        <span className="font-medium text-foreground">{t('app.name')}</span> — {t('settings.description')}
                     </p>
-                    <p>{t('settings.version', { version: '0.1.0' })}</p>
+                    <p>{t('settings.version', { version: pkg.version })}</p>
                 </CardContent>
             </Card>
+
+            <ArchiveImportDialog
+                kind={archive?.kind ?? 'profiles'}
+                file={archive?.file ?? null}
+                open={archive !== null}
+                onOpenChange={(open) => !open && setArchive(null)}
+            />
         </div>
     )
 }

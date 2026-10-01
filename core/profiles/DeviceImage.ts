@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { AppError } from '@core/models'
 import { getDeviceDir } from '@core/config/paths'
 import { createLogger } from '@core/utils/logger'
 
@@ -9,12 +10,10 @@ const log = createLogger('DeviceImage')
 // КОНСТАНТЫ
 // =============================================================================
 
-/** Расширения, которые считаются картинками устройства. */
-const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'svg', 'webp', 'gif'] as const
-type ImageExt = (typeof IMAGE_EXTENSIONS)[number]
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'svg', 'webp', 'gif'] as const
+export type ImageExt = (typeof IMAGE_EXTENSIONS)[number]
 
-/** MIME по расширению — для отдачи через HTTP. */
-export const MIME_BY_IMAGE_EXT: Record<string, string> = {
+export const MIME_BY_IMAGE_EXT: Record<ImageExt, string> = {
     png: 'image/png',
     jpg: 'image/jpeg',
     jpeg: 'image/jpeg',
@@ -23,7 +22,6 @@ export const MIME_BY_IMAGE_EXT: Record<string, string> = {
     gif: 'image/gif',
 }
 
-/** MIME → расширение (для сохранения). */
 const EXT_BY_MIME: Record<string, ImageExt> = {
     'image/png': 'png',
     'image/jpeg': 'jpg',
@@ -32,112 +30,88 @@ const EXT_BY_MIME: Record<string, ImageExt> = {
     'image/gif': 'gif',
 }
 
-const MAX_IMAGE_SIZE = 1024 * 1024 // 1 МБ
-
-const IMAGE_BASENAME = '_device'
+export const MAX_DEVICE_IMAGE_SIZE = 1024 * 1024
+const BASENAME = '_device'
 
 // =============================================================================
 // ТИПЫ
 // =============================================================================
 
 export interface DeviceImageInfo {
-    /** Полный путь к файлу. */
     filePath: string
-    /** Имя файла с расширением: "_device.jpg". */
     fileName: string
-    /** Расширение без точки: "jpg". */
     ext: ImageExt
+    /** Время изменения — для ссылок вида ?v=…, чтобы кэш браузера обновлялся после замены. */
+    mtimeMs: number
 }
-
-// =============================================================================
-// ЧТЕНИЕ
-// =============================================================================
-
-/**
- * Ищет картинку устройства в его папке. Поддерживаемые расширения
- * перебираются в порядке IMAGE_EXTENSIONS.
- * Возвращает null, если картинки нет.
- */
-export async function loadDeviceImageInfo(
-    code: string
-): Promise<DeviceImageInfo | null> {
-    const dir = getDeviceDir(code)
-
-    for (const ext of IMAGE_EXTENSIONS) {
-        const fileName = `${IMAGE_BASENAME}.${ext}`
-        const filePath = path.join(dir, fileName)
-        try {
-            await fs.access(filePath)
-            return { filePath, fileName, ext }
-        } catch {
-            // нет — идём дальше
-        }
-    }
-
-    return null
-}
-
-// =============================================================================
-// СОХРАНЕНИЕ
-// =============================================================================
 
 export interface SaveImageFile {
     buffer: Buffer
     mimetype: string
 }
 
-/**
- * Сохраняет картинку устройства. Удаляет старую картинку другого формата,
- * если она была. Возвращает имя сохранённого файла.
- */
-export async function saveDeviceImage(
-    code: string,
-    file: SaveImageFile
-): Promise<string> {
-    const ext = EXT_BY_MIME[file.mimetype]
-    if (!ext) {
-        throw new Error(`Неподдерживаемый формат картинки: ${file.mimetype}`)
-    }
+// =============================================================================
+// ЧТЕНИЕ
+// =============================================================================
 
-    if (file.buffer.length > MAX_IMAGE_SIZE) {
-        throw new Error(
-            `Файл слишком большой: ${(file.buffer.length / 1024).toFixed(0)} КБ, максимум ${MAX_IMAGE_SIZE / 1024} КБ`
-        )
+/** null — изображения нет. */
+export async function loadDeviceImageInfo(code: string): Promise<DeviceImageInfo | null> {
+    const dir = getDeviceDir(code)
+    for (const ext of IMAGE_EXTENSIONS) {
+        const fileName = `${BASENAME}.${ext}`
+        const filePath = path.join(dir, fileName)
+        try {
+            const stat = await fs.stat(filePath)
+            if (stat.isFile()) return { filePath, fileName, ext, mtimeMs: stat.mtimeMs }
+        } catch {
+            // нет — следующее расширение
+        }
+    }
+    return null
+}
+
+// =============================================================================
+// ЗАПИСЬ И УДАЛЕНИЕ
+// =============================================================================
+
+/** У модели одно изображение: файлы других форматов удаляются. Запись атомарная. */
+export async function saveDeviceImage(code: string, file: SaveImageFile): Promise<DeviceImageInfo> {
+    const ext = EXT_BY_MIME[file.mimetype]
+    if (!ext) throw new AppError('bad-request', `Неподдерживаемый формат: ${file.mimetype || 'неизвестен'}`)
+    if (file.buffer.length > MAX_DEVICE_IMAGE_SIZE) {
+        throw new AppError('bad-request', `Файл больше ${MAX_DEVICE_IMAGE_SIZE / 1024} КБ`)
     }
 
     const dir = getDeviceDir(code)
     await fs.mkdir(dir, { recursive: true })
 
-    // Удаляем старую картинку другого расширения
-    const existing = await loadDeviceImageInfo(code)
-    if (existing && existing.ext !== ext) {
-        try {
-            await fs.unlink(existing.filePath)
-        } catch {
-            // нет — не важно
-        }
+    const fileName = `${BASENAME}.${ext}`
+    const filePath = path.join(dir, fileName)
+    const tmp = `${filePath}.tmp`
+    await fs.writeFile(tmp, file.buffer)
+    await fs.rename(tmp, filePath)
+
+    for (const other of IMAGE_EXTENSIONS) {
+        if (other === ext) continue
+        await fs.unlink(path.join(dir, `${BASENAME}.${other}`)).catch(() => undefined)
     }
 
-    const fileName = `${IMAGE_BASENAME}.${ext}`
-    await fs.writeFile(path.join(dir, fileName), file.buffer)
-
-    log.info(`Сохранена картинка устройства: ${code} → ${fileName}`)
-    return fileName
+    const stat = await fs.stat(filePath)
+    log.info(`Сохранено изображение модели: ${code} → ${fileName}`)
+    return { filePath, fileName, ext, mtimeMs: stat.mtimeMs }
 }
 
-// =============================================================================
-// УДАЛЕНИЕ
-// =============================================================================
-
 export async function deleteDeviceImage(code: string): Promise<boolean> {
-    const existing = await loadDeviceImageInfo(code)
-    if (!existing) return false
-
-    try {
-        await fs.unlink(existing.filePath)
-        log.info(`Удалена картинка устройства: ${code}`)
-        return true
-    } catch {
-        return false
+    const dir = getDeviceDir(code)
+    let deleted = false
+    for (const ext of IMAGE_EXTENSIONS) {
+        try {
+            await fs.unlink(path.join(dir, `${BASENAME}.${ext}`))
+            deleted = true
+        } catch {
+            // нет такого файла
+        }
     }
+    if (deleted) log.info(`Удалено изображение модели: ${code}`)
+    return deleted
 }

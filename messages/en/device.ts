@@ -1,0 +1,56 @@
+import type { Translations } from '../types'
+import type { deviceRu } from '../ru/device'
+
+export const deviceEn: Translations<typeof deviceRu> = {
+    'device.selectHint': 'Select a device in the list on the left',
+
+    'device.state.disconnected': 'Equipment is disconnected',
+    'device.state.unknown': 'Waiting for response',
+    'device.state.online': 'Online',
+    'device.state.offline': 'No response',
+    'device.state.running': 'Running',
+    'device.state.stopped': 'Stopped',
+    'device.state.disabled': 'Disabled in project',
+    'device.state.noProfile': 'No profile assigned',
+    'device.state.profileMissing': 'Profile is missing from the catalog',
+    'device.state.profileUnsupported': 'Profile does not support the connection protocol',
+    'device.lastSeen': 'Last response: {time}',
+    'device.lastError': 'Error: {error}',
+
+    'device.properties': 'Device properties',
+    'device.name': 'Name',
+    'device.address': 'Address',
+    'device.addressInvalid': 'Invalid address',
+    'device.profile': 'Profile',
+    'device.profileNotAssigned': 'No profile assigned',
+    'device.assignProfile': 'Assign profile',
+    'device.changeProfile': 'Change profile',
+    'device.identify': 'Identify',
+    'device.identifying': 'Identifying…',
+    'device.enabled': 'Poll this device',
+    'device.enabledHint': 'A disabled device is neither polled nor written to',
+    'device.notes': 'Notes',
+    'device.notesPlaceholder': 'Location, purpose, comments',
+    'device.delete': 'Delete device',
+    'device.deleteConfirm': 'Remove device "{name}" from the project?',
+    'device.deleted': 'Device removed',
+    'device.byteOrder': 'Byte order',
+    'device.byteOrder.fromProfile': 'from profile',
+    'device.byteOrder.custom': 'customized',
+
+    'device.discovery.identity': 'identified automatically',
+    'device.discovery.fingerprint': 'identified by fingerprint',
+    'device.discovery.scan': 'found by scan',
+    'device.discovery.manual': 'added manually',
+
+    'device.noProfile.title': 'Device not identified',
+    'device.noProfile.hint': 'Identify the device automatically or assign a profile manually.',
+    'device.profileMissing.hint': 'Import profile {key} into the catalog.',
+    'device.profileUnsupported.hint': 'Profile {key} does not support {protocol}. Assign another profile.',
+
+    'identify.assigned': 'Device identified: {name}',
+    'identify.candidates_one': '{count} profile matches — choose one',
+    'identify.candidates_other': '{count} profiles match — choose one',
+    'identify.none': 'No matching profile found',
+    'identify.reported': 'Device reported: {info}',
+}

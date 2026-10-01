@@ -1,0 +1,57 @@
+import type { Translations } from '../types'
+import type { commonRu } from '../ru/common'
+
+export const commonEn: Translations<typeof commonRu> = {
+    'app.name': 'FieldForge',
+    'app.tagline': 'Industrial device configurator',
+    'app.loading': 'Loading…',
+
+    'projects.title': 'Projects',
+    'catalog.title': 'Catalog',
+    'settings.title': 'Settings',
+
+    'common.save': 'Save',
+    'common.cancel': 'Cancel',
+    'common.delete': 'Delete',
+    'common.confirm': 'Confirm',
+    'common.close': 'Close',
+    'common.back': 'Back',
+    'common.yes': 'Yes',
+    'common.no': 'No',
+    'common.refresh': 'Refresh',
+    'common.change': 'Change',
+    'common.assign': 'Assign',
+    'common.retry': 'Retry',
+    'common.loading': 'Loading…',
+    'common.apply': 'Apply',
+    'common.add': 'Add',
+    'common.edit': 'Edit',
+    'common.reset': 'Reset',
+    'common.search': 'Search',
+    'common.clear': 'Clear',
+    'common.open': 'Open',
+    'common.dontSave': "Don't save",
+    'common.none': '—',
+    'common.details': 'Details',
+
+    'confirm.title': 'Please confirm',
+
+    'time.justNow': 'just now',
+    'time.secondsAgo_one': '{count} second ago',
+    'time.secondsAgo_other': '{count} seconds ago',
+    'time.minutesAgo_one': '{count} minute ago',
+    'time.minutesAgo_other': '{count} minutes ago',
+    'time.hoursAgo_one': '{count} hour ago',
+    'time.hoursAgo_other': '{count} hours ago',
+
+    'count.devices_one': '{count} device',
+    'count.devices_other': '{count} devices',
+    'count.parameters_one': '{count} parameter',
+    'count.parameters_other': '{count} parameters',
+    'count.versions_one': '{count} version',
+    'count.versions_other': '{count} versions',
+    'count.models_one': '{count} model',
+    'count.models_other': '{count} models',
+    'count.profiles_one': '{count} profile',
+    'count.profiles_other': '{count} profiles',
+}

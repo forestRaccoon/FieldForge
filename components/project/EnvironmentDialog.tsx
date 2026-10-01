@@ -1,507 +1,193 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertCircle, AlertTriangle, Loader2, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
-import { api } from '@lib/api'
-import { useProjectStore } from '@lib/stores'
-import { useTranslation } from '@/messages'
-import { Button } from '@components/ui/button'
-import { Input } from '@components/ui/input'
-import { Label } from '@components/ui/label'
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@components/ui/dialog'
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@components/ui/select'
+import { PROTOCOL_INFO } from '@core/models'
+import { runtimeApi } from '@lib/api'
+import { useEnvironment, useProjectStore } from '@lib/stores'
+import { useErrorToast, useSystemResources } from '@lib/hooks'
 import { cn } from '@lib/utils'
-import { sortInterfaces, formatInterfaceLabel } from '@lib/utils/interfaces'
-import type { NetworkInterfaceInfo } from '@core/system'
+import { useTranslation, type TranslationKey } from '@/messages'
+import { Button } from '@components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
+import { Tabs, TabsList, TabsTrigger } from '@components/ui/tabs'
+import { LinkFields } from '@components/setup/LinkFields'
+import { SettingsFields } from '@components/setup/SettingsFields'
+import {
+    PROTOCOL_SETTINGS,
+    SCAN_SETTINGS,
+    buildEnvironmentInput,
+    draftFromEnvironment,
+    getDefaults,
+    getErrorTab,
+    getUnplacedErrors,
+    validateDraft,
+    type EnvironmentDraft,
+} from '@components/setup/environment-form'
+
+type Tab = 'link' | 'protocol' | 'scan'
+
+const TAB_LABEL: Record<Tab, TranslationKey> = {
+    link: 'setup.tab.link',
+    protocol: 'setup.tab.protocol',
+    scan: 'setup.tab.scan',
+}
 
 interface EnvironmentDialogProps {
     open: boolean
     onOpenChange: (open: boolean) => void
 }
 
-interface ComPortInfo {
-    path: string
-    manufacturer?: string
-}
-
-export function EnvironmentDialog({
-                                      open,
-                                      onOpenChange,
-                                  }: EnvironmentDialogProps) {
+export function EnvironmentDialog({ open, onOpenChange }: EnvironmentDialogProps) {
     const { t } = useTranslation()
-    const project = useProjectStore((s) => s.project)
-    const updateEnvironment = useProjectStore((s) => s.updateEnvironment)
-    const markDirty = useProjectStore((s) => s.markDirty)
+    const showError = useErrorToast()
+    const env = useEnvironment()
+    const connected = useProjectStore((s) => s.connection?.enabled ?? false)
+    const resources = useSystemResources(open)
 
-    const [ports, setPorts] = useState<ComPortInfo[]>([])
-    const [interfaces, setInterfaces] = useState<NetworkInterfaceInfo[]>([])
+    const [draft, setDraft] = useState<EnvironmentDraft | null>(null)
+    const [tab, setTab] = useState<Tab>('link')
+    const [submitted, setSubmitted] = useState(false)
+    const [busy, setBusy] = useState(false)
+    const initialInput = useRef('')
+    const initialLink = useRef('')
 
-    // RTU
-    const [port, setPort] = useState('')
-    const [baudRate, setBaudRate] = useState(9600)
-    const [dataBits, setDataBits] = useState<7 | 8>(8)
-    const [parity, setParity] = useState<'none' | 'even' | 'odd'>('none')
-    const [stopBits, setStopBits] = useState<1 | 2>(1)
-    const [timeout, setTimeoutValue] = useState(1000)
-    const [retries, setRetries] = useState(2)
-    const [interFrameDelay, setInterFrameDelay] = useState(0)
-    const [rtuMaxRead, setRtuMaxRead] = useState(10)
-
-    // TCP
-    const [network, setNetwork] = useState('')
-    const [interfaceName, setInterfaceName] = useState('')
-    const [tcpPort, setTcpPort] = useState(502)
-    const [unitId, setUnitId] = useState(1)
-    const [tcpTimeout, setTcpTimeout] = useState(1000)
-    const [tcpMaxRead, setTcpMaxRead] = useState(100)
-
-    // Scan
-    const [scanTimeout, setScanTimeout] = useState(1500)
-    const [scanConcurrency, setScanConcurrency] = useState(10)
-
-    // ===========================================================================
-    // ОТКРЫТИЕ / ЗАКРЫТИЕ
-    // ===========================================================================
-
-    function handleOpenChange(nextOpen: boolean) {
-        if (nextOpen && project) {
-            if (project.environment.type === 'rtu') {
-                const rtu = project.environment.rtu
-                setPort(rtu.port)
-                setBaudRate(rtu.baudRate)
-                setDataBits(rtu.dataBits)
-                setParity(rtu.parity)
-                setStopBits(rtu.stopBits)
-                setTimeoutValue(rtu.timeout)
-                setRetries(rtu.retries)
-                setInterFrameDelay(rtu.interFrameDelay ?? 0)
-                setRtuMaxRead(rtu.maxReadRegisters ?? 10)
-            } else {
-                const tcp = project.environment.tcp
-                setNetwork(tcp.network)
-                setInterfaceName(tcp.interfaceName)
-                setTcpPort(tcp.port)
-                setUnitId(tcp.unitId)
-                setTcpTimeout(tcp.timeout)
-                setTcpMaxRead(tcp.maxReadRegisters ?? 100)
-                setScanTimeout(tcp.scan?.timeout ?? 1500)
-                setScanConcurrency(tcp.scan?.concurrency ?? 10)
-            }
-        }
-        onOpenChange(nextOpen)
-    }
-
+    // Значения берутся из проекта в момент открытия и не сбрасываются, пока диалог открыт
+    const wasOpen = useRef(false)
     useEffect(() => {
-        if (!open || !project) return
-
-        void (async () => {
-            try {
-                if (project.environment.type === 'rtu') {
-                    const data = await api.get<ComPortInfo[]>('/api/system/ports')
-                    setPorts(data)
-                } else {
-                    const data = await api.get<NetworkInterfaceInfo[]>(
-                        '/api/system/interfaces'
-                    )
-                    setInterfaces(data)
-                }
-            } catch {
-                // не критично
-            }
-        })()
-    }, [open, project])
-
-    if (!project) return null
-
-    const env = project.environment
-
-    // ===========================================================================
-    // СОХРАНЕНИЕ
-    // ===========================================================================
-
-    function handleApply() {
-        if (!project) return
-
-        if (env.type === 'rtu') {
-            updateEnvironment({
-                type: 'rtu',
-                rtu: {
-                    port,
-                    portFingerprint: env.rtu.portFingerprint,
-                    baudRate,
-                    dataBits,
-                    parity,
-                    stopBits,
-                    timeout,
-                    retries,
-                    interFrameDelay,
-                    maxReadRegisters: rtuMaxRead,
-                    scan: env.rtu.scan,
-                },
-            })
-        } else {
-            updateEnvironment({
-                type: 'tcp',
-                tcp: {
-                    network,
-                    interfaceName,
-                    interfaceFingerprint: env.tcp.interfaceFingerprint,
-                    port: tcpPort,
-                    unitId,
-                    timeout: tcpTimeout,
-                    maxReadRegisters: tcpMaxRead,
-                    concurrency: env.tcp.concurrency,
-                    scan: {
-                        timeout: scanTimeout,
-                        concurrency: scanConcurrency,
-                    },
-                },
-            })
+        if (open && !wasOpen.current && env) {
+            const d = draftFromEnvironment(env)
+            setDraft(d)
+            initialInput.current = JSON.stringify(buildEnvironmentInput(d))
+            initialLink.current = JSON.stringify(d.link)
+            setTab('link')
+            setSubmitted(false)
         }
+        wasOpen.current = open
+    }, [open, env])
 
-        markDirty()
-        toast.success(t('environment.updated'))
-        onOpenChange(false)
+    const errors = useMemo(() => (draft ? validateDraft(draft, t) : {}), [draft, t])
+    if (!draft || !env) return null
+
+    const shown = submitted ? errors : {}
+    const unplaced = submitted ? getUnplacedErrors(errors, draft.kind) : []
+    const changed = JSON.stringify(buildEnvironmentInput(draft)) !== initialInput.current
+    const linkChanged = JSON.stringify(draft.link) !== initialLink.current
+    const tabHasError = (tb: Tab) => submitted && Object.keys(errors).some((k) => k.startsWith(tb))
+
+    async function handleSave() {
+        if (!draft) return
+        setSubmitted(true)
+        const errorTab = getErrorTab(errors)
+        if (errorTab) {
+            setTab(errorTab)
+            return
+        }
+        setBusy(true)
+        try {
+            const { project } = await runtimeApi.updateEnvironment(buildEnvironmentInput(draft))
+            useProjectStore.getState().applyProject(project)
+            toast.success(t('setup.env.saved'), { description: t('setup.env.note') })
+            onOpenChange(false)
+        } catch (e) {
+            showError(e)
+        } finally {
+            setBusy(false)
+        }
     }
 
-    // ===========================================================================
-    // РЕНДЕР
-    // ===========================================================================
+    function resetTab() {
+        if (!draft || tab === 'link') return
+        setDraft({ ...draft, [tab]: getDefaults(draft.kind, tab) })
+    }
 
     return (
-        <Dialog open={open} onOpenChange={handleOpenChange}>
-            <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-auto">
+        <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
+            <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden sm:max-w-xl">
                 <DialogHeader>
-                    <DialogTitle>{t('environment.title')}</DialogTitle>
-                    <DialogDescription>
-                        {env.type === 'rtu'
-                            ? t('environment.rtuHint')
-                            : t('environment.tcpHint')}
-                    </DialogDescription>
+                    <DialogTitle>{t('setup.env.title')}</DialogTitle>
+                    <DialogDescription>{PROTOCOL_INFO[draft.kind].label}</DialogDescription>
                 </DialogHeader>
 
-                <div className="space-y-4 py-2">
-                    {/* ==================== RTU ==================== */}
-                    {env.type === 'rtu' && (
+                <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+                    <TabsList>
+                        {(['link', 'protocol', 'scan'] as const).map((tb) => (
+                            <TabsTrigger key={tb} value={tb} className="gap-1.5">
+                                {t(TAB_LABEL[tb])}
+                                {tabHasError(tb) && <span className="h-1.5 w-1.5 rounded-full bg-destructive" />}
+                            </TabsTrigger>
+                        ))}
+                    </TabsList>
+                </Tabs>
+
+                <form
+                    id="environment-form"
+                    className="-mx-6 flex-1 space-y-4 overflow-y-auto px-6 py-1"
+                    onSubmit={(e) => {
+                        e.preventDefault()
+                        void handleSave()
+                    }}
+                >
+                    {tab === 'link' && (
                         <>
-                            <div className="space-y-2">
-                                <Label>{t('environment.port')}</Label>
-                                {ports.length === 0 ? (
-                                    <Input
-                                        value={port}
-                                        onChange={(e) => setPort(e.target.value)}
-                                        placeholder="COM3"
-                                    />
-                                ) : (
-                                    <Select value={port} onValueChange={setPort}>
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {ports.map((p) => (
-                                                <SelectItem key={p.path} value={p.path}>
-                                                    {p.path}
-                                                    {p.manufacturer ? ` — ${p.manufacturer}` : ''}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                )}
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div className="space-y-2">
-                                    <Label>{t('environment.baudRate')}</Label>
-                                    <Select
-                                        value={String(baudRate)}
-                                        onValueChange={(v) => setBaudRate(Number(v))}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {[1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map(
-                                                (r) => (
-                                                    <SelectItem key={r} value={String(r)}>
-                                                        {t('environment.baudRate.unit', { rate: r })}
-                                                    </SelectItem>
-                                                )
-                                            )}
-                                        </SelectContent>
-                                    </Select>
+                            <LinkFields
+                                kind={draft.kind}
+                                link={draft.link}
+                                errors={shown}
+                                resources={resources}
+                                onChange={(link) => setDraft((d) => (d ? { ...d, link } : d))}
+                            />
+                            {linkChanged && connected && (
+                                <div className="flex gap-2 rounded-md border border-status-warning/40 bg-status-warning/10 p-3 text-xs">
+                                    <AlertTriangle className="h-4 w-4 shrink-0 text-status-warning" />
+                                    {t('setup.env.relink')}
                                 </div>
-
-                                <div className="space-y-2">
-                                    <Label>{t('environment.dataBits')}</Label>
-                                    <Select
-                                        value={String(dataBits)}
-                                        onValueChange={(v) => setDataBits(Number(v) as 7 | 8)}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="7">7</SelectItem>
-                                            <SelectItem value="8">8</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <Label>{t('environment.parity')}</Label>
-                                    <Select
-                                        value={parity}
-                                        onValueChange={(v) =>
-                                            setParity(v as 'none' | 'even' | 'odd')
-                                        }
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="none">
-                                                {t('environment.parity.none')}
-                                            </SelectItem>
-                                            <SelectItem value="even">
-                                                {t('environment.parity.even')}
-                                            </SelectItem>
-                                            <SelectItem value="odd">
-                                                {t('environment.parity.odd')}
-                                            </SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <Label>{t('environment.stopBits')}</Label>
-                                    <Select
-                                        value={String(stopBits)}
-                                        onValueChange={(v) => setStopBits(Number(v) as 1 | 2)}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="1">1</SelectItem>
-                                            <SelectItem value="2">2</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <Label>{t('environment.timeout')}</Label>
-                                    <Input
-                                        type="number"
-                                        value={timeout}
-                                        onChange={(e) => setTimeoutValue(Number(e.target.value))}
-                                        min={100}
-                                    />
-                                </div>
-
-                                <div className="space-y-2">
-                                    <Label>{t('environment.retries')}</Label>
-                                    <Input
-                                        type="number"
-                                        value={retries}
-                                        onChange={(e) => setRetries(Number(e.target.value))}
-                                        min={0}
-                                        max={10}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label>{t('environment.interFrameDelay')}</Label>
-                                <Input
-                                    type="number"
-                                    value={interFrameDelay}
-                                    onChange={(e) => setInterFrameDelay(Number(e.target.value))}
-                                    min={0}
-                                />
-                                <p className="text-xs text-muted-foreground">
-                                    {t('environment.interFrameDelayHint')}
-                                </p>
-                            </div>
-
-                            {/* Максимум регистров при чтении */}
-                            <div className="space-y-2">
-                                <Label>{t('environment.maxReadRegisters')}</Label>
-                                <Input
-                                    type="number"
-                                    value={rtuMaxRead}
-                                    onChange={(e) => setRtuMaxRead(Number(e.target.value))}
-                                    min={1}
-                                    max={125}
-                                />
-                                <p className="text-xs text-muted-foreground">
-                                    {t('environment.maxReadRegistersHint')}
-                                </p>
-                            </div>
+                            )}
                         </>
                     )}
 
-                    {/* ==================== TCP ==================== */}
-                    {env.type === 'tcp' && (
+                    {tab !== 'link' && (
                         <>
-                            <div className="space-y-2">
-                                <Label>{t('environment.interface')}</Label>
-                                {interfaces.length === 0 ? (
-                                    <Input
-                                        value={interfaceName}
-                                        onChange={(e) => setInterfaceName(e.target.value)}
-                                        placeholder="Ethernet"
-                                    />
-                                ) : (
-                                    <Select
-                                        value={interfaceName}
-                                        onValueChange={(v) => {
-                                            setInterfaceName(v)
-                                            const iface = interfaces.find((i) => i.name === v)
-                                            if (iface) setNetwork(iface.cidr)
-                                        }}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {sortInterfaces(interfaces).map((i) => (
-                                                <SelectItem
-                                                    key={i.name}
-                                                    value={i.name}
-                                                    disabled={i.isApipa}
-                                                    className={cn(
-                                                        i.isApipa && 'text-muted-foreground opacity-60',
-                                                        i.isVirtual &&
-                                                        !i.isApipa &&
-                                                        'text-muted-foreground'
-                                                    )}
-                                                >
-                                                    {formatInterfaceLabel(i, t)}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                )}
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label>{t('environment.network')}</Label>
-                                <Input
-                                    value={network}
-                                    onChange={(e) => setNetwork(e.target.value)}
-                                    placeholder="192.168.1.0/24"
-                                />
-                                <p className="text-xs text-muted-foreground">
-                                    {t('environment.networkHint')}
-                                </p>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div className="space-y-2">
-                                    <Label>{t('environment.modbusPort')}</Label>
-                                    <Input
-                                        type="number"
-                                        value={tcpPort}
-                                        onChange={(e) => setTcpPort(Number(e.target.value))}
-                                        min={1}
-                                        max={65535}
-                                    />
-                                </div>
-
-                                <div className="space-y-2">
-                                    <Label>{t('environment.unitId')}</Label>
-                                    <Input
-                                        type="number"
-                                        value={unitId}
-                                        onChange={(e) => setUnitId(Number(e.target.value))}
-                                        min={1}
-                                        max={247}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label>{t('environment.workTimeout')}</Label>
-                                <Input
-                                    type="number"
-                                    value={tcpTimeout}
-                                    onChange={(e) => setTcpTimeout(Number(e.target.value))}
-                                    min={100}
-                                />
-                                <p className="text-xs text-muted-foreground">
-                                    {t('environment.workTimeoutHint')}
-                                </p>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label>{t('environment.maxReadRegisters')}</Label>
-                                <Input
-                                    type="number"
-                                    value={tcpMaxRead}
-                                    onChange={(e) => setTcpMaxRead(Number(e.target.value))}
-                                    min={1}
-                                    max={125}
-                                />
-                                <p className="text-xs text-muted-foreground">
-                                    {t('environment.maxReadRegistersHint')}
-                                </p>
-                            </div>
-
-                            <div className="pt-2 border-t">
-                                <h4 className="text-sm font-medium mb-3">
-                                    {t('environment.scanSection')}
-                                </h4>
-
-                                <div className="grid grid-cols-2 gap-3">
-                                    <div className="space-y-2">
-                                        <Label>{t('environment.scanTimeout')}</Label>
-                                        <Input
-                                            type="number"
-                                            value={scanTimeout}
-                                            onChange={(e) => setScanTimeout(Number(e.target.value))}
-                                            min={100}
-                                        />
-                                    </div>
-
-                                    <div className="space-y-2">
-                                        <Label>{t('environment.scanConcurrency')}</Label>
-                                        <Input
-                                            type="number"
-                                            value={scanConcurrency}
-                                            onChange={(e) =>
-                                                setScanConcurrency(Number(e.target.value))
-                                            }
-                                            min={1}
-                                            max={100}
-                                        />
-                                    </div>
-                                </div>
-                                <p className="text-xs text-muted-foreground mt-2">
-                                    {t('environment.scanHint')}
-                                </p>
-                            </div>
+                            <SettingsFields
+                                specs={tab === 'protocol' ? PROTOCOL_SETTINGS[draft.kind] : SCAN_SETTINGS[draft.kind]}
+                                values={tab === 'protocol' ? draft.protocol : draft.scan}
+                                prefix={tab}
+                                errors={shown}
+                                onChange={(key, value) =>
+                                    setDraft((d) => (d ? { ...d, [tab]: { ...d[tab], [key]: value } } : d))
+                                }
+                            />
+                            <Button type="button" variant="ghost" size="sm" onClick={resetTab}>
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                {t('setup.env.defaults')}
+                            </Button>
                         </>
                     )}
-                </div>
+
+                    {unplaced.length > 0 && (
+                        <div className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs">
+                            <AlertCircle className="h-4 w-4 shrink-0 text-destructive" />
+                            <div>
+                                <div className="font-medium">{t('setup.fixErrors')}</div>
+                                {unplaced.map((m) => (
+                                    <div key={m} className="font-mono">
+                                        {m}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </form>
 
                 <DialogFooter>
-                    <Button variant="outline" onClick={() => handleOpenChange(false)}>
+                    <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
                         {t('common.cancel')}
                     </Button>
-                    <Button onClick={handleApply}>{t('common.save')}</Button>
+                    <Button type="submit" form="environment-form" disabled={busy || !changed} className={cn(busy && 'gap-2')}>
+                        {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                        {t('common.apply')}
+                    </Button>
                 </DialogFooter>
             </DialogContent>
         </Dialog>

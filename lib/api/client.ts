@@ -22,6 +22,29 @@ export class ApiClientError extends Error {
     }
 }
 
+/** Ошибка в одном виде для UI: из ApiClientError, ErrorPayload (результат по параметру) или Error. */
+export interface ClientErrorInfo {
+    code: ClientErrorCode
+    message: string
+    params: ErrorParams
+    details?: unknown
+}
+
+function isErrorPayload(e: unknown): e is ErrorPayload {
+    return (
+        typeof e === 'object' &&
+        e !== null &&
+        typeof (e as ErrorPayload).code === 'string' &&
+        typeof (e as ErrorPayload).message === 'string'
+    )
+}
+
+export function toClientError(e: unknown): ClientErrorInfo {
+    if (e instanceof ApiClientError) return { code: e.code, message: e.message, params: e.params, details: e.details }
+    if (isErrorPayload(e)) return { code: e.code, message: e.message, params: e.params ?? {}, details: e.details }
+    return { code: 'internal', message: e instanceof Error ? e.message : String(e), params: {} }
+}
+
 export function isAbortError(e: unknown): boolean {
     return e instanceof DOMException && e.name === 'AbortError'
 }

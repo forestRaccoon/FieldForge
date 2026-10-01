@@ -1,26 +1,27 @@
 import type { Metadata } from 'next'
+import { cookies } from 'next/headers'
 import { Inter } from 'next/font/google'
-import { Toaster } from 'sonner'
 import { AppShell } from '@components/layout/AppShell'
+import { ClientProviders } from '@components/layout/ClientProviders'
+import { LOCALE_COOKIE, parseLocale } from '@lib/i18n/locale'
 import './globals.css'
 
 const inter = Inter({ subsets: ['latin', 'cyrillic'] })
 
 export const metadata: Metadata = {
     title: 'FieldForge',
-    description: 'Конфигуратор Modbus-устройств',
+    description: 'Конфигуратор промышленных устройств: Modbus, CANopen, BACnet',
 }
 
-export default function RootLayout({
-                                       children,
-                                   }: {
-    children: React.ReactNode
-}) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+    const locale = parseLocale((await cookies()).get(LOCALE_COOKIE)?.value)
+
     return (
-        <html lang="ru" className="dark">
+        <html lang={locale} className="dark">
         <body className={inter.className}>
-        <AppShell>{children}</AppShell>
-        <Toaster position="bottom-right" richColors closeButton />
+        <ClientProviders locale={locale}>
+            <AppShell>{children}</AppShell>
+        </ClientProviders>
         </body>
         </html>
     )
