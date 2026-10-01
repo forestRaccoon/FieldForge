@@ -1,16 +1,20 @@
 import {
-    type Profile,
-    makeProfileKey,
+    collectProfileWarnings,
+    compareSemver,
     getProfileKey,
+    type Localized,
+    type Profile,
+    type Protocol,
+    type SchemaIssue,
 } from '@core/models'
+import { createLogger } from '@core/utils/logger'
 import {
+    deleteProfileFile,
     loadAllProfiles,
     loadProfileByKey,
-    saveProfile,
-    deleteProfile,
+    saveProfileDocument,
     type ProfileLoadError,
 } from './ProfileLoader'
-import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('ProfileRegistry')
 
@@ -18,22 +22,34 @@ const log = createLogger('ProfileRegistry')
 // ТИПЫ
 // =============================================================================
 
-export interface ReloadResult {
-    /** Сколько профилей загружено. */
-    loaded: number
-    /** Ошибки загрузки отдельных файлов. */
-    errors: ProfileLoadError[]
+export interface ProfileConflict {
+    /** code — тот же code с другим id; id — тот же id с другим code. */
+    type: 'code' | 'id'
+    newKey: string
+    existingKey: string
+    message: string
 }
 
-export interface ProfileConflict {
-    /** Тип конфликта. */
-    type: 'code' | 'id'
-    /** Ключ нового профиля. */
-    newKey: string
-    /** Ключ существующего профиля, с которым конфликт. */
-    existingKey: string
-    /** Сообщение для пользователя. */
-    message: string
+export interface CatalogVersion {
+    key: string
+    version: string
+    protocols: Protocol[]
+    warningCount: number
+}
+
+export interface CatalogEntry {
+    code: string
+    vendorCode: string
+    vendor: string
+    model: string
+    type: Localized
+    /** От новой к старой. */
+    versions: CatalogVersion[]
+}
+
+interface Entry {
+    profile: Profile
+    warnings: SchemaIssue[]
 }
 
 // =============================================================================
@@ -41,260 +57,194 @@ export interface ProfileConflict {
 // =============================================================================
 
 class ProfileRegistryImpl {
-    /** Все профили по ключу `code@version`. */
-    private profiles = new Map<string, Profile>()
-
-    /** Индекс: `id` (UUID) → ключ профиля. Для поиска дублей по UUID. */
-    private byId = new Map<string, string>()
-
-    /** Индекс: `code` → список ключей (все версии одного устройства). */
-    private byCode = new Map<string, string[]>()
-
-    /** Ошибки последней загрузки. */
-    private lastErrors: ProfileLoadError[] = []
-
-    /** Флаг: загружен ли каталог. */
+    private entries = new Map<string, Entry>()
+    /** UUID профиля → code. Все версии одной модели имеют один id. */
+    private codeById = new Map<string, string>()
+    private errors: ProfileLoadError[] = []
     private loaded = false
+    private loading: Promise<void> | null = null
 
     // ===========================================================================
     // ЗАГРУЗКА
     // ===========================================================================
 
-    /**
-     * Загружает весь каталог профилей с диска.
-     * Перезаписывает текущее состояние реестра.
-     *
-     * Если каталог уже загружен — старые данные полностью заменяются новыми.
-     */
-    async reload(): Promise<ReloadResult> {
-        const { profiles, errors } = await loadAllProfiles()
-
-        // Сбрасываем индексы
-        this.profiles.clear()
-        this.byId.clear()
-        this.byCode.clear()
-        this.lastErrors = errors
-
-        // Заполняем заново
-        for (const profile of profiles) {
-            const key = getProfileKey(profile)
-
-            // Проверка на дубли по key (не должно случиться, если loadAllProfiles
-            // работает корректно, но подстрахуемся)
-            if (this.profiles.has(key)) {
-                log.warn(`Дубликат ключа профиля: ${key}. Пропущен.`)
-                continue
-            }
-
-            this.profiles.set(key, profile)
-            this.byId.set(profile.id, key)
-
-            const codeKeys = this.byCode.get(profile.code) ?? []
-            codeKeys.push(key)
-            this.byCode.set(profile.code, codeKeys)
-        }
-
-        this.loaded = true
-        log.info(`Реестр загружен: ${this.profiles.size} профилей`)
-
-        return {
-            loaded: this.profiles.size,
-            errors,
-        }
+    ensureLoaded(): Promise<void> {
+        return this.loaded ? Promise.resolve() : this.reload()
     }
 
-    /**
-     * Гарантирует, что каталог загружен.
-     * Если ещё не загружен — загружает. Идемпотентно.
-     */
-    async ensureLoaded(): Promise<void> {
-        if (!this.loaded) {
-            await this.reload()
+    /** Параллельные вызовы ждут одну загрузку. */
+    reload(): Promise<void> {
+        if (!this.loading) {
+            this.loading = this.doReload().finally(() => {
+                this.loading = null
+            })
         }
+        return this.loading
+    }
+
+    private async doReload(): Promise<void> {
+        const { profiles, errors } = await loadAllProfiles()
+        const entries = new Map<string, Entry>()
+        const codeById = new Map<string, string>()
+
+        for (const { profile, warnings, filePath } of profiles) {
+            const key = getProfileKey(profile)
+            const owner = codeById.get(profile.id)
+            if (owner && owner !== profile.code) {
+                errors.push({
+                    filePath,
+                    reason: 'schema',
+                    message: `UUID ${profile.id} уже используется профилем ${owner}`,
+                    issues: [],
+                })
+                continue
+            }
+            entries.set(key, { profile, warnings })
+            codeById.set(profile.id, profile.code)
+        }
+
+        this.entries = entries
+        this.codeById = codeById
+        this.errors = errors
+        this.loaded = true
+        log.info(`Реестр загружен: ${entries.size} профилей`)
     }
 
     // ===========================================================================
     // ЧТЕНИЕ
     // ===========================================================================
 
-    /**
-     * Возвращает профиль по ключу `code@version`.
-     * Если в реестре нет — пытается загрузить с диска вручную
-     * (на случай, если профиль добавлен извне без перезагрузки).
-     */
-    async getByKey(key: string): Promise<Profile | null> {
+    get(key: string): Profile | null {
+        return this.entries.get(key)?.profile ?? null
+    }
+
+    /** С подгрузкой с диска, если профиль появился в обход реестра. */
+    async getOrLoad(key: string): Promise<Profile | null> {
         await this.ensureLoaded()
-
-        const cached = this.profiles.get(key)
+        const cached = this.get(key)
         if (cached) return cached
-
-        // Пробуем загрузить с диска (вдруг файл появился, но реестр не перезагружался)
-        const profile = await loadProfileByKey(key)
-        if (profile) {
-            // Добавляем в реестр
-            this.profiles.set(key, profile)
-            this.byId.set(profile.id, key)
-            const codeKeys = this.byCode.get(profile.code) ?? []
-            codeKeys.push(key)
-            this.byCode.set(profile.code, codeKeys)
-        }
-
-        return profile
+        const result = await loadProfileByKey(key)
+        if (!result || !result.ok) return null
+        this.put(result.loaded.profile, result.loaded.warnings)
+        return result.loaded.profile
     }
 
-    /**
-     * Синхронный доступ без fallback на диск.
-     * Возвращает null, если профиля нет в реестре.
-     */
-    getByKeySync(key: string): Profile | null {
-        return this.profiles.get(key) ?? null
+    getWarnings(key: string): SchemaIssue[] {
+        return this.entries.get(key)?.warnings ?? []
     }
 
-    /**
-     * Все профили в реестре.
-     */
     getAll(): Profile[] {
-        return Array.from(this.profiles.values())
+        return Array.from(this.entries.values(), (e) => e.profile)
     }
 
-    /**
-     * Все версии одного устройства по code.
-     * Например: getByCode('veda-mc.vf-101') → [1.0.0, 1.1.0, 1.2.0]
-     */
+    /** Все версии модели, от новой к старой. */
     getByCode(code: string): Profile[] {
-        const keys = this.byCode.get(code) ?? []
-        return keys
-            .map((k) => this.profiles.get(k))
-            .filter((p): p is Profile => p !== undefined)
+        return this.getAll()
+            .filter((p) => p.code === code)
+            .sort((a, b) => compareSemver(b.version, a.version))
     }
 
-    /**
-     * Профиль по UUID. Используется редко, но полезно для проверки конфликтов.
-     */
-    getById(id: string): Profile | null {
-        const key = this.byId.get(id)
-        if (!key) return null
-        return this.profiles.get(key) ?? null
-    }
-
-    /**
-     * Проверяет существование профиля по ключу.
-     */
-    has(key: string): boolean {
-        return this.profiles.has(key)
-    }
-
-    /**
-     * Количество профилей в реестре.
-     */
-    get size(): number {
-        return this.profiles.size
-    }
-
-    /**
-     * Ошибки последней загрузки каталога.
-     */
     getErrors(): ProfileLoadError[] {
-        return [...this.lastErrors]
+        return [...this.errors]
+    }
+
+    get size(): number {
+        return this.entries.size
+    }
+
+    getCatalog(): CatalogEntry[] {
+        const byCode = new Map<string, CatalogEntry>()
+        for (const [key, { profile, warnings }] of this.entries) {
+            let entry = byCode.get(profile.code)
+            if (!entry) {
+                entry = {
+                    code: profile.code,
+                    vendorCode: profile.code.slice(0, profile.code.indexOf('.')),
+                    vendor: profile.vendor,
+                    model: profile.model,
+                    type: profile.type,
+                    versions: [],
+                }
+                byCode.set(profile.code, entry)
+            }
+            entry.versions.push({
+                key,
+                version: profile.version,
+                protocols: [...profile.protocols],
+                warningCount: warnings.length,
+            })
+        }
+        const result = Array.from(byCode.values())
+        for (const e of result) e.versions.sort((a, b) => compareSemver(b.version, a.version))
+        return result.sort((a, b) => a.vendor.localeCompare(b.vendor) || a.model.localeCompare(b.model))
     }
 
     // ===========================================================================
-    // ПРОВЕРКА КОНФЛИКТОВ
+    // КОНФЛИКТЫ
     // ===========================================================================
 
-    /**
-     * Проверяет, можно ли импортировать профиль, не нарушая целостность каталога.
-     *
-     * Возможные конфликты:
-     *   1. Тот же `code@version` уже есть — это перезапись существующего.
-     *   2. Тот же `code` с другим `id` — конфликт: два разных профиля
-     *      с одинаковым человекочитаемым кодом.
-     *   3. Тот же `id` с другим `code` — конфликт: тот же профиль переименован,
-     *      но это не поддерживается (id должен быть уникален по смыслу).
-     *
-     * Возвращает массив конфликтов. Пустой массив — импорт безопасен.
-     */
     checkConflicts(profile: Profile): ProfileConflict[] {
         const conflicts: ProfileConflict[] = []
         const newKey = getProfileKey(profile)
 
-        // Конфликт 2: тот же code с другим id
-        const sameCodeProfiles = this.getByCode(profile.code)
-        for (const existing of sameCodeProfiles) {
+        for (const existing of this.getByCode(profile.code)) {
             if (existing.id !== profile.id) {
                 conflicts.push({
                     type: 'code',
                     newKey,
                     existingKey: getProfileKey(existing),
-                    message: `Code "${profile.code}" уже используется профилем с другим UUID (${existing.id}). Автор должен изменить code.`,
+                    message: `Code "${profile.code}" уже используется профилем с другим UUID (${existing.id})`,
                 })
+                break
             }
         }
 
-        // Конфликт 3: тот же id с другим code
-        const sameIdProfile = this.getById(profile.id)
-        if (sameIdProfile) {
-            const existingKey = getProfileKey(sameIdProfile)
-            if (sameIdProfile.code !== profile.code) {
-                conflicts.push({
-                    type: 'id',
-                    newKey,
-                    existingKey,
-                    message: `UUID ${profile.id} уже используется профилем с code "${sameIdProfile.code}". Это тот же профиль с переименованным code?`,
-                })
-            }
+        const ownerCode = this.codeById.get(profile.id)
+        if (ownerCode && ownerCode !== profile.code) {
+            const existing = this.getByCode(ownerCode)[0]
+            conflicts.push({
+                type: 'id',
+                newKey,
+                existingKey: existing ? getProfileKey(existing) : ownerCode,
+                message: `UUID ${profile.id} уже используется профилем ${ownerCode}`,
+            })
         }
 
         return conflicts
     }
 
     // ===========================================================================
-    // ИЗМЕНЕНИЕ
+    // ИЗМЕНЕНИЕ (точечно, без перечитывания каталога)
     // ===========================================================================
 
-    /**
-     * Сохраняет профиль в каталог и добавляет его в реестр.
-     * Перезаписывает существующий, если ключ совпадает.
-     *
-     * ВАЖНО: перед вызовом нужно проверить конфликты через `checkConflicts`.
-     */
-    async save(profile: Profile): Promise<void> {
-        await saveProfile(profile)
-        await this.reload()
+    /** Перед вызовом нужно проверить checkConflicts. */
+    async save(profile: Profile, document: unknown): Promise<void> {
+        await this.ensureLoaded()
+        await saveProfileDocument(profile, document)
+        this.put(profile, collectProfileWarnings(profile))
     }
 
-    /**
-     * Удаляет профиль из каталога и реестра.
-     * Возвращает true, если профиль был удалён.
-     */
     async remove(key: string): Promise<boolean> {
-        const profile = this.profiles.get(key)
-        if (!profile) return false
-
-        const deleted = await deleteProfile(profile.code, profile.version)
-        if (deleted) {
-            await this.reload()
-        }
+        await this.ensureLoaded()
+        const entry = this.entries.get(key)
+        if (!entry) return false
+        const deleted = await deleteProfileFile(entry.profile.code, entry.profile.version)
+        this.entries.delete(key)
+        if (this.getByCode(entry.profile.code).length === 0) this.codeById.delete(entry.profile.id)
         return deleted
     }
+
+    private put(profile: Profile, warnings: SchemaIssue[]): void {
+        this.entries.set(getProfileKey(profile), { profile, warnings })
+        this.codeById.set(profile.id, profile.code)
+    }
 }
 
 // =============================================================================
-// СИНГЛТОН
+// СИНГЛТОН (один на процесс, в том числе в продакшен-сборке)
 // =============================================================================
 
-/**
- * Единственный экземпляр реестра на всё приложение.
- * В Next.js Route Handlers могут перезагружаться между запросами,
- * поэтому синглтон нужно хранить в globalThis.
- */
-const globalForRegistry = globalThis as unknown as {
-    __profileRegistry?: ProfileRegistryImpl
-}
+const REGISTRY_KEY = Symbol.for('field-forge.profileRegistry')
+const g = globalThis as unknown as { [REGISTRY_KEY]?: ProfileRegistryImpl }
 
-export const profileRegistry: ProfileRegistryImpl =
-    globalForRegistry.__profileRegistry ?? new ProfileRegistryImpl()
-
-if (process.env.NODE_ENV !== 'production') {
-    globalForRegistry.__profileRegistry = profileRegistry
-}
+export const profileRegistry: ProfileRegistryImpl = g[REGISTRY_KEY] ?? (g[REGISTRY_KEY] = new ProfileRegistryImpl())

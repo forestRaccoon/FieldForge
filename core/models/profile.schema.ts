@@ -4,272 +4,339 @@ import {
     SemverSchema,
     LocalizedSchema,
     ByteOrderSchema,
-    SLAVE_ID_MIN,
-    SLAVE_ID_MAX,
+    SerialFormatSchema,
+    SlaveIdSchema,
+    PortSchema,
+    intOrHex,
+    DEFAULT_BYTE_ORDER,
+    type ByteOrder,
+    type Localized,
 } from './common.schema'
+import {
+    PROTOCOLS,
+    PROTOCOL_FAMILIES,
+    FAMILY_LABELS,
+    getFamilies,
+    isRawValueFamily,
+    type ProtocolFamily,
+} from './protocol'
+import {
+    ParameterTypeSchema,
+    getIntRange,
+    getTypeBitWidth,
+    describeType,
+    type ParameterType,
+} from './type.schema'
+import {
+    ParameterAddressSchema,
+    ModbusAddressSchema,
+    getModbusSpan,
+    getAddressFamilies,
+    getBacnetValueClass,
+    getBacnetObjectRole,
+    isBacnetStringProperty,
+    isBitArea,
+    isReadOnlyArea,
+    MODBUS_MAX_ADDRESS,
+    MODBUS_MAX_READ_REGISTERS,
+    BACNET_MAX_INSTANCE,
+    type ModbusArea,
+} from './address.schema'
+import { decimalsOf, roundTo, isMultipleOf, hex } from './numeric'
+import { formatZodIssues, readStringField, type SchemaIssue } from './issues'
 
 // =============================================================================
 // КОНСТАНТЫ
 // =============================================================================
 
-export const PROFILE_SCHEMA_VERSION = '1.0'
+export const PROFILE_SCHEMA_VERSION = '2.0'
 
-export const CODE_REGEX = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/
+/** vendor.model: строчные латинские буквы, цифры, дефис; ровно одна точка. */
+export const CODE_REGEX = /^[a-z0-9-]+\.[a-z0-9-]+$/
 
-export const MOTOR_MODES = ['U/f', 'SVC', 'FVC', 'PMU/f', 'PMSVC', 'PMFVC'] as const
-export type MotorMode = (typeof MOTOR_MODES)[number]
-
-export const PARAMETER_TYPES = [
-    'int16',
-    'uint16',
-    'int32',
-    'uint32',
-    'float32',
-] as const
-export type ParameterType = (typeof PARAMETER_TYPES)[number]
-
-export const VALUE_TYPES = ['enum', 'numeric', 'digits'] as const
-export type ValueType = (typeof VALUE_TYPES)[number]
-
-export const EDIT_MODES = ['run', 'stop'] as const
-export type EditMode = (typeof EDIT_MODES)[number]
+export const SECTION_NAMES = ['configuration', 'monitoring', 'communication'] as const
+export type SectionName = (typeof SECTION_NAMES)[number]
 
 export const ACCESS_LEVELS = ['r', 'w', 'rw'] as const
 export type AccessLevel = (typeof ACCESS_LEVELS)[number]
 
-export const PROTOCOLS = [
-    'modbus-rtu',
-    'modbus-tcp',
-    'profibus-dp',
-    'can',
-    'bacnet',
+export const EDIT_MODES = ['run', 'stop'] as const
+export type EditMode = (typeof EDIT_MODES)[number]
+
+export const VALUE_TYPES = ['enum', 'numeric', 'digits', 'text', 'bytes'] as const
+export type ValueType = (typeof VALUE_TYPES)[number]
+
+export const CANOPEN_BITRATES = [10000, 20000, 50000, 125000, 250000, 500000, 800000, 1000000] as const
+
+export const CONNECTION_ROLES = [
+    'modbus.slaveId',
+    'modbus.rtu.baudRate',
+    'modbus.rtu.dataBits',
+    'modbus.rtu.parity',
+    'modbus.rtu.stopBits',
+    'canopen.nodeId',
+    'canopen.bitrate',
+    'bacnet.deviceInstance',
 ] as const
-export type Protocol = (typeof PROTOCOLS)[number]
+export type ConnectionRole = (typeof CONNECTION_ROLES)[number]
 
-// =============================================================================
-// УТИЛИТЫ
-// =============================================================================
-
-export function getRegisterCount(type: ParameterType): number {
-    return type === 'int16' || type === 'uint16' ? 1 : 2
+export function getConnectionRoleFamily(role: ConnectionRole): ProtocolFamily {
+    return role.slice(0, role.indexOf('.')) as ProtocolFamily
 }
 
-export function getAddressRange(
-    address: number,
-    type: ParameterType
-): [number, number] {
-    const count = getRegisterCount(type)
-    return [address, address + count - 1]
-}
+export const MAX_DECIMALS = 10
+
+/** Каноническое значение параметра: число в инженерных единицах или строка (text, bytes в hex). */
+export type ParameterValue = number | string
 
 // =============================================================================
 // DEFAULTS
 // =============================================================================
 
-const RtuDefaultsSchema = z.object({
-    baudRate: z.number().int().positive(),
-    dataBits: z.union([z.literal(7), z.literal(8)]),
-    parity: z.enum(['none', 'even', 'odd']),
-    stopBits: z.union([z.literal(1), z.literal(2)]),
-})
+const ModbusDefaultsSchema = z
+    .object({
+        slaveId: SlaveIdSchema,
+        /** Обязателен, если в protocols есть modbus-rtu. */
+        rtu: SerialFormatSchema.optional(),
+        byteOrder: ByteOrderSchema.default(() => ({ ...DEFAULT_BYTE_ORDER })),
+        /** Предел устройства. Фактический предел = min(окружение, профиль). */
+        maxReadRegisters: z.number().int().min(1).max(MODBUS_MAX_READ_REGISTERS).optional(),
+    })
+    .strict()
 
-const DefaultsSchema = z.object({
-    slaveId: z.number().int().min(SLAVE_ID_MIN).max(SLAVE_ID_MAX),
-    rtu: RtuDefaultsSchema,
-    byteOrder: ByteOrderSchema,
-})
+const CanopenDefaultsSchema = z
+    .object({
+        nodeId: z.number().int().min(1).max(127),
+        bitrate: z
+            .number()
+            .int()
+            .refine((v) => (CANOPEN_BITRATES as readonly number[]).includes(v), {
+                message: `Допустимые скорости CiA: ${CANOPEN_BITRATES.join(', ')}`,
+            }),
+        /** Период heartbeat самого устройства, мс. */
+        heartbeatMs: z.number().int().min(0).max(65535).optional(),
+    })
+    .strict()
+
+const BacnetDefaultsSchema = z
+    .object({
+        /** Только для ручного добавления; при сканировании берётся фактический. */
+        deviceInstance: z.number().int().min(0).max(BACNET_MAX_INSTANCE),
+        port: PortSchema.default(47808),
+    })
+    .strict()
+
+const DefaultsSchema = z
+    .object({
+        modbus: ModbusDefaultsSchema.optional(),
+        canopen: CanopenDefaultsSchema.optional(),
+        bacnet: BacnetDefaultsSchema.optional(),
+    })
+    .strict()
 export type ProfileDefaults = z.infer<typeof DefaultsSchema>
 
 // =============================================================================
-// ИДЕНТИФИКАЦИЯ
+// IDENTIFICATION
 // =============================================================================
 
-const FingerprintEntrySchema = z.object({
-    address: z.number().int().nonnegative(),
-    type: z.enum(PARAMETER_TYPES),
-    /**
-     * Ожидаемое значение. Может быть одним числом или массивом —
-     * во втором случае достаточно совпадения с любым элементом.
-     */
-    expected: z.union([z.number(), z.array(z.number()).min(1)]),
-})
+const FingerprintEntrySchema = z
+    .object({
+        address: ModbusAddressSchema,
+        type: ParameterTypeSchema,
+        /** Одно значение или список — достаточно совпадения с любым. */
+        expected: z.union([z.number(), z.array(z.number()).min(1)]),
+    })
+    .strict()
+    .superRefine((e, ctx) => {
+        if (e.type.kind === 'string' || e.type.kind === 'octets') {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['type'],
+                message: 'В fingerprint допустимы только bool, int и float',
+            })
+        } else if (getModbusSpan(e.address.area, e.type) === null) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['address', 'area'],
+                message: modbusPlacementError(e.address.area, e.type),
+            })
+        }
+    })
+export type FingerprintEntry = z.infer<typeof FingerprintEntrySchema>
 
-const DeviceIdSchema = z.object({
-    vendorName: z.string().min(1),
-    productName: z.string().min(1),
-})
+const ModbusIdentificationSchema = z
+    .object({
+        /** Сравнивается без учёта регистра, пробелов по краям и завершающих \0. */
+        deviceId: z
+            .object({
+                vendorName: z.string().trim().min(1),
+                productName: z.string().trim().min(1),
+            })
+            .strict()
+            .optional(),
+        fingerprint: z.array(FingerprintEntrySchema).min(1).optional(),
+    })
+    .strict()
+    .refine((m) => m.deviceId !== undefined || m.fingerprint !== undefined, {
+        message: 'Укажите deviceId и/или fingerprint',
+    })
 
-const IdentificationSchema = z.object({
-    deviceId: DeviceIdSchema,
-    fingerprint: z.array(FingerprintEntrySchema).min(1).optional(),
-})
+const CanopenIdentificationSchema = z
+    .object({
+        identityObject: z
+            .object({
+                vendorId: intOrHex(0, 0xffffffff),
+                productCode: intOrHex(0, 0xffffffff),
+                /** Сравнивается только старшая часть (major, биты 31..16). */
+                revisionNumber: intOrHex(0, 0xffffffff).optional(),
+            })
+            .strict(),
+    })
+    .strict()
+
+const BacnetIdentificationSchema = z
+    .object({
+        deviceObject: z
+            .object({
+                /** ASHRAE Vendor ID (не путать с CiA vendorId CANopen). */
+                vendorId: z.number().int().min(0).max(65535),
+                modelName: z.string().trim().min(1),
+                /** Сравнивается по началу строки: "1." подходит к "1.0.3". */
+                firmwareRevision: z.string().trim().min(1).optional(),
+            })
+            .strict(),
+    })
+    .strict()
+
+const IdentificationSchema = z
+    .object({
+        modbus: ModbusIdentificationSchema.optional(),
+        canopen: CanopenIdentificationSchema.optional(),
+        bacnet: BacnetIdentificationSchema.optional(),
+    })
+    .strict()
 export type ProfileIdentification = z.infer<typeof IdentificationSchema>
 
 // =============================================================================
 // STATUS
 // =============================================================================
 
-const StatusBitSchema = z.object({
-    runStatusKey: z.string().min(1),
-    mode: z.literal('bit'),
-    data: z.array(z.number().int().min(0).max(15)).min(1),
-})
-
-const StatusValueSchema = z.object({
-    runStatusKey: z.string().min(1),
-    mode: z.literal('value'),
-    data: z.array(z.number()).min(1),
-})
-
-export const StatusSchema = z.discriminatedUnion('mode', [
-    StatusBitSchema,
-    StatusValueSchema,
-])
+export const StatusSchema = z
+    .object({
+        /** key параметра, по которому определяется «работает». */
+        source: z.string().min(1),
+        /** bit — работает, если установлен любой из битов data; value — если значение входит в data. */
+        mode: z.enum(['bit', 'value']),
+        /** Канонические значения (после enumOffset). */
+        data: z.array(z.number().int()).min(1),
+    })
+    .strict()
 export type ProfileStatus = z.infer<typeof StatusSchema>
 
 // =============================================================================
 // ГРУППЫ
 // =============================================================================
 
-const GroupSchema = z.object({
-    id: z.string().min(1),
-    name: LocalizedSchema,
-    advanced: z.boolean().optional().default(false),
-})
+const GroupSchema = z
+    .object({
+        id: z.string().min(1),
+        name: LocalizedSchema,
+    })
+    .strict()
 export type ProfileGroup = z.infer<typeof GroupSchema>
 
 // =============================================================================
 // ПАРАМЕТРЫ
 // =============================================================================
 
-const BaseParameterSchema = z.object({
-    key: z.string().min(1),
+const ParameterBase = {
+    /** Уникален на весь профиль. */
+    key: z.string().min(1).max(64),
     group: z.string().min(1),
     name: LocalizedSchema,
-    address: z.number().int().nonnegative(),
-    type: z.enum(PARAMETER_TYPES),
-    access: z.enum(ACCESS_LEVELS),
-    editMode: z.enum(EDIT_MODES),
-    default: z.number(),
-    modes: z.array(z.enum(MOTOR_MODES)).min(1).optional(),
-    requiresReconnect: z.boolean().optional().default(false),
-
-    connectionRole: z
-        .enum([
-            'slaveId',
-            'rtu.baudRate',
-            'rtu.dataBits',
-            'rtu.parity',
-            'rtu.stopBits',
-        ])
-        .optional(),
-
     description: LocalizedSchema.optional(),
-})
+    address: ParameterAddressSchema,
+    /** Кодирование на проводе для Modbus и CANopen. Для BACnet игнорируется. */
+    type: ParameterTypeSchema,
+    access: z.enum(ACCESS_LEVELS),
+    editMode: z.enum(EDIT_MODES).default('run'),
+    connectionRole: z.enum(CONNECTION_ROLES).optional(),
+}
 
-const DigitSpecSchema = z.object({
-    position: z.number().int().min(0),
-    name: LocalizedSchema,
-    values: z.record(z.string(), LocalizedSchema),
-})
+const DigitSpecSchema = z
+    .object({
+        position: z.number().int().min(0).max(9),
+        name: LocalizedSchema,
+        values: z.record(z.string(), LocalizedSchema),
+    })
+    .strict()
 export type DigitSpec = z.infer<typeof DigitSpecSchema>
 
-const EnumParameterObject = BaseParameterSchema.extend({
-    valueType: z.literal('enum'),
-    values: z.record(z.string(), LocalizedSchema),
-})
+const EnumParameterObject = z
+    .object({
+        ...ParameterBase,
+        valueType: z.literal('enum'),
+        values: z.record(z.string(), LocalizedSchema),
+        default: z.number().int().optional(),
+    })
+    .strict()
 
-const NumericParameterObject = BaseParameterSchema.extend({
-    valueType: z.literal('numeric'),
-    min: z.number(),
-    max: z.number(),
-    scale: z.number().positive().optional().default(1),
-    unit: LocalizedSchema.optional(),
-})
+const NumericParameterObject = z
+    .object({
+        ...ParameterBase,
+        valueType: z.literal('numeric'),
+        /** Все значения в инженерных единицах. Без min/max — диапазон из type и scale. */
+        min: z.number().finite().optional(),
+        max: z.number().finite().optional(),
+        /** Инженерное = сырое × scale (Modbus, CANopen). По умолчанию 1. */
+        scale: z.number().positive().finite().optional(),
+        /** Знаков после запятой при отображении. По умолчанию — из scale (для int). */
+        decimals: z.number().int().min(0).max(MAX_DECIMALS).optional(),
+        unit: LocalizedSchema.optional(),
+        default: z.number().finite().optional(),
+    })
+    .strict()
 
-const DigitsParameterObject = BaseParameterSchema.extend({
-    valueType: z.literal('digits'),
-    digits: z.array(DigitSpecSchema).min(1),
-})
+const DigitsParameterObject = z
+    .object({
+        ...ParameterBase,
+        valueType: z.literal('digits'),
+        digits: z.array(DigitSpecSchema).min(1),
+        default: z.number().int().nonnegative().optional(),
+    })
+    .strict()
 
-const ParameterSchemaBase = z.discriminatedUnion('valueType', [
+const TextParameterObject = z
+    .object({
+        ...ParameterBase,
+        valueType: z.literal('text'),
+        default: z.string().optional(),
+    })
+    .strict()
+
+const BytesParameterObject = z
+    .object({
+        ...ParameterBase,
+        valueType: z.literal('bytes'),
+    })
+    .strict()
+
+const ParameterUnion = z.discriminatedUnion('valueType', [
     EnumParameterObject,
     NumericParameterObject,
     DigitsParameterObject,
+    TextParameterObject,
+    BytesParameterObject,
 ])
 
-export const ParameterSchema = ParameterSchemaBase.superRefine((param, ctx) => {
-    if (param.valueType === 'enum') {
-        if (param.type !== 'int16' && param.type !== 'uint16') {
-            ctx.addIssue({
-                code: 'custom',
-                message: `enum совместим только с int16/uint16, получено ${param.type}`,
-                path: ['type'],
-            })
-        }
-        if (Object.keys(param.values).length === 0) {
-            ctx.addIssue({
-                code: 'custom',
-                message: 'values не может быть пустым',
-                path: ['values'],
-            })
-        }
-        if (!(String(param.default) in param.values)) {
-            ctx.addIssue({
-                code: 'custom',
-                message: `default=${param.default} отсутствует в values`,
-                path: ['default'],
-            })
-        }
-    }
-
-    if (param.valueType === 'numeric') {
-        if (param.min >= param.max) {
-            ctx.addIssue({
-                code: 'custom',
-                message: `min (${param.min}) должен быть меньше max (${param.max})`,
-                path: ['min'],
-            })
-        }
-        if (param.default < param.min || param.default > param.max) {
-            ctx.addIssue({
-                code: 'custom',
-                message: `default=${param.default} вне диапазона [${param.min}, ${param.max}]`,
-                path: ['default'],
-            })
-        }
-    }
-
-    if (param.valueType === 'digits') {
-        if (param.type !== 'uint16' && param.type !== 'uint32') {
-            ctx.addIssue({
-                code: 'custom',
-                message: `digits совместим только с uint16/uint32, получено ${param.type}`,
-                path: ['type'],
-            })
-        }
-        const positions = param.digits.map((d) => d.position)
-        if (positions.length !== new Set(positions).size) {
-            ctx.addIssue({
-                code: 'custom',
-                message: 'position должны быть уникальны',
-                path: ['digits'],
-            })
-        }
-        const maxPosition = param.type === 'uint16' ? 4 : 9
-        for (const d of param.digits) {
-            if (d.position > maxPosition) {
-                ctx.addIssue({
-                    code: 'custom',
-                    message: `position=${d.position} превышает допустимую для ${param.type} (макс ${maxPosition})`,
-                    path: ['digits'],
-                })
-            }
-        }
-    }
-})
+export const ParameterSchema = ParameterUnion.superRefine(checkParameter)
 
 export type ProfileParameter = z.infer<typeof ParameterSchema>
+export type EnumParameter = Extract<ProfileParameter, { valueType: 'enum' }>
+export type NumericParameter = Extract<ProfileParameter, { valueType: 'numeric' }>
+export type DigitsParameter = Extract<ProfileParameter, { valueType: 'digits' }>
+export type TextParameter = Extract<ProfileParameter, { valueType: 'text' }>
+export type BytesParameter = Extract<ProfileParameter, { valueType: 'bytes' }>
 
 // =============================================================================
 // СЕКЦИЯ
@@ -277,67 +344,45 @@ export type ProfileParameter = z.infer<typeof ParameterSchema>
 
 const SectionSchema = z
     .object({
-        groups: z.array(GroupSchema).min(1),
-        parameters: z.array(ParameterSchema).min(1),
+        groups: z.array(GroupSchema).default([]),
+        parameters: z.array(ParameterSchema).default([]),
     })
+    .strict()
     .superRefine((section, ctx) => {
-        const groupIds = section.groups.map((g) => g.id)
-        if (groupIds.length !== new Set(groupIds).size) {
-            ctx.addIssue({
-                code: 'custom',
-                message: 'id групп должны быть уникальны',
-                path: ['groups'],
-            })
-        }
-
-        const keys = section.parameters.map((p) => p.key)
-        if (keys.length !== new Set(keys).size) {
-            ctx.addIssue({
-                code: 'custom',
-                message: 'key параметров должны быть уникальны',
-                path: ['parameters'],
-            })
-        }
-
-        const groupIdSet = new Set(groupIds)
-        for (const p of section.parameters) {
-            if (!groupIdSet.has(p.group)) {
+        const ids = new Set<string>()
+        section.groups.forEach((g, i) => {
+            if (ids.has(g.id)) {
                 ctx.addIssue({
-                    code: 'custom',
-                    message: `Параметр ${p.key} ссылается на несуществующую группу ${p.group}`,
-                    path: ['parameters'],
+                    code: z.ZodIssueCode.custom,
+                    path: ['groups', i, 'id'],
+                    message: `id группы "${g.id}" повторяется`,
                 })
             }
-        }
-
-        const ranges = section.parameters
-            .map((p) => ({ key: p.key, range: getAddressRange(p.address, p.type) }))
-            .sort((a, b) => a.range[0] - b.range[0])
-
-        for (let i = 1; i < ranges.length; i++) {
-            const prev = ranges[i - 1]
-            const curr = ranges[i]
-            if (curr.range[0] <= prev.range[1]) {
+            ids.add(g.id)
+        })
+        section.parameters.forEach((p, i) => {
+            if (!ids.has(p.group)) {
                 ctx.addIssue({
-                    code: 'custom',
-                    message: `Пересечение адресов: ${prev.key} занимает [${prev.range[0]}-${prev.range[1]}], ${curr.key} начинается с ${curr.range[0]}`,
-                    path: ['parameters'],
+                    code: z.ZodIssueCode.custom,
+                    path: ['parameters', i, 'group'],
+                    message: `Группа "${p.group}" не объявлена в этой секции`,
                 })
             }
-        }
+        })
     })
-
 export type ProfileSection = z.infer<typeof SectionSchema>
 
 // =============================================================================
-// ПРОФИЛЬ УСТРОЙСТВА
+// ПРОФИЛЬ
 // =============================================================================
 
-export const ProfileSchema = z
+const ProfileObjectSchema = z
     .object({
         schemaVersion: z.literal(PROFILE_SCHEMA_VERSION),
         id: UuidSchema,
-        code: z.string().regex(CODE_REGEX, 'Ожидается vendor.model в нижнем регистре'),
+        code: z
+            .string()
+            .regex(CODE_REGEX, 'Ожидается code вида vendor.model: строчные латинские буквы, цифры и дефис'),
         version: SemverSchema,
         vendor: z.string().min(1),
         model: z.string().min(1),
@@ -345,55 +390,527 @@ export const ProfileSchema = z
         description: LocalizedSchema.optional(),
         protocols: z.array(z.enum(PROTOCOLS)).min(1),
         defaults: DefaultsSchema,
-        identification: IdentificationSchema,
+        identification: IdentificationSchema.default({}),
         status: StatusSchema.optional(),
-        configuration: SectionSchema,
-        monitoring: SectionSchema,
-        communication: SectionSchema,
+        configuration: SectionSchema.default({}),
+        monitoring: SectionSchema.default({}),
+        communication: SectionSchema.default({}),
     })
-    .superRefine((profile, ctx) => {
-        for (const p of profile.monitoring.parameters) {
-            if (p.access !== 'r') {
-                ctx.addIssue({
-                    code: 'custom',
-                    message: `Параметр ${p.key} в monitoring должен иметь access="r", получено "${p.access}"`,
-                    path: ['monitoring', 'parameters'],
-                })
+    .strict()
+
+export const ProfileSchema = ProfileObjectSchema.superRefine(checkProfile)
+
+/** Тип выводится из объекта без superRefine — так нет циклической ссылки. */
+export type Profile = z.infer<typeof ProfileObjectSchema>
+/** Профиль в том виде, как он записан в файле (до разбора hex-строк и подстановки значений по умолчанию). */
+export type ProfileInput = z.input<typeof ProfileObjectSchema>
+// =============================================================================
+// ПРОВЕРКИ ПАРАМЕТРА
+// =============================================================================
+
+type Path = (string | number)[]
+type Add = (path: Path, message: string) => void
+type RawParameter = z.infer<typeof ParameterUnion>
+
+function adder(ctx: z.RefinementCtx): Add {
+    return (path, message) => ctx.addIssue({ code: z.ZodIssueCode.custom, path, message })
+}
+
+function hasOwn(obj: object, key: string): boolean {
+    return Object.prototype.hasOwnProperty.call(obj, key)
+}
+
+function isAscii(s: string): boolean {
+    for (let i = 0; i < s.length; i++) {
+        if (s.charCodeAt(i) > 0x7f) return false
+    }
+    return true
+}
+
+const INT_KEY_RE = /^-?\d+$/
+
+const VALUE_TYPE_COMPAT: Record<ValueType, { accepts: (t: ParameterType) => boolean; hint: string }> = {
+    enum: { accepts: (t) => t.kind === 'int' || t.kind === 'bool', hint: 'int или bool' },
+    numeric: { accepts: (t) => t.kind === 'int' || t.kind === 'float', hint: 'int или float' },
+    digits: { accepts: (t) => t.kind === 'int' && !t.signed, hint: 'беззнаковый int' },
+    text: { accepts: (t) => t.kind === 'string', hint: 'string' },
+    bytes: { accepts: (t) => t.kind === 'octets', hint: 'octets' },
+}
+
+function modbusPlacementError(area: ModbusArea, type: ParameterType): string {
+    if (isBitArea(area)) return `В области ${area} допустим только type bool, получено ${describeType(type)}`
+    if (type.kind === 'bool') return 'type bool размещается только в областях coil и discrete'
+    return `${describeType(type)} нельзя разместить в регистрах Modbus: минимальный размер 2 байта`
+}
+
+function checkParameter(p: RawParameter, ctx: z.RefinementCtx): void {
+    const add = adder(ctx)
+    const compat = VALUE_TYPE_COMPAT[p.valueType]
+    if (!compat.accepts(p.type)) {
+        add(['type'], `valueType "${p.valueType}" требует type ${compat.hint}, получено ${describeType(p.type)}`)
+        return
+    }
+
+    switch (p.valueType) {
+        case 'enum':
+            checkEnum(p, add)
+            break
+        case 'numeric':
+            checkNumeric(p, add)
+            break
+        case 'digits':
+            checkDigits(p, add)
+            break
+        case 'text':
+            checkText(p, add)
+            break
+        case 'bytes':
+            break
+    }
+
+    checkModbusAddress(p, add)
+    checkBacnetAddress(p, add)
+}
+
+function checkEnum(p: Extract<RawParameter, { valueType: 'enum' }>, add: Add): void {
+    const range = p.type.kind === 'int' ? getIntRange(p.type) : { min: 0, max: 1 }
+    const keys = Object.keys(p.values)
+    if (keys.length === 0) add(['values'], 'values не может быть пустым')
+
+    for (const k of keys) {
+        if (!INT_KEY_RE.test(k)) {
+            add(['values', k], `Ключ "${k}" должен быть целым числом`)
+            continue
+        }
+        const v = Number(k)
+        if (v < range.min || v > range.max) {
+            add(['values', k], `Значение ${v} вне диапазона ${describeType(p.type)}: ${range.min}…${range.max}`)
+        }
+    }
+
+    if (p.default !== undefined && !hasOwn(p.values, String(p.default))) {
+        add(['default'], `default=${p.default} отсутствует в values`)
+    }
+}
+
+function checkNumeric(p: Extract<RawParameter, { valueType: 'numeric' }>, add: Add): void {
+    const fields: Array<[string, number | undefined]> = [
+        ['min', p.min],
+        ['max', p.max],
+        ['default', p.default],
+    ]
+
+    if (p.type.kind === 'int') {
+        const scale = p.scale ?? 1
+        const d = decimalsOf(scale)
+        const raw = getIntRange(p.type)
+        const lo = roundTo(raw.min * scale, d)
+        const hi = roundTo(raw.max * scale, d)
+        for (const [field, v] of fields) {
+            if (v === undefined) continue
+            if (v < lo || v > hi) {
+                add([field], `${field}=${v} не помещается в ${describeType(p.type)} при scale=${scale}: допустимо ${lo}…${hi}`)
+            } else if (!isMultipleOf(v, scale)) {
+                add([field], `${field}=${v} не кратно шагу scale=${scale}`)
             }
         }
+    }
 
-        if (profile.status) {
-            const monitoringKeys = new Set(profile.monitoring.parameters.map((p) => p.key))
-            const communicationKeys = new Set(
-                profile.communication.parameters.map((p) => p.key)
+    if (p.min !== undefined && p.max !== undefined && p.min >= p.max) {
+        add(['min'], `min (${p.min}) должен быть меньше max (${p.max})`)
+    }
+    if (p.default !== undefined) {
+        if (p.min !== undefined && p.default < p.min) add(['default'], `default=${p.default} меньше min=${p.min}`)
+        if (p.max !== undefined && p.default > p.max) add(['default'], `default=${p.default} больше max=${p.max}`)
+    }
+}
+
+function checkDigits(p: Extract<RawParameter, { valueType: 'digits' }>, add: Add): void {
+    if (p.type.kind !== 'int') return
+    const rawMax = getIntRange(p.type).max
+    const maxPosition = String(rawMax).length - 1
+    const positions = new Set<number>()
+    let composedMax = 0
+
+    p.digits.forEach((d, i) => {
+        if (positions.has(d.position)) add(['digits', i, 'position'], `Разряд ${d.position} описан дважды`)
+        positions.add(d.position)
+
+        if (d.position > maxPosition) {
+            add(['digits', i, 'position'], `Разряд ${d.position} не помещается в ${describeType(p.type)} (максимум ${maxPosition})`)
+        }
+
+        const keys = Object.keys(d.values)
+        if (keys.length === 0) add(['digits', i, 'values'], 'values разряда не может быть пустым')
+
+        let digitMax = 0
+        for (const k of keys) {
+            if (!/^[0-9]$/.test(k)) add(['digits', i, 'values', k], `Значение разряда — одна цифра 0–9, получено "${k}"`)
+            else digitMax = Math.max(digitMax, Number(k))
+        }
+        composedMax += digitMax * 10 ** d.position
+    })
+
+    if (composedMax > rawMax) {
+        add(['digits'], `Максимальная комбинация разрядов ${composedMax} не помещается в ${describeType(p.type)} (максимум ${rawMax})`)
+    }
+
+    if (p.default !== undefined) {
+        if (p.default > rawMax) {
+            add(['default'], `default=${p.default} больше максимума ${describeType(p.type)} (${rawMax})`)
+        } else {
+            const bad = findInvalidDigit(p, p.default)
+            if (bad) add(['default'], `default=${p.default}: в разряде ${bad.position} значение ${bad.digit} не описано`)
+        }
+    }
+}
+
+function checkText(p: Extract<RawParameter, { valueType: 'text' }>, add: Add): void {
+    if (p.default === undefined || p.type.kind !== 'string') return
+    if (p.type.encoding === 'ascii' && !isAscii(p.default)) {
+        add(['default'], 'default содержит символы вне ASCII')
+        return
+    }
+    const size = new TextEncoder().encode(p.default).length
+    if (size > p.type.maxSize) add(['default'], `Длина default ${size} байт больше maxSize=${p.type.maxSize}`)
+}
+
+function checkModbusAddress(p: RawParameter, add: Add): void {
+    const mb = p.address.modbus
+    if (!mb) return
+
+    const span = getModbusSpan(mb.area, p.type)
+    if (span === null) {
+        add(['address', 'modbus', 'area'], modbusPlacementError(mb.area, p.type))
+    } else {
+        if (mb.register + span - 1 > MODBUS_MAX_ADDRESS) {
+            add(['address', 'modbus', 'register'], `Значение занимает ${span} адр. и выходит за 0xFFFF`)
+        }
+        if (!isBitArea(mb.area) && span > MODBUS_MAX_READ_REGISTERS) {
+            add(['type'], `Значение занимает ${span} регистров: больше ${MODBUS_MAX_READ_REGISTERS}, не читается одним запросом`)
+        }
+    }
+
+    if (isReadOnlyArea(mb.area) && p.access !== 'r') {
+        add(['access'], `Область ${mb.area} доступна только для чтения: access должен быть "r"`)
+    }
+}
+
+function checkBacnetAddress(p: RawParameter, add: Add): void {
+    const bn = p.address.bacnet
+    if (!bn) return
+
+    const role = getBacnetObjectRole(bn.objectType)
+    const valueClass = getBacnetValueClass(bn.objectType)
+
+    if ((role === 'input' || role === 'device') && p.access !== 'r') {
+        add(['access'], `BACnet ${bn.objectType} допускает только access "r", получено "${p.access}"`)
+    }
+
+    if (isBacnetStringProperty(bn.property)) {
+        if (p.valueType !== 'text') {
+            add(['valueType'], `BACnet-свойство ${bn.property} строковое: нужен valueType "text"`)
+        } else if (p.access !== 'r') {
+            add(['access'], `BACnet-свойство ${bn.property} пока поддерживается только для чтения`)
+        }
+    } else {
+        const expected = valueClass === 'analog' ? 'numeric' : 'enum'
+        if (p.valueType !== expected) {
+            add(['valueType'], `${bn.objectType}.presentValue требует valueType "${expected}"`)
+        } else if (p.valueType === 'enum') {
+            if (valueClass === 'binary') {
+                for (const k of Object.keys(p.values)) {
+                    if (k !== '0' && k !== '1') add(['values', k], `${bn.objectType} принимает только значения 0 и 1`)
+                }
+            }
+            if (valueClass === 'multiState') {
+                const offset = bn.enumOffset ?? 0
+                const check = (v: number, path: Path) => {
+                    if (v + offset < 1) {
+                        add(
+                            path,
+                            `На BACnet значение ${v}${offset ? ` + enumOffset ${offset}` : ''} = ${v + offset}: ` +
+                            'состояния multiState нумеруются с 1, укажите enumOffset'
+                        )
+                    }
+                }
+                for (const k of Object.keys(p.values)) {
+                    if (INT_KEY_RE.test(k)) check(Number(k), ['values', k])
+                }
+                if (p.default !== undefined) check(p.default, ['default'])
+            }
+        }
+    }
+
+    if (bn.enumOffset !== undefined && p.valueType !== 'enum') {
+        add(['address', 'bacnet', 'enumOffset'], 'enumOffset применим только к valueType "enum"')
+    }
+    if (bn.scale !== undefined && p.valueType !== 'numeric') {
+        add(['address', 'bacnet', 'scale'], 'scale применим только к valueType "numeric"')
+    }
+}
+
+// =============================================================================
+// ПРОВЕРКИ ПРОФИЛЯ ЦЕЛИКОМ
+// =============================================================================
+
+interface Located {
+    parameter: ProfileParameter
+    section: SectionName
+    index: number
+}
+
+function locateParameters(profile: Pick<Profile, SectionName>): Located[] {
+    const result: Located[] = []
+    for (const section of SECTION_NAMES) {
+        profile[section].parameters.forEach((parameter, index) => result.push({ parameter, section, index }))
+    }
+    return result
+}
+
+function checkProfile(profile: Profile, ctx: z.RefinementCtx): void {
+    const add = adder(ctx)
+    const at = (e: Located, ...rest: Path): Path => [e.section, 'parameters', e.index, ...rest]
+
+    // --- протоколы и семейства ---
+    if (new Set(profile.protocols).size !== profile.protocols.length) {
+        add(['protocols'], 'Протоколы не должны повторяться')
+    }
+    const families = getFamilies(profile.protocols)
+    const familySet = new Set(families)
+    const familyList = families.map((f) => FAMILY_LABELS[f]).join(', ')
+
+    for (const f of PROTOCOL_FAMILIES) {
+        const label = FAMILY_LABELS[f]
+        if (familySet.has(f) && !profile.defaults[f]) {
+            add(['defaults', f], `В protocols есть ${label}, но defaults.${f} отсутствует`)
+        }
+        if (!familySet.has(f) && profile.defaults[f]) {
+            add(['defaults', f], `defaults.${f} указан, но в protocols нет ${label}`)
+        }
+        if (!familySet.has(f) && profile.identification[f]) {
+            add(['identification', f], `identification.${f} указан, но в protocols нет ${label}`)
+        }
+    }
+    if (profile.protocols.includes('modbus-rtu') && profile.defaults.modbus && !profile.defaults.modbus.rtu) {
+        add(['defaults', 'modbus', 'rtu'], 'При modbus-rtu нужны defaults.modbus.rtu')
+    }
+
+    const all = locateParameters(profile)
+
+    // --- уникальность key на весь профиль ---
+    const byKey = new Map<string, Located>()
+    for (const e of all) {
+        const prev = byKey.get(e.parameter.key)
+        if (prev) add(at(e, 'key'), `key "${e.parameter.key}" уже используется в ${prev.section}`)
+        else byKey.set(e.parameter.key, e)
+    }
+
+    // --- адреса и семейства, monitoring только чтение ---
+    for (const e of all) {
+        const addrFamilies = getAddressFamilies(e.parameter.address)
+        if (!addrFamilies.some((f) => familySet.has(f))) {
+            add(at(e, 'address'), `Нет адреса ни для одного семейства из protocols (${familyList})`)
+        }
+        for (const f of addrFamilies) {
+            if (!familySet.has(f)) add(at(e, 'address', f), `Адрес ${FAMILY_LABELS[f]} указан, но в protocols нет ${FAMILY_LABELS[f]}`)
+        }
+        if (e.section === 'monitoring' && e.parameter.access !== 'r') {
+            add(at(e, 'access'), 'Параметры monitoring только для чтения: access должен быть "r"')
+        }
+    }
+
+    // --- Modbus: пересечения адресов внутри каждой области ---
+    const ranges: Array<{ e: Located; area: ModbusArea; start: number; end: number }> = []
+    for (const e of all) {
+        const mb = e.parameter.address.modbus
+        if (!mb) continue
+        const span = getModbusSpan(mb.area, e.parameter.type)
+        if (span !== null) ranges.push({ e, area: mb.area, start: mb.register, end: mb.register + span - 1 })
+    }
+    ranges.sort((a, b) => a.area.localeCompare(b.area) || a.start - b.start)
+    let widest: (typeof ranges)[number] | null = null
+    for (const r of ranges) {
+        if (widest && widest.area === r.area && r.start <= widest.end) {
+            add(
+                at(r.e, 'address', 'modbus', 'register'),
+                `Пересечение адресов ${r.area}: ${widest.e.parameter.key} занимает ${widest.start}–${widest.end}, ` +
+                `${r.e.parameter.key} начинается с ${r.start}`
             )
-            const targetKey = profile.status.runStatusKey
+        }
+        if (!widest || widest.area !== r.area || r.end > widest.end) widest = r
+    }
 
-            let target: ProfileParameter | undefined
-            if (monitoringKeys.has(targetKey)) {
-                target = profile.monitoring.parameters.find((p) => p.key === targetKey)
-            } else if (communicationKeys.has(targetKey)) {
-                target = profile.communication.parameters.find((p) => p.key === targetKey)
-            } else {
-                ctx.addIssue({
-                    code: 'custom',
-                    message: `status.runStatusKey="${targetKey}" не найден ни в monitoring, ни в communication`,
-                    path: ['status', 'runStatusKey'],
-                })
-                return
+    // --- CANopen и BACnet: один адрес — один параметр ---
+    const canopenSeen = new Map<string, string>()
+    const bacnetSeen = new Map<string, string>()
+    for (const e of all) {
+        const co = e.parameter.address.canopen
+        if (co) {
+            const k = `${co.index}:${co.subindex}`
+            const prev = canopenSeen.get(k)
+            if (prev) add(at(e, 'address', 'canopen'), `Объект ${hex(co.index, 4)}:${co.subindex} уже занят параметром ${prev}`)
+            else canopenSeen.set(k, e.parameter.key)
+        }
+        const bn = e.parameter.address.bacnet
+        if (bn) {
+            const k = `${bn.objectType}:${bn.instance ?? '-'}:${bn.property}`
+            const prev = bacnetSeen.get(k)
+            if (prev) add(at(e, 'address', 'bacnet'), `Этот объект и свойство BACnet уже заняты параметром ${prev}`)
+            else bacnetSeen.set(k, e.parameter.key)
+        }
+    }
+
+    // --- status ---
+    if (profile.status) {
+        const st = profile.status
+        const target = byKey.get(st.source)
+        if (!target) {
+            add(['status', 'source'], `status.source="${st.source}" не найден среди параметров`)
+        } else {
+            const p = target.parameter
+            if (p.access === 'w') add(['status', 'source'], 'Параметр статуса должен читаться (access "r" или "rw")')
+            if (p.valueType !== 'enum' && p.valueType !== 'numeric' && p.valueType !== 'digits') {
+                add(['status', 'source'], 'Параметр статуса должен быть числовым (enum, numeric или digits)')
             }
-
-            if (target && target.type !== 'int16' && target.type !== 'uint16') {
-                ctx.addIssue({
-                    code: 'custom',
-                    message: `Целевой параметр ${targetKey} имеет тип ${target.type}; для runStatusKey допустимы int16/uint16`,
-                    path: ['status', 'runStatusKey'],
-                })
+            for (const f of families) {
+                if (!p.address[f]) {
+                    add(['status', 'source'], `У параметра статуса нет адреса ${FAMILY_LABELS[f]}: по этому протоколу статус не определится`)
+                }
+            }
+            if (st.mode === 'bit') {
+                if (p.type.kind !== 'int' && p.type.kind !== 'bool') {
+                    add(['status', 'mode'], `Режим bit требует целочисленный тип, получено ${describeType(p.type)}`)
+                } else {
+                    const width = getTypeBitWidth(p.type)
+                    st.data.forEach((bit, i) => {
+                        if (bit < 0 || bit >= width) add(['status', 'data', i], `Бит ${bit} вне диапазона 0…${width - 1} для ${describeType(p.type)}`)
+                    })
+                }
+                if (p.address.bacnet && getBacnetValueClass(p.address.bacnet.objectType) === 'analog') {
+                    add(['status', 'mode'], 'Режим bit неприменим к analog-объекту BACnet')
+                }
             }
         }
-    })
+    }
 
-export type Profile = z.infer<typeof ProfileSchema>
+    // --- connectionRole ---
+    const roles = new Map<ConnectionRole, string>()
+    for (const e of all) {
+        const role = e.parameter.connectionRole
+        if (!role) continue
+        const f = getConnectionRoleFamily(role)
+        if (!familySet.has(f)) add(at(e, 'connectionRole'), `Роль ${role} относится к ${FAMILY_LABELS[f]}, которого нет в protocols`)
+        else if (!e.parameter.address[f]) add(at(e, 'connectionRole'), `Роль ${role} требует адреса ${FAMILY_LABELS[f]}`)
+        if (e.parameter.access === 'r') add(at(e, 'connectionRole'), 'Параметр с connectionRole должен быть записываемым')
+        const prev = roles.get(role)
+        if (prev) add(at(e, 'connectionRole'), `Роль ${role} уже назначена параметру ${prev}`)
+        else roles.set(role, e.parameter.key)
+    }
+}
+
+// =============================================================================
+// ПРЕДУПРЕЖДЕНИЯ (не мешают загрузке)
+// =============================================================================
+
+export function collectProfileWarnings(profile: Profile): SchemaIssue[] {
+    const warnings: SchemaIssue[] = []
+    const all = locateParameters(profile)
+    const at = (e: Located, ...rest: string[]) =>
+        [`${e.section}.parameters[${e.parameter.key}]`, ...rest].join('.')
+
+    // 1. multiState: неописанные состояния между 1 и максимумом
+    for (const e of all) {
+        const p = e.parameter
+        const bn = p.address.bacnet
+        if (!bn || p.valueType !== 'enum' || getBacnetValueClass(bn.objectType) !== 'multiState') continue
+        const offset = bn.enumOffset ?? 0
+        const keys = Object.keys(p.values).filter((k) => INT_KEY_RE.test(k)).map(Number)
+        if (keys.length === 0) continue
+        const max = Math.max(...keys)
+        const missing: number[] = []
+        for (let v = 1 - offset; v <= max; v++) {
+            if (!keys.includes(v)) missing.push(v)
+        }
+        if (missing.length > 0) {
+            const shown = missing.slice(0, 10).join(', ') + (missing.length > 10 ? ', …' : '')
+            warnings.push({
+                path: at(e, 'values'),
+                message: `Состояния ${shown} не описаны: на BACnet они доступны, но без расшифровки`,
+            })
+        }
+    }
+
+    // 2. CANopen: подындекс 0 у составного объекта
+    const subindexesByIndex = new Map<number, Set<number>>()
+    for (const e of all) {
+        const co = e.parameter.address.canopen
+        if (!co) continue
+        const set = subindexesByIndex.get(co.index) ?? new Set<number>()
+        set.add(co.subindex)
+        subindexesByIndex.set(co.index, set)
+    }
+    for (const e of all) {
+        const co = e.parameter.address.canopen
+        if (!co || co.subindex !== 0) continue
+        if ((subindexesByIndex.get(co.index)?.size ?? 0) > 1) {
+            warnings.push({
+                path: at(e, 'address', 'canopen'),
+                message: `${hex(co.index, 4)}:00 у составного объекта: по CiA 301 подындекс 0 хранит число подындексов`,
+            })
+        }
+    }
+
+    // 3. Modbus: неатомарная запись значений из нескольких регистров
+    for (const e of all) {
+        const p = e.parameter
+        const mb = p.address.modbus
+        if (!mb || mb.area !== 'holding' || p.access === 'r') continue
+        const span = getModbusSpan(mb.area, p.type)
+        if (span !== null && span > 1) {
+            warnings.push({
+                path: at(e, 'address', 'modbus'),
+                message: `Значение занимает ${span} регистра; запись идёт по одному (FC 0x06), устройство может применить промежуточное значение`,
+            })
+        }
+    }
+
+    return warnings
+}
+
+// =============================================================================
+// РАЗБОР ДОКУМЕНТА
+// =============================================================================
+
+export type ProfileParseResult =
+    | { ok: true; profile: Profile; warnings: SchemaIssue[] }
+    | { ok: false; reason: 'unsupported-version'; version: string | null; issues: SchemaIssue[] }
+    | { ok: false; reason: 'schema'; issues: SchemaIssue[] }
+
+/** Проверяет версию до разбора: на чужой формат одна понятная ошибка вместо десятков. */
+export function parseProfileDocument(input: unknown): ProfileParseResult {
+    const version = readStringField(input, 'schemaVersion')
+    if (version !== PROFILE_SCHEMA_VERSION) {
+        return {
+            ok: false,
+            reason: 'unsupported-version',
+            version,
+            issues: [
+                {
+                    path: 'schemaVersion',
+                    message: version
+                        ? `Формат профиля ${version} не поддерживается, ожидается ${PROFILE_SCHEMA_VERSION}`
+                        : 'Не указан schemaVersion',
+                },
+            ],
+        }
+    }
+    const result = ProfileSchema.safeParse(input)
+    if (!result.success) {
+        return { ok: false, reason: 'schema', issues: formatZodIssues(result.error, input) }
+    }
+    return { ok: true, profile: result.data, warnings: collectProfileWarnings(result.data) }
+}
 
 // =============================================================================
 // КЛЮЧ ПРОФИЛЯ
@@ -403,21 +920,99 @@ export function makeProfileKey(code: string, version: string): string {
     return `${code}@${version}`
 }
 
-export function getProfileKey(profile: Profile): string {
+export function getProfileKey(profile: Pick<Profile, 'code' | 'version'>): string {
     return makeProfileKey(profile.code, profile.version)
 }
 
-export function parseProfileKey(
-    key: string
-): { code: string; version: string } | null {
-    const atIndex = key.lastIndexOf('@')
-    if (atIndex <= 0 || atIndex === key.length - 1) return null
-
-    const code = key.slice(0, atIndex)
-    const version = key.slice(atIndex + 1)
-
-    if (!CODE_REGEX.test(code)) return null
-    if (!/^\d+\.\d+\.\d+$/.test(version)) return null
-
+export function parseProfileKey(key: string): { code: string; version: string } | null {
+    const at = key.lastIndexOf('@')
+    if (at <= 0 || at === key.length - 1) return null
+    const code = key.slice(0, at)
+    const version = key.slice(at + 1)
+    if (!CODE_REGEX.test(code) || !/^\d+\.\d+\.\d+$/.test(version)) return null
     return { code, version }
+}
+
+// =============================================================================
+// ДОСТУП К ПАРАМЕТРАМ
+// =============================================================================
+
+export interface ParameterEntry {
+    parameter: ProfileParameter
+    section: SectionName
+}
+
+export function getAllParameters(profile: Profile): ProfileParameter[] {
+    return SECTION_NAMES.flatMap((s) => profile[s].parameters)
+}
+
+/** Индекс key → параметр и секция. Строить один раз на профиль. */
+export function buildParameterIndex(profile: Profile): Map<string, ParameterEntry> {
+    const index = new Map<string, ParameterEntry>()
+    for (const section of SECTION_NAMES) {
+        for (const parameter of profile[section].parameters) index.set(parameter.key, { parameter, section })
+    }
+    return index
+}
+
+export function hasFamilyAddress(p: ProfileParameter, family: ProtocolFamily): boolean {
+    return p.address[family] !== undefined
+}
+
+export function profileSupportsFamily(profile: Profile, family: ProtocolFamily): boolean {
+    return getFamilies(profile.protocols).includes(family)
+}
+
+export function isReadable(p: ProfileParameter): boolean {
+    return p.access !== 'w'
+}
+
+export function isWritable(p: ProfileParameter): boolean {
+    return p.access !== 'r'
+}
+
+export function getParameterDefault(p: ProfileParameter): ParameterValue | undefined {
+    return p.valueType === 'bytes' ? undefined : p.default
+}
+
+export function getEnumLabel(p: EnumParameter, value: number): Localized | undefined {
+    const key = String(value)
+    return hasOwn(p.values, key) ? p.values[key] : undefined
+}
+
+/** Проверка значения digits: каждый описанный разряд — из values, неописанные — 0. */
+export function findInvalidDigit(
+    p: Pick<DigitsParameter, 'digits'>,
+    value: number
+): { position: number; digit: number } | null {
+    const declared = new Map(p.digits.map((d) => [d.position, d]))
+    const length = String(Math.trunc(Math.abs(value))).length
+    const maxPos = Math.max(length - 1, ...p.digits.map((d) => d.position))
+    for (let pos = 0; pos <= maxPos; pos++) {
+        const digit = Math.floor(value / 10 ** pos) % 10
+        const spec = declared.get(pos)
+        if (spec ? !hasOwn(spec.values, String(digit)) : digit !== 0) return { position: pos, digit }
+    }
+    return null
+}
+
+/** Масштаб параметра (Modbus, CANopen). Не numeric — 1. */
+export function getParameterScale(p: ProfileParameter): number {
+    return p.valueType === 'numeric' ? p.scale ?? 1 : 1
+}
+
+/** Масштаб на проводе для семейства: BACnet — address.bacnet.scale ?? 1. */
+export function getWireScale(p: ProfileParameter, family: ProtocolFamily): number {
+    if (p.valueType !== 'numeric') return 1
+    if (!isRawValueFamily(family)) return p.address.bacnet?.scale ?? 1
+    return p.scale ?? 1
+}
+
+/** Сдвиг перечисления на проводе: только BACnet multiState. */
+export function getEnumOffset(p: ProfileParameter, family: ProtocolFamily): number {
+    return family === 'bacnet' && p.valueType === 'enum' ? p.address.bacnet?.enumOffset ?? 0 : 0
+}
+
+export function getProfileByteOrder(profile: Profile): ByteOrder {
+    return profile.defaults.modbus?.byteOrder ?? { ...DEFAULT_BYTE_ORDER }
 }

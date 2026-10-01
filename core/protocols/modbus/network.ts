@@ -1,0 +1,250 @@
+import {
+    getDeviceTcpPort,
+    isRtuDeviceAddress,
+    isTcpDeviceAddress,
+    type DeviceAddress,
+    type ModbusRtuEnvironment,
+    type ModbusTcpEnvironment,
+    type ProjectEnvironment,
+} from '@core/models'
+import { Listeners } from '@core/utils/listeners'
+import { ProtocolError, closedError } from '../errors'
+import type { DriverStatus, EndpointStatus } from '../types'
+import { RtuChannel, TcpChannel } from './channel'
+import { ModbusMaster } from './master'
+
+export interface MasterHandle {
+    master: ModbusMaster
+    release(): void
+}
+
+export interface ModbusNetwork {
+    start(): Promise<void>
+    stop(): Promise<void>
+    dispose(): Promise<void>
+    /** persistent — соединение устройства проекта; иначе временное (скан, опознание). */
+    acquire(address: DeviceAddress, persistent: boolean): MasterHandle
+    /** TCP: закрыть постоянные соединения, которых нет в списке. */
+    retain(addresses: DeviceAddress[]): Promise<void>
+    /** Применить настройки протокола без переоткрытия канала. */
+    applyEnvironment(env: ProjectEnvironment): void
+    getStatus(): DriverStatus
+    onStatusChange(listener: (status: DriverStatus) => void): () => void
+}
+
+export function createModbusNetwork(env: ProjectEnvironment): ModbusNetwork {
+    return env.kind === 'modbus-rtu' ? new RtuNetwork(env) : new TcpNetwork(env)
+}
+
+export function getModbusUnit(address: DeviceAddress): number {
+    return isRtuDeviceAddress(address) ? address.slaveId : address.unitId
+}
+
+// =============================================================================
+// RTU
+// =============================================================================
+
+class RtuNetwork implements ModbusNetwork {
+    private readonly channel: RtuChannel
+    private readonly master: ModbusMaster
+    private readonly listeners = new Listeners<DriverStatus>()
+    private readonly unsubscribe: () => void
+
+    constructor(env: ModbusRtuEnvironment) {
+        this.channel = new RtuChannel({
+            path: env.link.port,
+            baudRate: env.link.baudRate,
+            dataBits: env.link.dataBits,
+            parity: env.link.parity,
+            stopBits: env.link.stopBits,
+            interFrameDelay: env.protocol.interFrameDelay,
+        })
+        this.master = new ModbusMaster(this.channel, { timeout: env.protocol.timeout, retries: env.protocol.retries })
+        this.unsubscribe = this.channel.onStatusChange(() => this.listeners.emit(this.getStatus()))
+    }
+
+    async start(): Promise<void> {
+        try {
+            await this.channel.start()
+        } catch {
+            // Ошибка видна в getStatus; канал повторит открытие при следующем запросе
+        }
+    }
+
+    async stop(): Promise<void> {
+        this.master.rejectPending(closedError())
+        await this.channel.stop()
+    }
+
+    async dispose(): Promise<void> {
+        await this.stop()
+        this.unsubscribe()
+        await this.channel.dispose()
+        this.listeners.clear()
+    }
+
+    acquire(address: DeviceAddress): MasterHandle {
+        if (!isRtuDeviceAddress(address)) throw new ProtocolError('unsupported', 'Адрес не подходит для Modbus RTU')
+        return { master: this.master, release: () => undefined }
+    }
+
+    async retain(): Promise<void> {}
+
+    applyEnvironment(env: ProjectEnvironment): void {
+        if (env.kind !== 'modbus-rtu') return
+        this.master.setOptions({ timeout: env.protocol.timeout, retries: env.protocol.retries })
+        this.channel.setInterFrameDelay(env.protocol.interFrameDelay)
+    }
+
+    getStatus(): DriverStatus {
+        const s = this.channel.getStatus()
+        return { state: s.state, error: s.error, description: this.channel.describe(), endpoints: [] }
+    }
+
+    onStatusChange(listener: (status: DriverStatus) => void): () => void {
+        return this.listeners.add(listener)
+    }
+}
+
+// =============================================================================
+// TCP
+// =============================================================================
+
+interface Endpoint {
+    key: string
+    channel: TcpChannel
+    master: ModbusMaster
+    refs: number
+    persistent: boolean
+    unsubscribe: () => void
+}
+
+class TcpNetwork implements ModbusNetwork {
+    private readonly endpoints = new Map<string, Endpoint>()
+    private readonly listeners = new Listeners<DriverStatus>()
+    private running = false
+
+    constructor(private env: ModbusTcpEnvironment) {}
+
+    async start(): Promise<void> {
+        this.running = true
+        for (const ep of this.endpoints.values()) ep.channel.enable()
+        this.emit()
+    }
+
+    async stop(): Promise<void> {
+        this.running = false
+        await Promise.all(
+            Array.from(this.endpoints.values(), async (ep) => {
+                ep.master.rejectPending(closedError())
+                await ep.channel.stop()
+            })
+        )
+        this.emit()
+    }
+
+    async dispose(): Promise<void> {
+        this.running = false
+        await Promise.all(Array.from(this.endpoints.values(), (ep) => this.disposeEndpoint(ep)))
+        this.listeners.clear()
+    }
+
+    acquire(address: DeviceAddress, persistent: boolean): MasterHandle {
+        if (!isTcpDeviceAddress(address)) throw new ProtocolError('unsupported', 'Адрес не подходит для Modbus TCP')
+        const port = getDeviceTcpPort(address, this.env)
+        const key = `${address.host}:${port}`
+
+        let ep = this.endpoints.get(key)
+        if (!ep) {
+            ep = this.createEndpoint(key, address.host, port)
+            this.endpoints.set(key, ep)
+        }
+        ep.refs++
+        if (persistent && !ep.persistent) {
+            ep.persistent = true
+            this.emit()
+        }
+
+        const endpoint = ep
+        let released = false
+        return {
+            master: endpoint.master,
+            release: () => {
+                if (released) return
+                released = true
+                endpoint.refs--
+                if (endpoint.refs <= 0 && !endpoint.persistent) void this.disposeEndpoint(endpoint)
+            },
+        }
+    }
+
+    async retain(addresses: DeviceAddress[]): Promise<void> {
+        const keep = new Set<string>()
+        for (const a of addresses) {
+            if (isTcpDeviceAddress(a)) keep.add(`${a.host}:${getDeviceTcpPort(a, this.env)}`)
+        }
+        const dropped: Endpoint[] = []
+        for (const ep of this.endpoints.values()) {
+            if (!ep.persistent || keep.has(ep.key)) continue
+            ep.persistent = false
+            if (ep.refs <= 0) dropped.push(ep)
+        }
+        await Promise.all(dropped.map((ep) => this.disposeEndpoint(ep)))
+        this.emit()
+    }
+
+    applyEnvironment(env: ProjectEnvironment): void {
+        if (env.kind !== 'modbus-tcp') return
+        this.env = env
+        for (const ep of this.endpoints.values()) {
+            ep.master.setOptions({ timeout: env.protocol.timeout, retries: env.protocol.retries })
+        }
+    }
+
+    getStatus(): DriverStatus {
+        const description = `tcp: ${this.env.link.network}`
+        const endpoints: EndpointStatus[] = Array.from(this.endpoints.values())
+            .filter((ep) => ep.persistent)
+            .map((ep) => ({ endpoint: ep.key, ...ep.channel.getStatus() }))
+
+        if (!this.running) return { state: 'stopped', error: null, description, endpoints }
+
+        const failed = endpoints.filter((e) => e.state === 'error')
+        const state =
+            endpoints.length > 0 && failed.length === endpoints.length
+                ? 'error'
+                : endpoints.some((e) => e.state === 'connecting')
+                    ? 'connecting'
+                    : 'connected'
+        return { state, error: failed[0]?.error ?? null, description, endpoints }
+    }
+
+    onStatusChange(listener: (status: DriverStatus) => void): () => void {
+        return this.listeners.add(listener)
+    }
+
+    private createEndpoint(key: string, host: string, port: number): Endpoint {
+        const channel = new TcpChannel({ host, port, connectTimeout: this.env.protocol.connectTimeout })
+        if (this.running) channel.enable()
+        const master = new ModbusMaster(channel, {
+            timeout: this.env.protocol.timeout,
+            retries: this.env.protocol.retries,
+        })
+        const ep: Endpoint = { key, channel, master, refs: 0, persistent: false, unsubscribe: () => undefined }
+        ep.unsubscribe = channel.onStatusChange(() => {
+            if (ep.persistent) this.emit()
+        })
+        return ep
+    }
+
+    private async disposeEndpoint(ep: Endpoint): Promise<void> {
+        if (this.endpoints.get(ep.key) === ep) this.endpoints.delete(ep.key)
+        ep.unsubscribe()
+        ep.master.rejectPending(closedError())
+        await ep.channel.dispose()
+    }
+
+    private emit(): void {
+        this.listeners.emit(this.getStatus())
+    }
+}

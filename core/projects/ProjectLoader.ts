@@ -1,197 +1,226 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { ZodError } from 'zod'
 import {
+    AppError,
+    PROJECT_FORMAT_VERSION,
     ProjectSchema,
+    formatZodIssues,
+    parseProjectDocument,
+    readStringField,
     type Project,
 } from '@core/models'
-import {
-    getProjectsDir,
-    getProjectFilePath,
-    sanitizeFileName,
-} from '@core/config/paths'
+import { getProjectFilePath, getProjectsDir, sanitizeFileName, PROJECT_FILE_EXT } from '@core/config/paths'
 import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('ProjectLoader')
 
 // =============================================================================
-// ТИПЫ
+// СПИСОК
 // =============================================================================
 
-export interface ProjectFileInfo {
-    /** Имя файла без расширения — оно же имя проекта. */
+export interface ProjectSummary {
     fileName: string
-    /** Полный путь к файлу. */
-    filePath: string
+    projectId: string | null
+    name: string
+    modifiedAt: string | null
+    deviceCount: number
+    environmentKind: string | null
+    formatVersion: string | null
+    /** false — формат не поддерживается, файл не откроется. */
+    supported: boolean
+    problem: string | null
 }
 
-export interface ProjectLoadError {
-    filePath: string
-    message: string
-    details?: Array<{ path: string; message: string }>
+function isRecord(v: unknown): v is Record<string, unknown> {
+    return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-export interface ListProjectsResult {
-    projects: ProjectFileInfo[]
-    errors: ProjectLoadError[]
+function isNotFound(e: unknown): boolean {
+    return (e as NodeJS.ErrnoException)?.code === 'ENOENT'
 }
 
-// =============================================================================
-// СПИСОК ПРОЕКТОВ
-// =============================================================================
+function isProjectFile(name: string): boolean {
+    return name.endsWith(PROJECT_FILE_EXT) && !name.startsWith('_') && !name.startsWith('.')
+}
 
-/**
- * Возвращает список файлов проектов в каталоге.
- * Не читает содержимое — только имена файлов.
- * Для отображения списка в UI этого достаточно.
- */
-export async function listProjectFiles(): Promise<ListProjectsResult> {
-    const projectsDir = getProjectsDir()
-    const projects: ProjectFileInfo[] = []
-    const errors: ProjectLoadError[] = []
-
-    if (!(await pathExists(projectsDir))) {
-        log.warn(`Каталог проектов не найден: ${projectsDir}`)
-        return { projects, errors }
-    }
-
-    let files: string[]
+async function listProjectFileNames(): Promise<string[]> {
     try {
-        files = await fs.readdir(projectsDir)
+        const files = await fs.readdir(getProjectsDir())
+        return files.filter(isProjectFile)
     } catch (e) {
-        errors.push({
-            filePath: projectsDir,
-            message: `Не удалось прочитать каталог: ${(e as Error).message}`,
-        })
-        return { projects, errors }
+        if (isNotFound(e)) return []
+        throw e
+    }
+}
+
+/** Лёгкое чтение для списка: без полной проверки схемой. */
+export async function listProjectSummaries(): Promise<ProjectSummary[]> {
+    const result: ProjectSummary[] = []
+
+    for (const file of await listProjectFileNames()) {
+        const fileName = file.slice(0, -PROJECT_FILE_EXT.length)
+        const summary: ProjectSummary = {
+            fileName,
+            projectId: null,
+            name: fileName,
+            modifiedAt: null,
+            deviceCount: 0,
+            environmentKind: null,
+            formatVersion: null,
+            supported: false,
+            problem: null,
+        }
+
+        try {
+            const json: unknown = JSON.parse(await fs.readFile(path.join(getProjectsDir(), file), 'utf-8'))
+            summary.formatVersion = readStringField(json, 'formatVersion')
+            summary.supported = summary.formatVersion === PROJECT_FORMAT_VERSION
+            if (!summary.supported) {
+                summary.problem = `Формат ${summary.formatVersion ?? '(не указан)'} не поддерживается`
+            }
+            if (isRecord(json)) {
+                const meta = json.meta
+                if (isRecord(meta)) {
+                    if (typeof meta.projectId === 'string') summary.projectId = meta.projectId
+                    if (typeof meta.name === 'string') summary.name = meta.name
+                    if (typeof meta.modifiedAt === 'string') summary.modifiedAt = meta.modifiedAt
+                }
+                if (Array.isArray(json.devices)) summary.deviceCount = json.devices.length
+                const envs = json.environments
+                if (Array.isArray(envs) && isRecord(envs[0]) && typeof envs[0].kind === 'string') {
+                    summary.environmentKind = envs[0].kind
+                }
+            }
+        } catch (e) {
+            summary.supported = false
+            summary.problem = `Не удалось прочитать: ${(e as Error).message}`
+        }
+
+        result.push(summary)
     }
 
-    for (const file of files) {
-        if (!file.endsWith('.json')) continue
+    return result.sort((a, b) => (b.modifiedAt ?? '').localeCompare(a.modifiedAt ?? '') || a.name.localeCompare(b.name))
+}
 
-        projects.push({
-            fileName: file.slice(0, -'.json'.length),
-            filePath: path.join(projectsDir, file),
-        })
-    }
-
-    return { projects, errors }
+export async function findProjectFileName(projectId: string): Promise<string | null> {
+    const summaries = await listProjectSummaries()
+    return summaries.find((s) => s.projectId === projectId)?.fileName ?? null
 }
 
 // =============================================================================
-// ЗАГРУЗКА ПРОЕКТА
+// ЧТЕНИЕ
 // =============================================================================
 
-/**
- * Загружает проект по имени файла (без .json).
- * Возвращает null, если файла нет.
- * Бросает исключение, если файл есть, но невалиден.
- */
-export async function loadProject(fileName: string): Promise<Project | null> {
-    const filePath = getProjectFilePath(fileName)
-
-    if (!(await pathExists(filePath))) {
-        return null
-    }
-
+export async function readProjectFile(fileName: string): Promise<Project> {
     let raw: string
     try {
-        raw = await fs.readFile(filePath, 'utf-8')
+        raw = await fs.readFile(getProjectFilePath(fileName), 'utf-8')
     } catch (e) {
-        throw new Error(`Не удалось прочитать файл проекта: ${(e as Error).message}`)
+        if (isNotFound(e)) throw new AppError('project-not-found', `Проект не найден: ${fileName}`, { fileName })
+        throw new AppError('internal', `Не удалось прочитать проект: ${(e as Error).message}`)
     }
 
     let json: unknown
     try {
         json = JSON.parse(raw)
     } catch (e) {
-        throw new Error(`Некорректный JSON в файле проекта: ${(e as Error).message}`)
+        throw new AppError('schema', `Некорректный JSON в файле проекта: ${(e as Error).message}`, { fileName })
     }
 
-    const result = ProjectSchema.safeParse(json)
-    if (!result.success) {
-        const details = formatZodError(result.error)
-        const message = details.map((d) => `${d.path}: ${d.message}`).join('; ')
-        throw new Error(`Проект не прошёл валидацию: ${message}`)
+    const parsed = parseProjectDocument(json)
+    if (!parsed.ok) {
+        if (parsed.reason === 'unsupported-version') {
+            throw new AppError('unsupported-format', parsed.issues[0].message, { version: parsed.version }, parsed.issues)
+        }
+        throw new AppError('schema', 'Проект не прошёл проверку', { fileName }, parsed.issues)
     }
-
-    return result.data
+    return parsed.project
 }
 
 // =============================================================================
-// СОХРАНЕНИЕ ПРОЕКТА
+// ЗАПИСЬ
 // =============================================================================
 
+export interface WriteProjectOptions {
+    /** Имя файла, под которым проект лежал раньше (переименование). */
+    previousFileName?: string | null
+    /** Новый проект: файл создаётся атомарно и не должен существовать. */
+    create?: boolean
+}
+
 /**
- * Сохраняет проект в файл.
- * Атомарная запись: tmp-файл + rename.
- *
- * Имя файла определяется по `meta.name`. Если проект был переименован,
- * старое имя файла нужно удалить отдельно (см. deleteProject).
+ * Проверяет проект схемой, выбирает имя файла по meta.name,
+ * не даёт перезаписать чужой проект (сравнение без учёта регистра).
  */
-export async function saveProject(project: Project): Promise<string> {
-    const projectsDir = getProjectsDir()
-    await fs.mkdir(projectsDir, { recursive: true })
-
+export async function writeProjectFile(
+    input: unknown,
+    options: WriteProjectOptions = {}
+): Promise<{ project: Project; fileName: string }> {
+    const parsed = ProjectSchema.safeParse(input)
+    if (!parsed.success) {
+        throw new AppError('schema', 'Проект не прошёл проверку', {}, formatZodIssues(parsed.error, input))
+    }
+    const project = parsed.data
     const fileName = sanitizeFileName(project.meta.name)
-    const filePath = path.join(projectsDir, `${fileName}.json`)
-    const tmpPath = `${filePath}.tmp`
+    const target = `${fileName}${PROJECT_FILE_EXT}`.toLowerCase()
+    const previous = options.previousFileName ? `${options.previousFileName}${PROJECT_FILE_EXT}`.toLowerCase() : null
 
+    await fs.mkdir(getProjectsDir(), { recursive: true })
+
+    for (const file of await listProjectFileNames()) {
+        if (file.toLowerCase() !== target || file.toLowerCase() === previous) continue
+        let ownerId: string | null = null
+        try {
+            const json: unknown = JSON.parse(await fs.readFile(path.join(getProjectsDir(), file), 'utf-8'))
+            const meta = isRecord(json) ? json.meta : null
+            ownerId = isRecord(meta) && typeof meta.projectId === 'string' ? meta.projectId : null
+        } catch {
+            // нечитаемый файл тоже считаем чужим
+        }
+        if (ownerId !== project.meta.projectId) {
+            throw new AppError('project-exists', `Проект с именем "${project.meta.name}" уже существует`, {
+                name: project.meta.name,
+            })
+        }
+    }
+
+    const filePath = getProjectFilePath(fileName)
     const json = JSON.stringify(project, null, 2)
-    await fs.writeFile(tmpPath, json, 'utf-8')
-    await fs.rename(tmpPath, filePath)
+
+    if (options.create) {
+        try {
+            await fs.writeFile(filePath, json, { encoding: 'utf-8', flag: 'wx' })
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code === 'EEXIST') {
+                throw new AppError('project-exists', `Проект с именем "${project.meta.name}" уже существует`, {
+                    name: project.meta.name,
+                })
+            }
+            throw e
+        }
+    } else {
+        const tmp = `${filePath}.tmp`
+        await fs.writeFile(tmp, json, 'utf-8')
+        await fs.rename(tmp, filePath)
+    }
+
+    if (options.previousFileName && previous !== target) {
+        await fs.unlink(getProjectFilePath(options.previousFileName)).catch((e) => {
+            if (!isNotFound(e)) log.warn(`Не удалось удалить старый файл проекта: ${(e as Error).message}`)
+        })
+    }
 
     log.info(`Сохранён проект: ${fileName}`)
-    return fileName
+    return { project, fileName }
 }
 
-// =============================================================================
-// УДАЛЕНИЕ
-// =============================================================================
-
-/**
- * Удаляет файл проекта по имени.
- * Возвращает true, если файл был удалён, false — если его не было.
- */
-export async function deleteProject(fileName: string): Promise<boolean> {
-    const filePath = getProjectFilePath(fileName)
-
-    if (!(await pathExists(filePath))) {
-        return false
-    }
-
-    await fs.unlink(filePath)
-    log.info(`Удалён проект: ${fileName}`)
-    return true
-}
-
-// =============================================================================
-// ПРОВЕРКА СУЩЕСТВОВАНИЯ
-// =============================================================================
-
-export async function projectExists(fileName: string): Promise<boolean> {
-    const filePath = getProjectFilePath(fileName)
-    return pathExists(filePath)
-}
-
-// =============================================================================
-// УТИЛИТЫ
-// =============================================================================
-
-async function pathExists(filePath: string): Promise<boolean> {
+export async function deleteProjectFile(fileName: string): Promise<boolean> {
     try {
-        await fs.access(filePath)
+        await fs.unlink(getProjectFilePath(fileName))
+        log.info(`Удалён проект: ${fileName}`)
         return true
-    } catch {
-        return false
+    } catch (e) {
+        if (isNotFound(e)) return false
+        throw e
     }
-}
-
-function formatZodError(
-    error: ZodError
-): Array<{ path: string; message: string }> {
-    return error.issues.map((issue) => ({
-        path: issue.path.join('.'),
-        message: issue.message,
-    }))
 }

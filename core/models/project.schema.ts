@@ -2,401 +2,430 @@ import { z } from 'zod'
 import {
     UuidSchema,
     IsoDateSchema,
-    LocalizedSchema,
     ByteOrderSchema,
-    AddressSchema,
-    RtuAddressSchema,
-    TcpAddressSchema,
-    isRtuAddress,
-    isTcpAddress,
-    SLAVE_ID_MIN,
-    SLAVE_ID_MAX,
-    MODBUS_TCP_DEFAULT_PORT,
-    MODBUS_TCP_MIN_PORT,
-    MODBUS_TCP_MAX_PORT,
+    SerialFormatSchema,
+    SlaveIdSchema,
+    PortSchema,
+    DEFAULT_BYTE_ORDER,
+    type ByteOrder,
 } from './common.schema'
+import { getProtocolFamily, type Protocol, type ProtocolFamily } from './protocol'
+import { MODBUS_MAX_READ_REGISTERS } from './address.schema'
+import { parseProfileKey, getProfileByteOrder, type Profile } from './profile.schema'
+import { CidrSchema, Ipv4Schema } from './net'
+import { formatZodIssues, readStringField, type SchemaIssue } from './issues'
 
 // =============================================================================
 // КОНСТАНТЫ
 // =============================================================================
 
-/** Версия схемы проекта, которую поддерживает эта реализация. */
-export const PROJECT_FORMAT_VERSION = '1.0'
+export const PROJECT_FORMAT_VERSION = '2.0'
 
-/** Допустимые значения типа окружения. */
-export const ENVIRONMENT_TYPES = ['rtu', 'tcp'] as const
-export type EnvironmentType = (typeof ENVIRONMENT_TYPES)[number]
+/** Виды окружений, поддерживаемые в фазе 0. */
+export const ENVIRONMENT_KINDS = ['modbus-rtu', 'modbus-tcp'] as const satisfies readonly Protocol[]
+export type EnvironmentKind = (typeof ENVIRONMENT_KINDS)[number]
 
-/** Методы обнаружения устройства. */
 export const DISCOVERY_METHODS = [
-    'deviceId',    // идентификация через FC 0x2B
-    'fingerprint', // идентификация по отпечатку регистров
-    'scan',        // найдено сканированием, но не опознано
-    'manual',      // добавлено пользователем вручную
+    'identity', // FC 0x2B / объект 0x1018 / Device
+    'fingerprint', // по отпечатку регистров
+    'scan', // найдено, но не опознано
+    'manual', // добавлено вручную
 ] as const
 export type DiscoveryMethod = (typeof DISCOVERY_METHODS)[number]
 
-/** Статус идентификации устройства. */
-export const DEVICE_STATUSES = ['identified', 'unknown'] as const
-export type DeviceStatus = (typeof DEVICE_STATUSES)[number]
+export const ParameterValueSchema = z.union([z.number().finite(), z.string()])
 
 // =============================================================================
-// META
+// НАСТРОЙКИ ПРОТОКОЛА
 // =============================================================================
 
-const LastScanSchema = z.object({
-    timestamp: IsoDateSchema,
-    foundCount: z.number().int().nonnegative(),
-    identifiedCount: z.number().int().nonnegative(),
+const IntervalSchema = z.number().int().min(200).max(60_000)
+
+const ModbusProtocolBase = {
+    /** Ожидание ответа, мс. */
+    timeout: z.number().int().min(50).max(60_000).default(1000),
+    retries: z.number().int().min(0).max(10).default(2),
+    /** Предел окружения; фактический = min(окружение, профиль). */
+    maxReadRegisters: z.number().int().min(1).max(MODBUS_MAX_READ_REGISTERS).default(10),
+    /** Период фонового опроса статуса, мс. */
+    statusIntervalMs: IntervalSchema.default(1000),
+    /** Период авто-обновления вкладки, мс. */
+    watchIntervalMs: IntervalSchema.default(500),
+}
+
+const RtuProtocolSchema = z
+    .object({
+        ...ModbusProtocolBase,
+        /** Дополнительная пауза между кадрами сверх 3.5 символа, мс. */
+        interFrameDelay: z.number().int().min(0).max(1000).default(0),
+    })
+    .strict()
+
+const TcpProtocolSchema = z
+    .object({
+        ...ModbusProtocolBase,
+        retries: z.number().int().min(0).max(10).default(1),
+        maxReadRegisters: z.number().int().min(1).max(MODBUS_MAX_READ_REGISTERS).default(100),
+        /** Таймаут установления TCP-соединения, мс. */
+        connectTimeout: z.number().int().min(100).max(60_000).default(3000),
+    })
+    .strict()
+
+// =============================================================================
+// НАСТРОЙКИ СКАНИРОВАНИЯ
+// =============================================================================
+
+const RtuScanSchema = z
+    .object({
+        timeout: z.number().int().min(20).max(10_000).default(500),
+        retries: z.number().int().min(0).max(3).default(0),
+        range: z.tuple([SlaveIdSchema, SlaveIdSchema]).default([1, 247]),
+    })
+    .strict()
+    .refine((s) => s.range[0] <= s.range[1], { message: 'Начало диапазона больше конца', path: ['range'] })
+
+const TcpScanSchema = z
+    .object({
+        timeout: z.number().int().min(50).max(10_000).default(1500),
+        concurrency: z.number().int().min(1).max(100).default(10),
+        /** unitId, на который отправляется проверка. */
+        unitId: z.number().int().min(0).max(255).default(1),
+    })
+    .strict()
+
+// =============================================================================
+// ФИЗИЧЕСКИЙ УРОВЕНЬ
+// =============================================================================
+
+const RtuLinkSchema = SerialFormatSchema.extend({
+    port: z.string().min(1, 'Не выбран порт'),
+    /** Помогает найти адаптер, если сменилось имя порта. */
+    portFingerprint: z
+        .object({
+            serialNumber: z.string().optional(),
+            vendorId: z.string().optional(),
+            productId: z.string().optional(),
+        })
+        .strict()
+        .optional(),
 })
 
-const ProjectMetaSchema = z.object({
-    name: z.string().min(1),
-    description: z.string().optional(),
-    createdAt: IsoDateSchema,
-    modifiedAt: IsoDateSchema,
-    projectId: UuidSchema,
-    lastScan: LastScanSchema.optional(),
-})
-export type ProjectMeta = z.infer<typeof ProjectMetaSchema>
-
-// =============================================================================
-// НАСТРОЙКИ СКАНИРОВАНИЯ RTU
-// =============================================================================
-
-/**
- * Настройки сканирования RTU-шины.
- * Отделены от рабочих настроек, потому что цели разные:
- *   - work timeout: не пропустить ответ от медленного устройства
- *   - scan timeout: быстро отсеять несуществующие slaveId
- */
-const RtuScanSettingsSchema = z.object({
-    /** Таймаут ожидания ответа от одного slaveId, мс. */
-    timeout: z.number().int().positive().default(500),
-    /** Количество повторных попыток (для скана обычно 0). */
-    retries: z.number().int().nonnegative().default(0),
-})
-
-export type RtuScanSettings = z.infer<typeof RtuScanSettingsSchema>
-
-// =============================================================================
-// НАСТРОЙКИ СКАНИРОВАНИЯ TCP
-// =============================================================================
-
-/**
- * Настройки сканирования TCP-сети.
- * Отделены от рабочих настроек:
- *   - work timeout (в tcp.timeout): не пропустить ответ от медленного устройства
- *   - scan timeout: быстро отсеять недоступные IP
- */
-const TcpScanSettingsSchema = z.object({
-    /** Таймаут ожидания Modbus-ответа при сканировании, мс. */
-    timeout: z.number().int().positive().default(1500),
-    /** Сколько IP проверять параллельно. */
-    concurrency: z.number().int().positive().max(100).default(10),
-})
-
-export type TcpScanSettings = z.infer<typeof TcpScanSettingsSchema>
+const TcpLinkSchema = z
+    .object({
+        interfaceName: z.string().min(1, 'Не выбран сетевой интерфейс'),
+        interfaceFingerprint: z.object({ macAddress: z.string().optional() }).strict().optional(),
+        /** Подсеть для сканирования. */
+        network: CidrSchema,
+        /** Порт Modbus TCP по умолчанию для устройств окружения. */
+        port: PortSchema.default(502),
+    })
+    .strict()
 
 // =============================================================================
 // ОКРУЖЕНИЕ
 // =============================================================================
 
-/**
- * Отпечаток COM-порта. Помогает найти порт заново, если он сменил имя.
- */
-const PortFingerprintSchema = z.object({
-    serialNumber: z.string().optional(),
-    vendorId: z.string().optional(),
-    productId: z.string().optional(),
-})
+const EnvironmentBase = {
+    id: UuidSchema,
+    name: z.string().trim().min(1).max(100).optional(),
+}
 
-const RtuEnvironmentSchema = z.object({
-    port: z.string().min(1),
-    portFingerprint: PortFingerprintSchema.optional(),
-    baudRate: z.number().int().positive(),
-    dataBits: z.union([z.literal(7), z.literal(8)]),
-    parity: z.enum(['none', 'even', 'odd']),
-    stopBits: z.union([z.literal(1), z.literal(2)]),
-    timeout: z.number().int().positive(),
-    retries: z.number().int().nonnegative(),
-    interFrameDelay: z.number().int().nonnegative().optional().default(0),
+export const ModbusRtuEnvironmentSchema = z
+    .object({
+        ...EnvironmentBase,
+        kind: z.literal('modbus-rtu'),
+        link: RtuLinkSchema,
+        protocol: RtuProtocolSchema.default({}),
+        scan: RtuScanSchema.default({}),
+    })
+    .strict()
 
-    /**
-     * Максимум регистров в одном Modbus-запросе при чтении.
-     * Стандарт разрешает до 125, но многие устройства (особенно ПЧ)
-     * отдают только 5–16 регистров за раз. При превышении — молчат.
-     * 10 — безопасный дефолт для RTU.
-     */
-    maxReadRegisters: z.number().int().positive().max(125).default(10),
+export const ModbusTcpEnvironmentSchema = z
+    .object({
+        ...EnvironmentBase,
+        kind: z.literal('modbus-tcp'),
+        link: TcpLinkSchema,
+        protocol: TcpProtocolSchema.default({}),
+        scan: TcpScanSchema.default({}),
+    })
+    .strict()
 
-    scan: RtuScanSettingsSchema.optional(),
-})
-
-/**
- * Отпечаток сетевого интерфейса. Помогает найти адаптер заново, если IP сменился.
- */
-const InterfaceFingerprintSchema = z.object({
-    macAddress: z.string().optional(),
-})
-
-const TcpEnvironmentSchema = z.object({
-    network: z.string().min(1),
-    interfaceName: z.string().min(1),
-    interfaceFingerprint: InterfaceFingerprintSchema.optional(),
-    port: z
-        .number()
-        .int()
-        .min(MODBUS_TCP_MIN_PORT)
-        .max(MODBUS_TCP_MAX_PORT)
-        .default(MODBUS_TCP_DEFAULT_PORT),
-    unitId: z.number().int().min(SLAVE_ID_MIN).max(SLAVE_ID_MAX).default(1),
-    timeout: z.number().int().positive(),
-
-    /**
-     * Максимум регистров в одном Modbus-запросе при чтении.
-     * TCP-шлюзы обычно переносят до 125 регистров, но если за шлюзом
-     * стоит RTU-устройство со своими ограничениями — уменьшайте.
-     */
-    maxReadRegisters: z.number().int().positive().max(125).default(100),
-
-    concurrency: z.number().int().positive().optional(),
-    scan: TcpScanSettingsSchema.optional(),
-})
-
-/**
- * Окружение проекта — либо RTU, либо TCP. Дискриминируется по `type`.
- * Строгая проверка через `strict()`: нельзя иметь поля обоих типов.
- */
-export const ProjectEnvironmentSchema = z.discriminatedUnion('type', [
-    z.object({
-        type: z.literal('rtu'),
-        rtu: RtuEnvironmentSchema,
-    }).strict(),
-    z.object({
-        type: z.literal('tcp'),
-        tcp: TcpEnvironmentSchema,
-    }).strict(),
+export const EnvironmentSchema = z.discriminatedUnion('kind', [
+    ModbusRtuEnvironmentSchema,
+    ModbusTcpEnvironmentSchema,
 ])
-export type ProjectEnvironment = z.infer<typeof ProjectEnvironmentSchema>
+
+export type ProjectEnvironment = z.infer<typeof EnvironmentSchema>
+export type ModbusRtuEnvironment = z.infer<typeof ModbusRtuEnvironmentSchema>
+export type ModbusTcpEnvironment = z.infer<typeof ModbusTcpEnvironmentSchema>
+export type EnvironmentInput = z.input<typeof EnvironmentSchema>
 
 // =============================================================================
-// DISCOVERY
+// АДРЕС УСТРОЙСТВА
 // =============================================================================
 
-const DeviceDiscoverySchema = z.object({
-    method: z.enum(DISCOVERY_METHODS),
-    identifiedAt: IsoDateSchema,
-})
-export type DeviceDiscovery = z.infer<typeof DeviceDiscoverySchema>
+export const RtuDeviceAddressSchema = z.object({ slaveId: SlaveIdSchema }).strict()
+
+export const TcpDeviceAddressSchema = z
+    .object({
+        host: Ipv4Schema,
+        unitId: z.number().int().min(0).max(255),
+        /** Если не задан — link.port окружения. */
+        port: PortSchema.optional(),
+    })
+    .strict()
+
+export const DeviceAddressSchema = z.union([RtuDeviceAddressSchema, TcpDeviceAddressSchema])
+
+export type RtuDeviceAddress = z.infer<typeof RtuDeviceAddressSchema>
+export type TcpDeviceAddress = z.infer<typeof TcpDeviceAddressSchema>
+export type DeviceAddress = z.infer<typeof DeviceAddressSchema>
+
+export function isRtuDeviceAddress(a: DeviceAddress): a is RtuDeviceAddress {
+    return 'slaveId' in a
+}
+
+export function isTcpDeviceAddress(a: DeviceAddress): a is TcpDeviceAddress {
+    return 'host' in a
+}
 
 // =============================================================================
 // УСТРОЙСТВО
 // =============================================================================
 
-/**
- * Значения параметров. Ключ — `key` параметра из профиля.
- * Значение — человекочитаемое число (после применения scale).
- *
- * Отсутствие ключа означает «не читалось, показываем дефолт из профиля».
- */
-const ValuesSchema = z.record(z.string(), z.number())
-export type ProjectDeviceValues = z.infer<typeof ValuesSchema>
+export const ProjectDeviceSchema = z
+    .object({
+        id: UuidSchema,
+        name: z.string().trim().min(1, 'Имя устройства не может быть пустым').max(100),
+        enabled: z.boolean().default(true),
+        environmentId: UuidSchema,
+        address: DeviceAddressSchema,
+        /** null — профиль не назначен. Состояние «опознано» вычисляется отсюда. */
+        profileRef: z
+            .string()
+            .refine((k) => parseProfileKey(k) !== null, 'Ожидается ключ профиля вида vendor.model@1.0.0')
+            .nullable(),
+        overrides: z
+            .object({
+                modbus: z.object({ byteOrder: ByteOrderSchema.optional() }).strict().optional(),
+            })
+            .strict()
+            .optional(),
+        discovery: z
+            .object({
+                method: z.enum(DISCOVERY_METHODS),
+                at: IsoDateSchema,
+            })
+            .strict(),
+        lastSeenAt: IsoDateSchema.optional(),
+        /** Только configuration и только отличающиеся от default. */
+        values: z.record(z.string(), ParameterValueSchema).default({}),
+        notes: z.string().max(10_000).default(''),
+    })
+    .strict()
 
-/**
- * Схема устройства проекта.
- *
- * Различается по `status`:
- *   - identified: есть profileRef (строка) и byteOrder (объект)
- *   - unknown:    profileRef = null и byteOrder = null
- */
-const BaseDeviceSchema = z.object({
-    id: UuidSchema,
-    name: z.string().min(1),
-    enabled: z.boolean(),
-    address: AddressSchema,
-    status: z.enum(DEVICE_STATUSES),
-    discovery: DeviceDiscoverySchema,
-    lastSeenAt: IsoDateSchema,
-    values: ValuesSchema,
-    notes: z.string(),
-})
-
-const IdentifiedDeviceSchema = BaseDeviceSchema.extend({
-    status: z.literal('identified'),
-    profileRef: z.string().min(1),
-    byteOrder: ByteOrderSchema,
-})
-
-const UnknownDeviceSchema = BaseDeviceSchema.extend({
-    status: z.literal('unknown'),
-    profileRef: z.null(),
-    byteOrder: z.null(),
-})
-
-export const ProjectDeviceSchema = z.discriminatedUnion('status', [
-    IdentifiedDeviceSchema,
-    UnknownDeviceSchema,
-])
 export type ProjectDevice = z.infer<typeof ProjectDeviceSchema>
+export type ProjectDeviceInput = z.input<typeof ProjectDeviceSchema>
+
+// =============================================================================
+// META
+// =============================================================================
+
+const ProjectMetaSchema = z
+    .object({
+        projectId: UuidSchema,
+        name: z.string().trim().min(1, 'Имя проекта не может быть пустым').max(200),
+        description: z.string().max(10_000).optional(),
+        createdAt: IsoDateSchema,
+        modifiedAt: IsoDateSchema,
+        lastScan: z
+            .object({
+                at: IsoDateSchema,
+                foundCount: z.number().int().nonnegative(),
+                identifiedCount: z.number().int().nonnegative(),
+            })
+            .strict()
+            .optional(),
+    })
+    .strict()
+export type ProjectMeta = z.infer<typeof ProjectMetaSchema>
 
 // =============================================================================
 // ПРОЕКТ
 // =============================================================================
 
-/**
- * Схема проекта.
- *
- * Проверки на уровне всего проекта:
- * - environment.type совпадает с типом адреса каждого устройства
- * - уникальность device.id
- * - уникальность device.address
- * - каждый device.profileRef присутствует в profiles[]
- */
-export const ProjectSchema = z
+const ProjectObjectSchema = z
     .object({
         formatVersion: z.literal(PROJECT_FORMAT_VERSION),
         meta: ProjectMetaSchema,
-        environment: ProjectEnvironmentSchema,
-        profiles: z.array(z.string().min(1)),
-        devices: z.array(ProjectDeviceSchema),
+        environments: z
+            .array(EnvironmentSchema)
+            .length(1, 'В этой версии поддерживается ровно одно окружение'),
+        devices: z.array(ProjectDeviceSchema).default([]),
     })
-    .superRefine((project, ctx) => {
-        const envType = project.environment.type
+    .strict()
 
-        // 1. Соответствие типа адреса устройства типу окружения
-        for (const device of project.devices) {
-            const addrIsRtu = isRtuAddress(device.address)
-            const addrIsTcp = isTcpAddress(device.address)
+export const ProjectSchema = ProjectObjectSchema.superRefine((project, ctx) => {
+    const add = (path: (string | number)[], message: string) =>
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path, message })
 
-            if (envType === 'rtu' && !addrIsRtu) {
-                ctx.addIssue({
-                    code: 'custom',
-                    message: `Устройство "${device.name}" имеет TCP-адрес, но окружение RTU`,
-                    path: ['devices'],
-                })
-            }
-            if (envType === 'tcp' && !addrIsTcp) {
-                ctx.addIssue({
-                    code: 'custom',
-                    message: `Устройство "${device.name}" имеет RTU-адрес, но окружение TCP`,
-                    path: ['devices'],
-                })
-            }
+    const envIds = new Set<string>()
+    project.environments.forEach((env, i) => {
+        if (envIds.has(env.id)) add(['environments', i, 'id'], `id окружения "${env.id}" повторяется`)
+        envIds.add(env.id)
+    })
+    const envById = new Map(project.environments.map((e) => [e.id, e]))
+
+    const deviceIds = new Set<string>()
+    const addressOwners = new Map<string, string>()
+    project.devices.forEach((device, i) => {
+        if (deviceIds.has(device.id)) add(['devices', i, 'id'], `id устройства "${device.id}" повторяется`)
+        deviceIds.add(device.id)
+
+        const env = envById.get(device.environmentId)
+        if (!env) {
+            add(['devices', i, 'environmentId'], `Окружение ${device.environmentId} не найдено`)
+            return
         }
 
-        // 2. Уникальность device.id
-        const ids = project.devices.map((d) => d.id)
-        if (ids.length !== new Set(ids).size) {
-            ctx.addIssue({
-                code: 'custom',
-                message: 'id устройств должны быть уникальны',
-                path: ['devices'],
-            })
+        if (!isAddressCompatible(env.kind, device.address)) {
+            add(['devices', i, 'address'], `Адрес устройства "${device.name}" не подходит для окружения ${env.kind}`)
+            return
         }
 
-        // 3. Уникальность device.address
-        const addressKeys = project.devices.map((d) => {
-            if (isRtuAddress(d.address)) return `rtu:${d.address.slaveId}`
-            return `tcp:${d.address.ip}:${d.address.unitId}`
-        })
-        if (addressKeys.length !== new Set(addressKeys).size) {
-            ctx.addIssue({
-                code: 'custom',
-                message: 'Адреса устройств должны быть уникальны',
-                path: ['devices'],
-            })
-        }
-
-        // 4. Все profileRef присутствуют в profiles[]
-        const profileSet = new Set(project.profiles)
-        for (const device of project.devices) {
-            if (device.status === 'identified' && !profileSet.has(device.profileRef)) {
-                ctx.addIssue({
-                    code: 'custom',
-                    message: `Устройство "${device.name}" ссылается на профиль ${device.profileRef}, которого нет в profiles[]`,
-                    path: ['devices'],
-                })
-            }
-        }
-
-        // 5. profiles[] содержит только уникальные ключи
-        if (project.profiles.length !== new Set(project.profiles).size) {
-            ctx.addIssue({
-                code: 'custom',
-                message: 'Ключи профилей в profiles[] должны быть уникальны',
-                path: ['profiles'],
-            })
+        const key = `${env.id}|${getDeviceAddressKey(device.address, env)}`
+        const owner = addressOwners.get(key)
+        if (owner) {
+            add(
+                ['devices', i, 'address'],
+                `Адрес ${formatDeviceAddress(device.address, env)} уже занят устройством "${owner}"`
+            )
+        } else {
+            addressOwners.set(key, device.name)
         }
     })
+})
 
 export type Project = z.infer<typeof ProjectSchema>
+export type ProjectInput = z.input<typeof ProjectSchema>
 
 // =============================================================================
-// ХЕЛПЕРЫ
+// АДРЕСА УСТРОЙСТВ
 // =============================================================================
 
-/**
- * Формирует формат адреса для отображения в UI.
- * RTU: "1"
- * TCP: "192.168.1.10"
- */
-export function formatDeviceAddress(device: ProjectDevice): string {
-    if (isRtuAddress(device.address)) return String(device.address.slaveId)
-    return device.address.ip
+export function isAddressCompatible(kind: EnvironmentKind, address: DeviceAddress): boolean {
+    switch (kind) {
+        case 'modbus-rtu':
+            return isRtuDeviceAddress(address)
+        case 'modbus-tcp':
+            return isTcpDeviceAddress(address)
+    }
+}
+
+export function getDeviceTcpPort(address: TcpDeviceAddress, env: ProjectEnvironment): number {
+    return address.port ?? (env.kind === 'modbus-tcp' ? env.link.port : 502)
+}
+
+/** Ключ уникальности адреса в пределах окружения. */
+export function getDeviceAddressKey(address: DeviceAddress, env: ProjectEnvironment): string {
+    if (isRtuDeviceAddress(address)) return `rtu:${address.slaveId}`
+    return `tcp:${address.host}:${getDeviceTcpPort(address, env)}:${address.unitId}`
 }
 
 /**
- * Возвращает список ключей профилей, реально использованных устройствами.
- * Может отличаться от `profiles[]`, если какие-то профили больше не используются.
+ * RTU: "5"
+ * TCP: "192.168.1.10 · 3", порт показывается, если отличается от порта окружения.
  */
+export function formatDeviceAddress(address: DeviceAddress, env?: ProjectEnvironment): string {
+    if (isRtuDeviceAddress(address)) return String(address.slaveId)
+    const envPort = env?.kind === 'modbus-tcp' ? env.link.port : 502
+    const port = address.port ?? envPort
+    return `${address.host}${port !== envPort ? `:${port}` : ''} · ${address.unitId}`
+}
+
+// =============================================================================
+// ХЕЛПЕРЫ ПРОЕКТА
+// =============================================================================
+
+export function getEnvironmentFamily(env: ProjectEnvironment): ProtocolFamily {
+    return getProtocolFamily(env.kind)
+}
+
+export function getEnvironment(project: Project, id: string): ProjectEnvironment | null {
+    return project.environments.find((e) => e.id === id) ?? null
+}
+
+/** В фазе 0 окружение ровно одно. */
+export function getPrimaryEnvironment(project: Project): ProjectEnvironment {
+    return project.environments[0]
+}
+
+export function isDeviceIdentified(
+    device: ProjectDevice
+): device is ProjectDevice & { profileRef: string } {
+    return device.profileRef !== null
+}
+
+/** Список используемых профилей вычисляется из устройств, в файле он не хранится. */
 export function getUsedProfileKeys(project: Project): string[] {
     const keys = new Set<string>()
-    for (const device of project.devices) {
-        if (device.status === 'identified') {
-            keys.add(device.profileRef)
-        }
+    for (const d of project.devices) {
+        if (d.profileRef) keys.add(d.profileRef)
     }
     return Array.from(keys)
 }
 
-/**
- * Синхронизирует `profiles[]` с реально используемыми профилями в устройствах.
- * Возвращает новый массив ключей.
- */
-export function syncProfileRefs(project: Project): string[] {
-    return getUsedProfileKeys(project)
+export function profileSupportsEnvironment(profile: Profile, env: ProjectEnvironment): boolean {
+    return profile.protocols.includes(env.kind)
 }
 
-/**
- * Возвращает настройки сканирования TCP с дефолтами.
- * Если в проекте явно не заданы — возвращает дефолтные значения.
- */
-export function getTcpScanSettings(project: Project): TcpScanSettings {
-    if (project.environment.type !== 'tcp') {
-        throw new Error('Проект не использует TCP-окружение')
-    }
-
+/** overrides устройства → defaults профиля → ABCD. */
+export function getDeviceByteOrder(device: ProjectDevice, profile: Profile | null): ByteOrder {
     return (
-        project.environment.tcp.scan ?? {
-            timeout: 1500,
-            concurrency: 10,
-        }
+        device.overrides?.modbus?.byteOrder ??
+        (profile ? getProfileByteOrder(profile) : { ...DEFAULT_BYTE_ORDER })
     )
 }
 
-/**
- * Возвращает настройки сканирования RTU с дефолтами.
- */
-export function getRtuScanSettings(project: Project): RtuScanSettings {
-    if (project.environment.type !== 'rtu') {
-        throw new Error('Проект не использует RTU-окружение')
-    }
+export function isByteOrderOverridden(device: ProjectDevice): boolean {
+    return device.overrides?.modbus?.byteOrder !== undefined
+}
 
-    return (
-        project.environment.rtu.scan ?? {
-            timeout: 500,
-            retries: 0,
+/** Фактический предел регистров за запрос: минимум из окружения и профиля. */
+export function getEffectiveMaxReadRegisters(env: ProjectEnvironment, profile: Profile | null): number {
+    const fromProfile = profile?.defaults.modbus?.maxReadRegisters ?? MODBUS_MAX_READ_REGISTERS
+    return Math.max(1, Math.min(env.protocol.maxReadRegisters, fromProfile))
+}
+
+// =============================================================================
+// РАЗБОР ДОКУМЕНТА
+// =============================================================================
+
+export type ProjectParseResult =
+    | { ok: true; project: Project }
+    | { ok: false; reason: 'unsupported-version'; version: string | null; issues: SchemaIssue[] }
+    | { ok: false; reason: 'schema'; issues: SchemaIssue[] }
+
+export function parseProjectDocument(input: unknown): ProjectParseResult {
+    const version = readStringField(input, 'formatVersion')
+    if (version !== PROJECT_FORMAT_VERSION) {
+        return {
+            ok: false,
+            reason: 'unsupported-version',
+            version,
+            issues: [
+                {
+                    path: 'formatVersion',
+                    message: version
+                        ? `Формат проекта ${version} не поддерживается, ожидается ${PROJECT_FORMAT_VERSION}`
+                        : 'Не указан formatVersion',
+                },
+            ],
         }
-    )
+    }
+    const result = ProjectSchema.safeParse(input)
+    if (!result.success) {
+        return { ok: false, reason: 'schema', issues: formatZodIssues(result.error, input) }
+    }
+    return { ok: true, project: result.data }
 }

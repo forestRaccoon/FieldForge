@@ -1,226 +1,92 @@
 import {
-    ProfileSchema,
+    AppError,
     getProfileKey,
+    parseProfileDocument,
     type Profile,
+    type SchemaIssue,
 } from '@core/models'
-import { ZodError } from 'zod'
-import { profileRegistry, type ProfileConflict } from './ProfileRegistry'
 import { createLogger } from '@core/utils/logger'
+import { profileRegistry, type ProfileConflict } from './ProfileRegistry'
 import { ensureVendorMeta } from './VendorMeta'
 
 const log = createLogger('ProfileImporter')
 
-// =============================================================================
-// ТИПЫ
-// =============================================================================
-
-/** Итог разбора входного JSON. */
-export type ParseProfileResult =
-    | {
-    ok: true
+export interface ProfileImportAnalysis {
+    key: string
     profile: Profile
-    /** Существующий профиль с тем же ключом (если есть). */
-    existing: Profile | null
-    /** Конфликты с другими профилями. */
+    /** Документ как прислан — он и записывается на диск. */
+    document: unknown
+    warnings: SchemaIssue[]
+    /** none — нового ключа нет; same — такой же профиль уже есть; different — есть, но отличается. */
+    existing: 'none' | 'same' | 'different'
     conflicts: ProfileConflict[]
 }
-    | {
-    ok: false
-    error: ParseProfileError
-}
 
-export interface ParseProfileError {
-    /** Тип ошибки. */
-    type: 'invalid-json' | 'schema'
-    /** Краткое сообщение. */
-    message: string
-    /** Детали (список ошибок Zod и т.п.). */
-    details?: Array<{ path: string; message: string }>
-}
-
-/** Итог импорта. */
-export type ImportProfileResult =
-    | { ok: true; profile: Profile; overwritten: boolean }
-    | { ok: false; error: ImportProfileError }
-
-export interface ImportProfileError {
-    type:
-        | 'invalid-json'
-        | 'schema'
-        | 'code-conflict'
-        | 'needs-overwrite-confirmation'
-        | 'save-failed'
-    message: string
-    details?: Array<{ path: string; message: string }>
-    /** Для случая code-conflict — конфликты. */
-    conflicts?: ProfileConflict[]
-}
-
-export interface ImportProfileOptions {
-    /**
-     * Если true — разрешена перезапись существующего профиля с тем же ключом.
-     * Если false и профиль уже существует — вернётся ошибка
-     * 'needs-overwrite-confirmation'.
-     */
-    allowOverwrite?: boolean
-}
-
-// =============================================================================
-// РАЗБОР ВХОДНЫХ ДАННЫХ
-// =============================================================================
-
-/**
- * Принимает JSON-строку или уже распарсенный объект.
- * Возвращает либо готовый профиль, либо ошибку.
- * Не сохраняет, не проверяет конфликты — только валидирует форму.
- */
-export function parseProfile(input: string | unknown): ParseProfileResult {
-    // 1. Если передана строка — парсим JSON
-    let data: unknown
+/** Разбор и проверка без записи. Реестр должен быть загружен. Бросает AppError. */
+export function analyzeProfileInput(input: unknown): ProfileImportAnalysis {
+    let document: unknown = input
     if (typeof input === 'string') {
         try {
-            data = JSON.parse(input)
+            document = JSON.parse(input)
         } catch (e) {
-            return {
-                ok: false,
-                error: {
-                    type: 'invalid-json',
-                    message: `Некорректный JSON: ${(e as Error).message}`,
-                },
-            }
-        }
-    } else {
-        data = input
-    }
-
-    // 2. Валидируем через Zod
-    const result = ProfileSchema.safeParse(data)
-    if (!result.success) {
-        return {
-            ok: false,
-            error: {
-                type: 'schema',
-                message: 'Профиль не прошёл валидацию',
-                details: formatZodError(result.error),
-            },
+            throw new AppError('bad-request', `Некорректный JSON: ${(e as Error).message}`)
         }
     }
 
-    const profile = result.data
-    const key = getProfileKey(profile)
-
-    // 3. Проверяем, есть ли уже профиль с таким ключом
-    const existing = profileRegistry.getByKeySync(key)
-
-    // 4. Проверяем конфликты с другими профилями
-    const conflicts = profileRegistry.checkConflicts(profile)
-
-    return { ok: true, profile, existing, conflicts }
-}
-
-// =============================================================================
-// ИМПОРТ
-// =============================================================================
-
-/**
- * Импортирует профиль в каталог.
- *
- * Порядок действий:
- *   1. Разбирает входные данные
- *   2. Проверяет конфликты (code или id)
- *   3. Если профиль уже существует — требует allowOverwrite
- *   4. Сохраняет через profileRegistry.save()
- *
- * Возвращает либо успех, либо ошибку с классификацией.
- */
-export async function importProfile(
-    input: string | unknown,
-    options: ImportProfileOptions = {}
-): Promise<ImportProfileResult> {
-    await profileRegistry.ensureLoaded()
-
-    // 1. Разбор
-    const parsed = parseProfile(input)
+    const parsed = parseProfileDocument(document)
     if (!parsed.ok) {
-        return { ok: false, error: parsed.error }
-    }
-
-    const { profile, existing, conflicts } = parsed
-
-    // 2. Конфликты с другими профилями (не перезапись)
-    if (conflicts.length > 0) {
-        return {
-            ok: false,
-            error: {
-                type: 'code-conflict',
-                message: 'Обнаружены конфликты с существующими профилями',
-                conflicts,
-            },
+        if (parsed.reason === 'unsupported-version') {
+            throw new AppError('unsupported-format', parsed.issues[0].message, { version: parsed.version }, parsed.issues)
         }
+        throw new AppError('schema', 'Профиль не прошёл проверку', {}, parsed.issues)
     }
 
-    // 3. Профиль уже существует — требуется подтверждение
-    if (existing && !options.allowOverwrite) {
-        return {
-            ok: false,
-            error: {
-                type: 'needs-overwrite-confirmation',
-                message: `Профиль "${getProfileKey(profile)}" уже существует в каталоге. Перезаписать?`,
-            },
-        }
+    const key = getProfileKey(parsed.profile)
+    const current = profileRegistry.get(key)
+    const existing = !current ? 'none' : JSON.stringify(current) === JSON.stringify(parsed.profile) ? 'same' : 'different'
+
+    return {
+        key,
+        profile: parsed.profile,
+        document,
+        warnings: parsed.warnings,
+        existing,
+        conflicts: profileRegistry.checkConflicts(parsed.profile),
     }
-
-    // 4. Сохраняем
-    try {
-        await profileRegistry.save(profile)
-        const vendorCode = profile.code.split('.')[0]
-        await ensureVendorMeta(vendorCode, profile.vendor)
-    } catch (e) {
-        log.error('Ошибка сохранения профиля', e)
-        return {
-            ok: false,
-            error: {
-                type: 'save-failed',
-                message: `Не удалось сохранить профиль: ${(e as Error).message}`,
-            },
-        }
-    }
-
-    const overwritten = existing !== null
-    log.info(
-        `${overwritten ? 'Перезаписан' : 'Импортирован'} профиль: ${getProfileKey(profile)}`
-    )
-
-    return { ok: true, profile, overwritten }
 }
 
-// =============================================================================
-// ЭКСПОРТ
-// =============================================================================
+/** Сохраняет проанализированный профиль. Бросает AppError при конфликте. */
+export async function commitProfileImport(
+    analysis: ProfileImportAnalysis,
+    options: { allowOverwrite?: boolean } = {}
+): Promise<{ written: boolean }> {
+    if (analysis.conflicts.length > 0) {
+        throw new AppError('profile-conflict', analysis.conflicts[0].message, { key: analysis.key }, analysis.conflicts)
+    }
+    if (analysis.existing === 'same') return { written: false }
+    if (analysis.existing === 'different' && !options.allowOverwrite) {
+        throw new AppError('profile-exists', `Профиль ${analysis.key} уже есть в каталоге`, { key: analysis.key })
+    }
 
-/**
- * Возвращает JSON-строку профиля для сохранения в файл или передачи.
- * Профиль берётся из реестра по ключу.
- *
- * Формат — pretty-print с отступом 2, как принято в конфигах.
- */
+    await profileRegistry.save(analysis.profile, analysis.document)
+    const vendorCode = analysis.profile.code.slice(0, analysis.profile.code.indexOf('.'))
+    await ensureVendorMeta(vendorCode, analysis.profile.vendor)
+    log.info(`${analysis.existing === 'different' ? 'Перезаписан' : 'Импортирован'} профиль ${analysis.key}`)
+    return { written: true }
+}
+
+export async function importProfile(
+    input: unknown,
+    options: { allowOverwrite?: boolean } = {}
+): Promise<{ profile: Profile; overwritten: boolean; warnings: SchemaIssue[] }> {
+    await profileRegistry.ensureLoaded()
+    const analysis = analyzeProfileInput(input)
+    await commitProfileImport(analysis, options)
+    return { profile: analysis.profile, overwritten: analysis.existing === 'different', warnings: analysis.warnings }
+}
+
 export async function exportProfile(key: string): Promise<string> {
-    const profile = await profileRegistry.getByKey(key)
-    if (!profile) {
-        throw new Error(`Профиль не найден: ${key}`)
-    }
+    const profile = await profileRegistry.getOrLoad(key)
+    if (!profile) throw new AppError('profile-not-found', `Профиль не найден: ${key}`, { key })
     return JSON.stringify(profile, null, 2)
-}
-
-// =============================================================================
-// УТИЛИТЫ
-// =============================================================================
-
-function formatZodError(
-    error: ZodError
-): Array<{ path: string; message: string }> {
-    return error.issues.map((issue) => ({
-        path: issue.path.join('.'),
-        message: issue.message,
-    }))
 }

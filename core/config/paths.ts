@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { AppError } from '@core/models'
 
 // =============================================================================
 // БАЗОВЫЕ ПУТИ
@@ -9,36 +10,19 @@ import os from 'node:os'
 const APP_NAME = 'field-forge'
 
 function getDefaultDataDir(): string {
-    if (process.env.NODE_ENV === 'development') {
-        return path.join(process.cwd(), 'data')
+    if (process.env.NODE_ENV === 'development') return path.join(process.cwd(), 'data')
+    if (process.platform === 'win32') {
+        return path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), APP_NAME)
     }
-
-    const platform = process.platform
-    if (platform === 'win32') {
-        const appData = process.env.APPDATA
-        if (!appData) {
-            return path.join(os.homedir(), 'AppData', 'Roaming', APP_NAME)
-        }
-        return path.join(appData, APP_NAME)
-    }
-
-    if (platform === 'darwin') {
+    if (process.platform === 'darwin') {
         return path.join(os.homedir(), 'Library', 'Application Support', APP_NAME)
     }
-
     return path.join(os.homedir(), '.config', APP_NAME)
 }
 
 export function getDataDir(): string {
-    if (process.env.DATA_DIR) {
-        return path.resolve(process.env.DATA_DIR)
-    }
-    return getDefaultDataDir()
+    return process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : getDefaultDataDir()
 }
-
-// =============================================================================
-// ПОДПАПКИ
-// =============================================================================
 
 export function getProfilesDir(): string {
     return path.join(getDataDir(), 'profiles')
@@ -48,74 +32,63 @@ export function getProjectsDir(): string {
     return path.join(getDataDir(), 'projects')
 }
 
-// =============================================================================
-// ИНИЦИАЛИЗАЦИЯ
-// =============================================================================
-
 export function ensureDataDirs(): void {
-    const dirs = [getDataDir(), getProfilesDir(), getProjectsDir()]
-    for (const dir of dirs) {
-        if (!fs.existsSync(dir)) {
-            fs.mkdirSync(dir, { recursive: true })
-        }
+    for (const dir of [getDataDir(), getProfilesDir(), getProjectsDir()]) {
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
     }
 }
 
 // =============================================================================
-// ПРОФИЛИ: пуТИ
+// ПРОФИЛИ
 // =============================================================================
 
-/**
- * Разбирает code вида "vendor.model" на части.
- * "system-electric.stv630" → { vendor: "system-electric", model: "stv630" }
- */
-export function splitProfileCode(code: string): {
-    vendor: string
-    model: string
-} {
-    const dotIndex = code.indexOf('.')
-    if (dotIndex <= 0) {
-        throw new Error(`Некорректный code профиля: "${code}"`)
+const SEGMENT_RE = /^[a-z0-9-]+$/
+const VERSION_RE = /^\d+\.\d+\.\d+$/
+
+/** Защита от выхода за пределы каталога: в путь попадают только [a-z0-9-]. */
+export function assertSafeSegment(value: string, what: string): string {
+    if (!SEGMENT_RE.test(value)) {
+        throw new AppError('bad-request', `Недопустимый ${what}: "${value}"`, { value })
     }
+    return value
+}
+
+/** "system-electric.stv630" → { vendor, model } */
+export function splitProfileCode(code: string): { vendor: string; model: string } {
+    const dot = code.indexOf('.')
+    if (dot <= 0) throw new AppError('bad-request', `Некорректный code профиля: "${code}"`, { code })
     return {
-        vendor: code.slice(0, dotIndex),
-        model: code.slice(dotIndex + 1),
+        vendor: assertSafeSegment(code.slice(0, dot), 'код вендора'),
+        model: assertSafeSegment(code.slice(dot + 1), 'код модели'),
     }
 }
 
-/** Папка вендора: profiles/<vendor>/ */
+/** profiles/<vendor>/ */
 export function getVendorDir(vendorCode: string): string {
-    return path.join(getProfilesDir(), vendorCode)
+    return path.join(getProfilesDir(), assertSafeSegment(vendorCode, 'код вендора'))
 }
 
-/** Папка модели: profiles/<vendor>/<model>/ */
+/** profiles/<vendor>/<model>/ */
 export function getDeviceDir(code: string): string {
     const { vendor, model } = splitProfileCode(code)
     return path.join(getProfilesDir(), vendor, model)
 }
 
-/** Путь к файлу профиля в новой структуре: profiles/<vendor>/<model>/<version>.json */
-export function getProfileFilePath(code: string, version: string): string {
-    const { model } = splitProfileCode(code)
-    return path.join(getDeviceDir(code), `${model}@${version}.json`)
+/** <model>@<version>.json — единственный допустимый формат имени. */
+export function getProfileFileName(code: string, version: string): string {
+    if (!VERSION_RE.test(version)) throw new AppError('bad-request', `Некорректная версия: "${version}"`, { version })
+    return `${splitProfileCode(code).model}@${version}.json`
 }
 
-/** Путь к файлу профиля в старой структуре: profiles/<vendor>/<model>@<version>.json */
-export function getLegacyProfileFilePath(
-    code: string,
-    version: string
-): string {
-    const { vendor, model } = splitProfileCode(code)
-    return path.join(getProfilesDir(), vendor, `${model}@${version}.json`)
+export function getProfileFilePath(code: string, version: string): string {
+    return path.join(getDeviceDir(code), getProfileFileName(code, version))
 }
 
 // =============================================================================
 // ПРОЕКТЫ
 // =============================================================================
 
-export function getProjectFilePath(projectName: string): string {
-    return path.join(getProjectsDir(), `${sanitizeFileName(projectName)}.json`)
-}
+export const PROJECT_FILE_EXT = '.json'
 
 export function sanitizeFileName(name: string): string {
     return (
@@ -125,4 +98,12 @@ export function sanitizeFileName(name: string): string {
             .trim()
             .slice(0, 200) || 'untitled'
     )
+}
+
+/** Путь к файлу проекта по имени без расширения. */
+export function getProjectFilePath(fileName: string): string {
+    if (!fileName || fileName === '.' || fileName === '..' || path.basename(fileName) !== fileName) {
+        throw new AppError('bad-request', `Недопустимое имя файла проекта: "${fileName}"`, { fileName })
+    }
+    return path.join(getProjectsDir(), `${fileName}${PROJECT_FILE_EXT}`)
 }
