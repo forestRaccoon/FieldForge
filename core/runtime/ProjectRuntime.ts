@@ -449,7 +449,7 @@ class ProjectRuntimeImpl {
             signal,
         })
 
-        const assigned = pickAutoAssign(identification.candidates)
+        const assigned = pickAutoAssign(identification.candidates, identification.scores)
         if (assigned && identification.method && assigned !== dev.device.profileRef) {
             await this.assignProfile(deviceId, assigned, identification.method)
         }

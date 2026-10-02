@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Binary, Loader2, PackageSearch, ScanSearch, Trash2 } from 'lucide-react'
+import { Binary, Copy, Loader2, PackageSearch, ScanSearch, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
     getDeviceByteOrder,
@@ -21,6 +21,7 @@ import { Label } from '@components/ui/label'
 import { AddressEditor } from '@components/setup/AddressEditor'
 import { AssignProfileDialog } from './AssignProfileDialog'
 import { ByteOrderDialog, formatByteOrder } from './ByteOrderDialog'
+import { CopyValuesDialog } from './CopyValuesDialog'
 import { DeviceStatusLamp, describeIndicator, getIndicator } from './DeviceStatusLamp'
 
 const NO_DEVICES: ProjectDevice[] = []
@@ -42,6 +43,7 @@ export function DeviceProperties({ deviceId }: { deviceId: string }) {
     const [assignOpen, setAssignOpen] = useState(false)
     const [candidates, setCandidates] = useState<string[] | undefined>(undefined)
     const [byteOrderOpen, setByteOrderOpen] = useState(false)
+    const [copyOpen, setCopyOpen] = useState(false)
 
     useEffect(() => setName(device?.name ?? ''), [device?.name])
     useEffect(() => setNotes(device?.notes ?? ''), [device?.notes])
@@ -214,6 +216,16 @@ export function DeviceProperties({ deviceId }: { deviceId: string }) {
                 </div>
             )}
 
+            {/* --- перенос настроек с другого устройства --- */}
+            {device.profileRef && (
+                <div className="space-y-1.5">
+                    <Button variant="outline" size="sm" className="w-full" onClick={() => setCopyOpen(true)}>
+                        <Copy className="h-3.5 w-3.5" />
+                        {t('copy.button')}
+                    </Button>
+                </div>
+            )}
+
             {/* --- опрос --- */}
             <label className="flex cursor-pointer items-start gap-2">
                 <input
@@ -257,6 +269,7 @@ export function DeviceProperties({ deviceId }: { deviceId: string }) {
 
             <AssignProfileDialog open={assignOpen} onOpenChange={setAssignOpen} deviceId={deviceId} candidates={candidates} />
             <ByteOrderDialog open={byteOrderOpen} onOpenChange={setByteOrderOpen} deviceId={deviceId} />
+            <CopyValuesDialog open={copyOpen} onOpenChange={setCopyOpen} deviceId={deviceId} />
         </div>
     )
 }

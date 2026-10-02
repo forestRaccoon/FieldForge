@@ -9,6 +9,7 @@ import { setupRu } from './setup'
 import { tableRu } from './table'
 import { catalogRu } from './catalog'
 import { toolsRu } from './tools'
+import { deviceToolsRu } from './deviceTools'
 
 export const ru = {
     ...commonRu,
@@ -22,4 +23,5 @@ export const ru = {
     ...tableRu,
     ...catalogRu,
     ...toolsRu,
+    ...deviceToolsRu,
 }

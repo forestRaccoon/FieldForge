@@ -1,12 +1,12 @@
 import { isAppError, type ErrorPayload } from '@core/models'
-import { DeviceExceptionError, ProtocolError } from '@core/protocols'
-import { CodecError } from '@core/values'
+import { isDeviceExceptionError, isProtocolError } from '@core/protocols'
+import { isCodecError } from '@core/values'
 
 /** Любая ошибка → payload для клиента (код + параметры, текст собирает UI). */
 export function toErrorPayload(e: unknown): ErrorPayload {
     if (isAppError(e)) return e.toPayload()
 
-    if (e instanceof DeviceExceptionError) {
+    if (isDeviceExceptionError(e)) {
         return {
             code: 'device-exception',
             message: e.message,
@@ -14,7 +14,7 @@ export function toErrorPayload(e: unknown): ErrorPayload {
         }
     }
 
-    if (e instanceof ProtocolError) {
+    if (isProtocolError(e)) {
         switch (e.kind) {
             case 'timeout':
                 return { code: 'device-timeout', message: e.message, params: e.params }
@@ -34,7 +34,7 @@ export function toErrorPayload(e: unknown): ErrorPayload {
         }
     }
 
-    if (e instanceof CodecError) {
+    if (isCodecError(e)) {
         return { code: 'value-invalid', message: e.message, params: { reason: e.code, ...e.params } }
     }
 

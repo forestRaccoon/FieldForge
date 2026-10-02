@@ -8,6 +8,12 @@ export type WireValue = number | string | Uint8Array
 
 export type CodecErrorCode = 'short-buffer' | 'out-of-range' | 'wrong-type' | 'too-long' | 'not-ascii'
 
+const CODEC_ERROR_MARK = Symbol.for('field-forge.codec-error')
+
+function mark(target: object, symbol: symbol): void {
+    Object.defineProperty(target, symbol, { value: true, enumerable: false, configurable: true })
+}
+
 export class CodecError extends Error {
     readonly code: CodecErrorCode
     readonly params: Record<string, string | number>
@@ -17,7 +23,15 @@ export class CodecError extends Error {
         this.name = 'CodecError'
         this.code = code
         this.params = params
+        mark(this, CODEC_ERROR_MARK)
     }
+}
+
+export function isCodecError(e: unknown): e is CodecError {
+    return (
+        e instanceof CodecError ||
+        (typeof e === 'object' && e !== null && (e as Record<symbol, unknown>)[CODEC_ERROR_MARK] === true)
+    )
 }
 
 export const FLOAT32_MAX = 3.4028234663852886e38

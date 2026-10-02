@@ -73,9 +73,11 @@ export function describeIndicator(
     if (live?.lastError && (kind === 'offline' || kind === 'unknown')) {
         lines.push(t('device.lastError', { error: describeError(live.lastError, t) }))
     }
-    if (kind !== 'noProfile' && kind !== 'profileIssue' && kind !== 'disabled') {
+    // Пока устройство на связи, опрос идёт непрерывно — время последнего ответа ничего не добавляет,
+    // а «9 минут назад» вводит в заблуждение из-за редкой рассылки событий. Показываем его только без связи.
+    if (kind === 'offline' || kind === 'unknown' || kind === 'disconnected') {
         const ago = formatAgo(live?.lastSeenAt, now, t, tp, locale)
-        if (ago) lines.push(t('device.lastSeen', { time: ago }))
+        lines.push(ago ? t('device.lastSeen', { time: ago }) : t('device.neverSeen'))
     }
     return lines.join('\n')
 }

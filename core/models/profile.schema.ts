@@ -30,6 +30,8 @@ import {
 import {
     ParameterAddressSchema,
     ModbusAddressSchema,
+    CanopenAddressSchema,
+    BacnetAddressSchema,
     getModbusSpan,
     getAddressFamilies,
     getBacnetValueClass,
@@ -170,22 +172,66 @@ export type ProfileDefaults = z.infer<typeof DefaultsSchema>
 // IDENTIFICATION
 // =============================================================================
 
+/**
+ * Ожидаемое сырое значение с устройства (без scale и enumOffset).
+ * Список — достаточно совпадения с любым элементом.
+ */
+const FingerprintExpectedSchema = z.union([
+    z.number(),
+    z.string(),
+    z.array(z.number()).min(1),
+    z.array(z.string()).min(1),
+])
+export type FingerprintExpected = z.infer<typeof FingerprintExpectedSchema>
+
+function expectsString(expected: FingerprintExpected): boolean {
+    return typeof expected === 'string' || (Array.isArray(expected) && typeof expected[0] === 'string')
+}
+
+const FingerprintBase = {
+    expected: FingerprintExpectedSchema,
+    /** Слабый признак: несовпадение не отвергает профиль, а только понижает его в списке кандидатов. */
+    optional: z.boolean().default(false),
+}
+
+/** Для Modbus и CANopen: тип значения и вид expected согласованы. */
+function checkTypedEntry(e: { type: ParameterType; expected: FingerprintExpected }, ctx: z.RefinementCtx): void {
+    if (e.type.kind === 'octets') {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['type'], message: 'В fingerprint недопустим тип octets' })
+        return
+    }
+    const wantString = e.type.kind === 'string'
+    if (wantString !== expectsString(e.expected)) {
+        ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['expected'],
+            message: wantString
+                ? 'Для type string expected — строка или список строк'
+                : 'Для числового type expected — число или список чисел',
+        })
+    }
+}
+
+/** Хотя бы одна обязательная запись — иначе отпечаток подходит любому устройству. */
+function fingerprintList<T extends z.ZodTypeAny>(entry: T) {
+    return z
+        .array(entry)
+        .min(1)
+        .refine((list) => list.some((e) => !(e as { optional: boolean }).optional), {
+            message: 'Нужна хотя бы одна обязательная запись (optional: false)',
+        })
+}
+
 const FingerprintEntrySchema = z
     .object({
         address: ModbusAddressSchema,
         type: ParameterTypeSchema,
-        /** Одно значение или список — достаточно совпадения с любым. */
-        expected: z.union([z.number(), z.array(z.number()).min(1)]),
+        ...FingerprintBase,
     })
     .strict()
     .superRefine((e, ctx) => {
-        if (e.type.kind === 'string' || e.type.kind === 'octets') {
-            ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                path: ['type'],
-                message: 'В fingerprint допустимы только bool, int и float',
-            })
-        } else if (getModbusSpan(e.address.area, e.type) === null) {
+        checkTypedEntry(e, ctx)
+        if (e.type.kind !== 'octets' && getModbusSpan(e.address.area, e.type) === null) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 path: ['address', 'area'],
@@ -194,6 +240,48 @@ const FingerprintEntrySchema = z
         }
     })
 export type FingerprintEntry = z.infer<typeof FingerprintEntrySchema>
+
+const CanopenFingerprintEntrySchema = z
+    .object({
+        address: CanopenAddressSchema,
+        type: ParameterTypeSchema,
+        ...FingerprintBase,
+    })
+    .strict()
+    .superRefine(checkTypedEntry)
+export type CanopenFingerprintEntry = z.infer<typeof CanopenFingerprintEntrySchema>
+
+/** Тип значения в BACnet задаёт объект: type не указывается. */
+const BacnetFingerprintEntrySchema = z
+    .object({
+        address: BacnetAddressSchema,
+        ...FingerprintBase,
+    })
+    .strict()
+    .superRefine((e, ctx) => {
+        const stringProperty = isBacnetStringProperty(e.address.property)
+        if (stringProperty !== expectsString(e.expected)) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['expected'],
+                message: stringProperty
+                    ? `Свойство ${e.address.property} строковое: expected — строка или список строк`
+                    : 'presentValue числовое: expected — число или список чисел',
+            })
+            return
+        }
+        if (!stringProperty && getBacnetValueClass(e.address.objectType) === 'binary') {
+            const list: Array<number | string> = Array.isArray(e.expected) ? e.expected : [e.expected]
+            if (list.some((v) => v !== 0 && v !== 1)) {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ['expected'],
+                    message: `${e.address.objectType} принимает только значения 0 и 1`,
+                })
+            }
+        }
+    })
+export type BacnetFingerprintEntry = z.infer<typeof BacnetFingerprintEntrySchema>
 
 const ModbusIdentificationSchema = z
     .object({
@@ -205,7 +293,7 @@ const ModbusIdentificationSchema = z
             })
             .strict()
             .optional(),
-        fingerprint: z.array(FingerprintEntrySchema).min(1).optional(),
+        fingerprint: fingerprintList(FingerprintEntrySchema).optional(),
     })
     .strict()
     .refine((m) => m.deviceId !== undefined || m.fingerprint !== undefined, {
@@ -221,9 +309,14 @@ const CanopenIdentificationSchema = z
                 /** Сравнивается только старшая часть (major, биты 31..16). */
                 revisionNumber: intOrHex(0, 0xffffffff).optional(),
             })
-            .strict(),
+            .strict()
+            .optional(),
+        fingerprint: fingerprintList(CanopenFingerprintEntrySchema).optional(),
     })
     .strict()
+    .refine((m) => m.identityObject !== undefined || m.fingerprint !== undefined, {
+        message: 'Укажите identityObject и/или fingerprint',
+    })
 
 const BacnetIdentificationSchema = z
     .object({
@@ -235,9 +328,14 @@ const BacnetIdentificationSchema = z
                 /** Сравнивается по началу строки: "1." подходит к "1.0.3". */
                 firmwareRevision: z.string().trim().min(1).optional(),
             })
-            .strict(),
+            .strict()
+            .optional(),
+        fingerprint: fingerprintList(BacnetFingerprintEntrySchema).optional(),
     })
     .strict()
+    .refine((m) => m.deviceObject !== undefined || m.fingerprint !== undefined, {
+        message: 'Укажите deviceObject и/или fingerprint',
+    })
 
 const IdentificationSchema = z
     .object({

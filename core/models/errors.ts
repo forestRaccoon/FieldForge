@@ -26,6 +26,7 @@ export const ERROR_STATUS = {
     'device-not-identified': 409,
     'scan-in-progress': 409,
     'write-requires-stop': 409,
+    'request-aborted': 409,
 
     // значения
     'value-invalid': 422,
@@ -34,10 +35,8 @@ export const ERROR_STATUS = {
     // оборудование
     'link-failed': 502,
     'device-exception': 502,
-    'device-timeout': 504,
-
-    'request-aborted': 409,
     'device-bad-response': 502,
+    'device-timeout': 504,
     'protocol-unsupported': 422,
 
     internal: 500,
@@ -58,6 +57,29 @@ export function isErrorCode(value: unknown): value is ErrorCode {
     return typeof value === 'string' && Object.prototype.hasOwnProperty.call(ERROR_STATUS, value)
 }
 
+// =============================================================================
+// МЕТКИ КЛАССОВ
+// =============================================================================
+//
+// Next.js собирает каждый роут в отдельный серверный бандл, а синглтоны живут
+// в globalThis и пересекают границы бандлов. Классы в разных бандлах — разные
+// конструкторы, поэтому instanceof не срабатывает. Symbol.for даёт один и тот
+// же символ везде, поэтому проверка по метке работает всегда.
+
+const APP_ERROR_MARK = Symbol.for('field-forge.app-error')
+
+function mark(target: object, symbol: symbol): void {
+    Object.defineProperty(target, symbol, { value: true, enumerable: false, configurable: true })
+}
+
+function hasMark(e: unknown, symbol: symbol): boolean {
+    return typeof e === 'object' && e !== null && (e as Record<symbol, unknown>)[symbol] === true
+}
+
+// =============================================================================
+// ОШИБКА ПРИЛОЖЕНИЯ
+// =============================================================================
+
 export class AppError extends Error {
     readonly code: ErrorCode
     readonly status: number
@@ -71,6 +93,7 @@ export class AppError extends Error {
         this.status = ERROR_STATUS[code]
         this.params = params
         this.details = details
+        mark(this, APP_ERROR_MARK)
     }
 
     toPayload(): ErrorPayload {
@@ -82,5 +105,5 @@ export class AppError extends Error {
 }
 
 export function isAppError(e: unknown): e is AppError {
-    return e instanceof AppError
+    return e instanceof AppError || hasMark(e, APP_ERROR_MARK)
 }

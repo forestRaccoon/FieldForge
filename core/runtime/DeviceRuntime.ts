@@ -18,7 +18,7 @@ import {
     type SectionName,
 } from '@core/models'
 import {
-    DeviceExceptionError,
+    isDeviceExceptionError,
     isProtocolError,
     type DeviceTarget,
     type ProtocolDriver,
@@ -315,7 +315,7 @@ export class DeviceRuntime {
             } else {
                 const e = outcome.error
                 // Исключение — устройство на связи, просто не знает адрес
-                if (e instanceof DeviceExceptionError) responded = true
+                if (isDeviceExceptionError(e)) responded = true
                 else if (isTransportFailure(e)) transportError = e
                 if (!isSilent(e)) response.errors[key] = toErrorPayload(e)
             }
@@ -358,7 +358,7 @@ export class DeviceRuntime {
             let responded = false
             let transportError: Error | null = null
             for (const r of results.values()) {
-                if (r.ok || r.error instanceof DeviceExceptionError) responded = true
+                if (r.ok || isDeviceExceptionError(r.error)) responded = true
                 else if (isTransportFailure(r.error)) transportError = r.error
             }
             if (responded) this.recordSuccess(new Date().toISOString())

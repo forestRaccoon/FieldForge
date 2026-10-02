@@ -1,6 +1,6 @@
 import { MODBUS_MAX_ADDRESS, MODBUS_MAX_READ_BITS, MODBUS_MAX_READ_REGISTERS, isBitArea, type ModbusArea } from '@core/models'
 import { createLogger } from '@core/utils/logger'
-import { ProtocolError, abortedError, closedError } from '../errors'
+import { ProtocolError, abortedError, closedError, isProtocolError } from '../errors'
 import { RequestQueue } from '../queue'
 import type { RequestOptions } from '../types'
 import type { ModbusChannel } from './channel'
@@ -78,7 +78,7 @@ export class ModbusMaster {
                     const response = await this.channel.transact(unit, pdu, timeout)
                     return checkResponse(pdu[0], response)
                 } catch (e) {
-                    if (e instanceof ProtocolError && e.retryable && attempt < retries) {
+                    if (isProtocolError(e) && e.retryable && attempt < retries) {
                         log.debug(
                             `Повтор 0x${pdu[0].toString(16)} → ${unit} (${attempt + 2}/${retries + 1}): ${e.message}`
                         )

@@ -15,7 +15,7 @@ import {
     type ProjectEnvironment,
 } from '@core/models'
 import { encodeWire, fromWire, toWire, type WireValue } from '@core/values'
-import { DeviceExceptionError, ProtocolError, isProtocolError, toError } from '../errors'
+import { ProtocolError, isDeviceExceptionError, isProtocolError, toError } from '../errors'
 import type {
     DeviceIdentity,
     DeviceTarget,
@@ -178,7 +178,7 @@ export class ModbusDriver implements ProtocolDriver {
                     : s.readRegisters(unit, block.area, block.start, block.count)
             )
         } catch (e) {
-            if (e instanceof DeviceExceptionError) {
+            if (isDeviceExceptionError(e)) {
                 if (block.items.length === 1) {
                     out.set(block.items[0].parameter.key, { ok: false, error: e })
                     return
@@ -284,7 +284,7 @@ export class ModbusDriver implements ProtocolDriver {
                     )
                     return true
                 } catch (e) {
-                    if (e instanceof DeviceExceptionError) return !GATEWAY_EXCEPTIONS.has(e.exceptionCode)
+                    if (isDeviceExceptionError(e)) return !GATEWAY_EXCEPTIONS.has(e.exceptionCode)
                     if (isProtocolError(e, 'timeout') || isProtocolError(e, 'frame')) continue
                     if (isProtocolError(e, 'link') && this.env.kind === 'modbus-tcp') return false
                     throw e
@@ -319,7 +319,7 @@ export class ModbusDriver implements ProtocolDriver {
                 raw,
             }
         } catch (e) {
-            if (e instanceof DeviceExceptionError || isProtocolError(e, 'timeout') || isProtocolError(e, 'frame')) return null
+            if (isDeviceExceptionError(e) || isProtocolError(e, 'timeout') || isProtocolError(e, 'frame')) return null
             throw e
         } finally {
             handle.release()

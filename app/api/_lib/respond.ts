@@ -23,12 +23,23 @@ export function created<T>(data: T): NextResponse {
 }
 
 export function failWith(payload: ErrorPayload): NextResponse {
-    return NextResponse.json({ ok: false, error: payload }, { status: ERROR_STATUS[payload.code] })
+    return NextResponse.json({ ok: false, error: payload }, { status: ERROR_STATUS[payload.code] ?? 500 })
+}
+
+/** ZodError тоже может прийти из другой копии модуля — проверяем и по форме. */
+function asZodError(e: unknown): ZodError | null {
+    if (e instanceof ZodError) return e
+    if (typeof e === 'object' && e !== null) {
+        const candidate = e as { name?: unknown; issues?: unknown }
+        if (candidate.name === 'ZodError' && Array.isArray(candidate.issues)) return e as ZodError
+    }
+    return null
 }
 
 export function errorResponse(e: unknown): NextResponse {
-    if (e instanceof ZodError) {
-        return failWith({ code: 'schema', message: 'Данные не прошли проверку', details: formatZodIssues(e) })
+    const zod = asZodError(e)
+    if (zod) {
+        return failWith({ code: 'schema', message: 'Данные не прошли проверку', details: formatZodIssues(zod) })
     }
     const payload = toErrorPayload(e)
     if (payload.code === 'internal') console.error('Необработанная ошибка в API:', e)

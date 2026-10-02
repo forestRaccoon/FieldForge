@@ -54,6 +54,8 @@ export interface IdentificationResult {
     identity: DeviceIdentity | null
     /** Ключи подходящих профилей, лучший первым. */
     candidates: string[]
+    /** Сколько записей отпечатка совпало у каждого кандидата (если опознание шло по отпечатку). */
+    scores?: Record<string, { matched: number; total: number }>
 }
 
 export interface ScanProgress {
