@@ -187,7 +187,16 @@ export const WireRequestSchema = z
     .strict()
 export type WireRequest = z.input<typeof WireRequestSchema>
 
-export const CanvasPatchSchema = z.object({ host: PositionSchema }).strict()
+/** Положение ПК и/или комментарии схемы целиком. */
+export const CanvasPatchSchema = z
+    .object({
+        host: PositionSchema.optional(),
+        notes: z
+            .array(z.object({ id: UuidSchema, text: z.string().max(2000), position: PositionSchema }).strict())
+            .max(500)
+            .optional(),
+    })
+    .strict()
 export type CanvasPatch = z.infer<typeof CanvasPatchSchema>
 
 export const MetaPatchSchema = z

@@ -7,12 +7,17 @@ import type { IdentifyResponse, WriteKeyResult } from '@core/runtime/types'
 import { formatValue, valuesEqual } from '@core/values'
 import { isAbortError, runtimeApi, type ReadTarget } from '@lib/api'
 import { confirmAction } from '@lib/stores/confirm.store'
-import { getDeviceParameter, useProjectStore } from '@lib/stores/project.store'
+import { getDeviceLabel, getDeviceParameter, useProjectStore } from '@lib/stores/project.store'
 import { describeError } from '@lib/i18n/errors'
 import { useTranslation } from '@/messages'
 import { useErrorToast } from './useErrorMessage'
 
 const MAX_LISTED_ERRORS = 5
+
+/** Заголовок уведомлений об устройстве: имя и адрес. */
+function labelOf(deviceId: string): string {
+    return getDeviceLabel(useProjectStore.getState(), deviceId)
+}
 
 function pick<T>(source: Record<string, T>, keys: string[]): Record<string, T> {
     const out: Record<string, T> = {}
@@ -56,11 +61,13 @@ export function useDeviceActions(deviceId: string | null) {
 
                 const failed = Object.values(result.errors)
                 if (failed.length > 0) {
-                    toast.warning(tp('read.partial', failed.length), { description: describeError(failed[0], t) })
+                    toast.warning(tp('read.partial', failed.length), {
+                        description: `${labelOf(deviceId)}\n${describeError(failed[0], t)}`,
+                    })
                 }
                 return failed.length === 0
             } catch (e) {
-                if (!isAbortError(e)) showError(e)
+                if (!isAbortError(e)) showError(e, labelOf(deviceId))
                 return false
             } finally {
                 if (readAbort.current === controller) readAbort.current = null
@@ -94,9 +101,9 @@ export function useDeviceActions(deviceId: string | null) {
                 if (parameter.access === 'w') {
                     sentValues[key] = values[key]
                 } else if (result.value !== undefined && !valuesEqual(parameter, result.value, values[key])) {
-                    toast.warning(
-                        t('write.mismatch', { key, value: formatValue(parameter, result.value, locale).text })
-                    )
+                    toast.warning(t('write.mismatch', { key, value: formatValue(parameter, result.value, locale).text }), {
+                        description: labelOf(id),
+                    })
                 }
             }
 
@@ -108,7 +115,7 @@ export function useDeviceActions(deviceId: string | null) {
                     .slice(0, MAX_LISTED_ERRORS)
                     .map(([key, error]) => `${key}: ${describeError(error, t)}`)
                 if (failed.length > MAX_LISTED_ERRORS) lines.push('…')
-                toast.error(tp('write.failed', failed.length), { description: lines.join('\n') })
+                toast.error(tp('write.failed', failed.length), { description: [labelOf(id), ...lines].join('\n') })
             }
             if (written.length > 0) toast.success(tp('write.done', written.length))
 
@@ -152,14 +159,14 @@ export function useDeviceActions(deviceId: string | null) {
 
                 for (const change of response.connectionChanges) {
                     if (change.target === 'address' && change.applied) {
-                        toast.info(t('write.addressChanged', { address: String(change.value) }))
+                        toast.info(t('write.addressChanged', { address: String(change.value) }), { description: labelOf(deviceId) })
                     }
                     // Роль link: сервер присылает pendingLinkPatch, баннер показывает страница проекта
                 }
 
                 return applyWriteResults(deviceId, values, response.results)
             } catch (e) {
-                showError(e)
+                showError(e, labelOf(deviceId))
                 return false
             } finally {
                 setWriting(false)
@@ -183,20 +190,25 @@ export function useDeviceActions(deviceId: string | null) {
             if (assigned) {
                 const profile = useProjectStore.getState().profiles[assigned]
                 toast.success(
-                    t('identify.assigned', { name: profile ? `${profile.vendor} ${profile.model}` : assigned })
+                    t('identify.assigned', { name: profile ? `${profile.vendor} ${profile.model}` : assigned }),
+                    { description: labelOf(id) }
                 )
             } else if (identification.candidates.length > 1) {
                 toast.info(tp('identify.candidates', identification.candidates.length))
             } else {
-                const id = identification.identity
-                const info = id
-                    ? [id.vendorName, id.productName ?? id.modelName, id.revision].filter(Boolean).join(' · ')
+                const reported = identification.identity
+                const info = reported
+                    ? [reported.vendorName, reported.productName ?? reported.modelName, reported.revision]
+                        .filter(Boolean)
+                        .join(' · ')
                     : ''
-                toast.warning(t('identify.none'), info ? { description: t('identify.reported', { info }) } : undefined)
+                toast.warning(t('identify.none'), {
+                    description: info ? `${labelOf(id)}\n${t('identify.reported', { info })}` : labelOf(id),
+                })
             }
             return response
         } catch (e) {
-            showError(e)
+            showError(e, labelOf(id))
             return null
         } finally {
             setIdentifying(false)

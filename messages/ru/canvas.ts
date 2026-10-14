@@ -2,7 +2,7 @@ export const canvasRu = {
     'canvas.host': 'ПК',
     'canvas.hostHint': 'Рабочее место настройки',
     'canvas.noProtocols': 'ПКМ по ПК — добавить протокол',
-    'canvas.unknown': 'Unknown',
+    'canvas.unknown': 'Неизвестный',
     'canvas.detached': 'Не подключено к ПК',
     'canvas.add': 'Добавить',
     'canvas.addProtocol': 'Добавить протокол',
@@ -11,7 +11,12 @@ export const canvasRu = {
         'Протокол {protocol} будет удалён с ПК вместе с проводами к его порту. Устройства линии останутся на схеме, но перестанут опрашиваться.',
     'canvas.overlap': 'Здесь уже стоит другой узел — перемещение отменено',
     'canvas.wireRejected': 'Так соединить нельзя',
-    'canvas.help': 'ПКМ — меню · Shift + ЛКМ — перемещение · тянуть от порта — провод · Delete — удалить провод',
+    'canvas.help':
+        'ПКМ — меню · Shift + ЛКМ — перемещение · тянуть от порта (или щёлкнуть два порта) — провод · двойной щелчок — правка комментария · Delete — удалить провод',
+    'canvas.note.placeholder': 'Комментарий…',
+    'canvas.menu.addNote': 'Добавить комментарий',
+    'canvas.menu.editNote': 'Редактировать',
+    'canvas.menu.removeNote': 'Удалить комментарий',
 
     'canvas.port.unavailable': 'Протокол пока не поддерживается — линия не опрашивается',
     'canvas.port.busy': '{link} уже занят протоколом {protocol}. Для второго протокола нужен отдельный адаптер (COM-порт).',

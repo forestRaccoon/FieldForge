@@ -24,6 +24,7 @@ import {
 import { useDeviceActions, useErrorToast, useNow } from '@lib/hooks'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
+import { Checkbox } from '@components/ui/checkbox'
 import { Input } from '@components/ui/input'
 import { Label } from '@components/ui/label'
 import { AddressEditor } from '@components/setup/AddressEditor'
@@ -244,9 +245,8 @@ export function DeviceProperties({ deviceId }: { deviceId: string }) {
 
             {/* --- опрос --- */}
             <label className="flex cursor-pointer items-start gap-2">
-                <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4"
+                <Checkbox
+                    className="mt-0.5"
                     checked={device.enabled}
                     onChange={(e) => void patch({ enabled: e.target.checked })}
                 />

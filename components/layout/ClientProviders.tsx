@@ -30,7 +30,13 @@ export function ClientProviders({ locale, children }: ClientProvidersProps) {
         <>
             {children}
             <ConfirmHost />
-            <Toaster position="bottom-right" richColors closeButton theme="dark" />
+            <Toaster
+                position="bottom-right"
+                richColors
+                closeButton
+                theme="dark"
+                toastOptions={{ classNames: { description: 'whitespace-pre-line' } }}
+            />
         </>
     )
 }

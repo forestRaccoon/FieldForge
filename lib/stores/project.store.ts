@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import {
+    formatDeviceAddress,
     getAllParameters,
     getDeviceLines,
     getDeviceWireKind,
@@ -378,6 +379,14 @@ export function getDeviceProtocol(s: ProjectData, deviceId: string | null): Prot
 
 export function useDeviceProtocol(deviceId: string | null): Protocol | null {
     return useProjectStore((s) => getDeviceProtocol(s, deviceId))
+}
+
+/** «ПЧ насоса 1 (5)» — для уведомлений: имя и адрес на линии. */
+export function getDeviceLabel(s: ProjectData, deviceId: string): string {
+    const device = findDevice(s.project, deviceId)
+    if (!device) return ''
+    const env = getDeviceEnvironment(s, deviceId)
+    return env && device.address ? `${device.name} (${formatDeviceAddress(device.address, env)})` : device.name
 }
 
 export function useDeviceConnected(deviceId: string | null): boolean {

@@ -14,7 +14,12 @@ export const canvasEn: Translations<typeof canvasRu> = {
         '{protocol} will be removed from the PC together with the wires to its port. Devices on the line stay on the diagram but are no longer polled.',
     'canvas.overlap': 'Another node is already here — move cancelled',
     'canvas.wireRejected': 'These ports cannot be connected',
-    'canvas.help': 'Right-click — menu · Shift + drag — move · drag from a port — wire · Delete — remove wire',
+    'canvas.help':
+        'Right-click — menu · Shift + drag — move · drag from a port (or click two ports) — wire · double-click — edit comment · Delete — remove wire',
+    'canvas.note.placeholder': 'Comment…',
+    'canvas.menu.addNote': 'Add comment',
+    'canvas.menu.editNote': 'Edit',
+    'canvas.menu.removeNote': 'Remove comment',
 
     'canvas.port.unavailable': 'Protocol is not supported yet — the line is not polled',
     'canvas.port.busy': '{link} is already used by {protocol}. A second protocol needs its own adapter (COM port).',

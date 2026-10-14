@@ -22,7 +22,7 @@ export function useErrorToast() {
             if (isSilentError(e)) return
             const text = describeError(e, t)
             const detail = describeErrorDetail(e)
-            if (title) toast.error(title, { description: text })
+            if (title) toast.error(title, { description: detail ? `${text}\n${detail}` : text })
             else toast.error(text, detail ? { description: detail } : undefined)
         },
         [t]

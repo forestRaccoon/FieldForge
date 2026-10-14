@@ -27,11 +27,13 @@ import {
     PanelRight,
     PauseCircle,
     PlayCircle,
+    PencilLine,
     Plus,
     Radar,
     ScanSearch,
     Settings2,
     SlidersHorizontal,
+    StickyNote,
     Trash2,
     Unlink,
     Unplug,
@@ -73,9 +75,9 @@ import { ConfigureDialog } from './ConfigureDialog'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { NewDeviceDialog } from './NewDeviceDialog'
 import { UnknownIcon, ValveIcon, VfdIcon } from './icons'
-import { CanvasMenuContext, DeviceNode, HostNode, type MenuTarget } from './nodes'
+import { CanvasContext, DeviceNode, HostNode, NoteNode, type CanvasActions, type MenuTarget } from './nodes'
 
-const nodeTypes = { host: HostNode, device: DeviceNode }
+const nodeTypes = { host: HostNode, device: DeviceNode, note: NoteNode }
 
 type DeviceDialog = { type: 'assign' | 'byteOrder' | 'copy'; deviceId: string; candidates?: string[] }
 
@@ -102,6 +104,7 @@ function buildNodes(project: Project, selectedId: string | null): Node[] {
             deletable: false,
             selected: d.id === selectedId,
         })),
+        ...project.canvas.notes.map((n) => ({ id: n.id, type: 'note', position: n.position, data: {}, deletable: false })),
     ]
 }
 
@@ -184,6 +187,7 @@ function CanvasInner() {
     const [attach, setAttach] = useState<AttachRequest | null>(null)
     const [configureId, setConfigureId] = useState<string | null>(null)
     const [deviceDialog, setDeviceDialog] = useState<DeviceDialog | null>(null)
+    const [editingNote, setEditingNote] = useState<string | null>(null)
 
     useEffect(() => {
         systemApi
@@ -235,9 +239,41 @@ function CanvasInner() {
         setNodes((nds) => applyNodeChanges(changes.filter((c) => c.type !== 'select' && c.type !== 'remove'), nds))
     }, [])
 
+    // shortcut: комментарии не участвуют в проверке наложения (размер зависит от текста), при жалобах — мерить node.measured
     const overlaps = useCallback(
-        (node: Node) => !isFree({ ...node.position, ...nodeSize(project, node.id) }, getNodeRects(project, node.id)),
+        (node: Node) =>
+            node.type !== 'note' &&
+            !isFree({ ...node.position, ...nodeSize(project, node.id) }, getNodeRects(project, node.id)),
         [project]
+    )
+
+    // ===========================================================================
+    // КОММЕНТАРИИ (весь список уходит одним запросом)
+    // ===========================================================================
+
+    const saveNotes = useCallback(
+        (notes: Project['canvas']['notes']) => apply(() => runtimeApi.updateCanvas({ notes })),
+        [apply]
+    )
+
+    /** Пустой текст — комментарий удаляется. */
+    const saveNote = useCallback(
+        (id: string, text: string) => {
+            const notes = project.canvas.notes
+            void saveNotes(
+                text.trim() ? notes.map((n) => (n.id === id ? { ...n, text } : n)) : notes.filter((n) => n.id !== id)
+            )
+        },
+        [project, saveNotes]
+    )
+
+    const addNote = useCallback(
+        async (position: Point) => {
+            const id = crypto.randomUUID()
+            const at = { x: Math.round(position.x), y: Math.round(position.y) }
+            if (await saveNotes([...project.canvas.notes, { id, text: '', position: at }])) setEditingNote(id)
+        },
+        [project, saveNotes]
     )
 
     const onNodeDragStop = useCallback(
@@ -254,10 +290,12 @@ function CanvasInner() {
             const ok =
                 node.id === HOST_NODE_ID
                     ? await apply(() => runtimeApi.updateCanvas({ host: position }))
-                    : await apply(() => runtimeApi.patchDevice(node.id, { position }))
+                    : node.type === 'note'
+                        ? await saveNotes(project.canvas.notes.map((n) => (n.id === node.id ? { ...n, position } : n)))
+                        : await apply(() => runtimeApi.patchDevice(node.id, { position }))
             if (!ok) restore()
         },
-        [project, overlaps, apply, t]
+        [project, overlaps, apply, saveNotes, t]
     )
 
     // ===========================================================================
@@ -447,12 +485,16 @@ function CanvasInner() {
                             { label: t('canvas.menu.valve'), icon: ValveIcon, items: vendorItems('valve') },
                         ],
                     },
-                    { label: t('canvas.addProtocol'), icon: Cable, items: protocolItems() },
+                    { label: t('canvas.menu.addNote'), icon: StickyNote, onSelect: () => void addNote(menu.at) },
                     'separator',
-                    ...lineItems(),
                     { label: t('canvas.menu.fit'), icon: Maximize, onSelect: () => void flow.fitView({ padding: 0.2, duration: 300 }) },
                 ]
             }
+            case 'note':
+                return [
+                    { label: t('canvas.menu.editNote'), icon: PencilLine, onSelect: () => setEditingNote(target.noteId) },
+                    { label: t('canvas.menu.removeNote'), icon: Trash2, danger: true, onSelect: () => saveNote(target.noteId, '') },
+                ]
             case 'host':
                 return [{ label: t('canvas.addProtocol'), icon: Cable, items: protocolItems() }, 'separator', ...lineItems()]
             case 'port': {
@@ -545,7 +587,7 @@ function CanvasInner() {
                     { label: t('canvas.menu.removeWire'), icon: Trash2, danger: true, onSelect: () => void removeWire(target.wireId) },
                 ]
         }
-    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, toggleConnection, identify, apply, removeDevice, removeWire, flow, t])
+    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, flow, t])
 
     const menuTitle = useMemo(() => {
         if (!menu) return undefined
@@ -564,10 +606,14 @@ function CanvasInner() {
     }, [menu, project, t])
 
     const closeMenu = useCallback(() => setMenu(null), [])
+    const actions = useMemo<CanvasActions>(
+        () => ({ openMenu, editingNote, setEditingNote, saveNote }),
+        [openMenu, editingNote, saveNote]
+    )
 
     return (
-        <CanvasMenuContext.Provider value={openMenu}>
-            <div className={cn('ff-canvas relative h-full w-full bg-[#0b0c0e]', shift && 'ff-canvas-move')}>
+        <CanvasContext.Provider value={actions}>
+            <div className={cn('ff-canvas relative h-full w-full bg-background', shift && 'ff-canvas-move')}>
                 <ReactFlow
                     nodes={shownNodes}
                     edges={edges}
@@ -580,10 +626,10 @@ function CanvasInner() {
                     multiSelectionKeyCode={null}
                     deleteKeyCode={null}
                     connectionMode={ConnectionMode.Loose}
-                    connectionRadius={28}
+                    connectionRadius={48}
                     isValidConnection={isValidConnection}
                     onConnect={onConnect}
-                    connectionLineStyle={{ stroke: '#a1a1aa', strokeWidth: 2, strokeDasharray: '5 4' }}
+                    connectionLineStyle={{ stroke: 'hsl(var(--muted-foreground))', strokeWidth: 2, strokeDasharray: '5 4' }}
                     snapToGrid
                     snapGrid={[12, 12]}
                     minZoom={0.2}
@@ -608,7 +654,14 @@ function CanvasInner() {
                     onNodeDragStop={(e, node) => void onNodeDragStop(e, node)}
                     onPaneContextMenu={(e) => openMenu(e, { type: 'pane' })}
                     onNodeContextMenu={(e, node) =>
-                        openMenu(e, node.type === 'device' ? { type: 'device', deviceId: node.id } : { type: 'host' })
+                        openMenu(
+                            e,
+                            node.type === 'device'
+                                ? { type: 'device', deviceId: node.id }
+                                : node.type === 'note'
+                                    ? { type: 'note', noteId: node.id }
+                                    : { type: 'host' }
+                        )
                     }
                     onEdgeContextMenu={(e, edge) => {
                         setSelectedWire(edge.id)
@@ -617,12 +670,13 @@ function CanvasInner() {
                     onMoveStart={closeMenu}
                 >
                     {/* Мелкая, еле заметная сетка и крупная каждые 5 клеток */}
-                    <Background id="minor" variant={BackgroundVariant.Lines} gap={24} color="#16181c" lineWidth={1} />
-                    <Background id="major" variant={BackgroundVariant.Lines} gap={120} color="#1d2025" lineWidth={1} />
+                    {/* Цвета линий — от --border темы приложения */}
+                    <Background id="minor" variant={BackgroundVariant.Lines} gap={24} color="hsl(var(--border) / 0.45)" lineWidth={1} />
+                    <Background id="major" variant={BackgroundVariant.Lines} gap={120} color="hsl(var(--border) / 0.9)" lineWidth={1} />
                     <Controls showInteractive={false} position="bottom-left" />
                 </ReactFlow>
 
-                <div className="pointer-events-none absolute bottom-3 right-3 rounded-md bg-zinc-900/80 px-2.5 py-1.5 text-[11px] text-zinc-500">
+                <div className="pointer-events-none absolute bottom-3 right-3 max-w-[60%] rounded-md border bg-card/80 px-2.5 py-1.5 text-[11px] text-muted-foreground">
                     {t('canvas.help')}
                 </div>
 
@@ -654,6 +708,6 @@ function CanvasInner() {
                     />
                 </>
             )}
-        </CanvasMenuContext.Provider>
+        </CanvasContext.Provider>
     )
 }

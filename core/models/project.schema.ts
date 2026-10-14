@@ -92,11 +92,22 @@ export const WireSchema = z
     .strict()
 export type Wire = z.infer<typeof WireSchema>
 
+/** Текстовый комментарий на схеме: только для людей, на опрос не влияет. */
+export const NoteSchema = z
+    .object({
+        id: UuidSchema,
+        text: z.string().max(2000),
+        position: PositionSchema,
+    })
+    .strict()
+export type Note = z.infer<typeof NoteSchema>
+
 const CanvasSchema = z
     .object({
         /** Положение узла ПК. */
         host: PositionSchema.default({ x: 0, y: 0 }),
         wires: z.array(WireSchema).default([]),
+        notes: z.array(NoteSchema).max(500).default([]),
     })
     .strict()
 
@@ -333,7 +344,7 @@ export function getNodeRects(project: Pick<Project, 'environments' | 'devices' |
 export const HOST_NODE_ID = 'host'
 
 /** Под узлом ПК: туда расставляются найденные и перенесённые устройства. */
-export function getRowsOrigin(project: Pick<Project, 'canvas'>): { x: number; y: number } {
+export function getRowsOrigin(project: { canvas: { host: Position } }): { x: number; y: number } {
     return { x: project.canvas.host.x, y: project.canvas.host.y + HOST_H + 120 }
 }
 
@@ -379,7 +390,7 @@ export function upgradeProjectDocument(input: unknown): unknown {
     if (!env || typeof env.id !== 'string' || typeof env.kind !== 'string') return input
 
     const host = { x: 0, y: 0 }
-    const spots = placeInRows([{ ...host, w: hostWidth(1), h: HOST_H }], getRowsOrigin({ canvas: { host, wires: [] } }), devices.length)
+    const spots = placeInRows([{ ...host, w: hostWidth(1), h: HOST_H }], getRowsOrigin({ canvas: { host } }), devices.length)
     const wires: Record<string, unknown>[] = []
     let prev = env.id
     const upgraded = devices.map((d, i) => {

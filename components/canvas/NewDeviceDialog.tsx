@@ -9,6 +9,7 @@ import { useErrorToast } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
+import { Checkbox } from '@components/ui/checkbox'
 import { Input } from '@components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
 import { FormField } from '@components/setup/FormField'
@@ -24,17 +25,17 @@ interface NewDeviceDialogProps {
 export function NewDeviceDialog({ position, onClose }: NewDeviceDialogProps) {
     const { t } = useTranslation()
     const showError = useErrorToast()
-    const [name, setName] = useState('Unknown')
+    const [name, setName] = useState('')
     const [protocols, setProtocols] = useState<Protocol[]>(['modbus-rtu'])
     const [submitted, setSubmitted] = useState(false)
     const [busy, setBusy] = useState(false)
 
     useEffect(() => {
         if (!position) return
-        setName('Unknown')
+        setName(t('canvas.unknown'))
         setProtocols(['modbus-rtu'])
         setSubmitted(false)
-    }, [position])
+    }, [position, t])
 
     const nameError = submitted && !name.trim() ? t('setup.error.required') : undefined
     const protocolsError = submitted && protocols.length === 0 ? t('canvas.newDevice.protocolsRequired') : undefined
@@ -99,9 +100,7 @@ export function NewDeviceDialog({ position, onClose }: NewDeviceDialogProps) {
                                         protocols.includes(p) ? 'border-primary/60 bg-primary/5' : 'hover:bg-accent/50'
                                     )}
                                 >
-                                    <input
-                                        type="checkbox"
-                                        className="h-4 w-4"
+                                    <Checkbox
                                         checked={protocols.includes(p)}
                                         onChange={() => toggle(p)}
                                     />

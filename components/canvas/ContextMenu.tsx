@@ -98,16 +98,16 @@ function MenuPanel({ left, top, title, items, onClose }: MenuPanelProps) {
                 ref={ref}
                 role="menu"
                 style={{ left: pos.left, top: pos.top }}
-                className="fixed z-50 min-w-48 max-w-72 rounded-md border border-zinc-700/80 bg-zinc-900/95 p-1 text-sm text-zinc-200 shadow-xl shadow-black/50 backdrop-blur"
+                className="fixed z-50 min-w-48 max-w-72 rounded-md border border-border bg-popover/95 p-1 text-sm text-popover-foreground shadow-xl shadow-black/50 backdrop-blur"
             >
                 {title && (
-                    <div className="truncate px-2 pb-1 pt-0.5 text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+                    <div className="truncate px-2 pb-1 pt-0.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                         {title}
                     </div>
                 )}
                 {items.map((entry, i) =>
                     entry === 'separator' ? (
-                        <div key={`s${i}`} className="my-1 h-px bg-zinc-700/70" />
+                        <div key={`s${i}`} className="my-1 h-px bg-border" />
                     ) : (
                         <button
                             key={`${i}${entry.label}`}
@@ -122,21 +122,21 @@ function MenuPanel({ left, top, title, items, onClose }: MenuPanelProps) {
                             }}
                             className={cn(
                                 'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left outline-none',
-                                'hover:bg-zinc-800 focus-visible:bg-zinc-800 disabled:pointer-events-none disabled:opacity-40',
-                                open === i && 'bg-zinc-800',
-                                entry.danger && 'text-red-400'
+                                'hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-40',
+                                open === i && 'bg-accent',
+                                entry.danger && 'text-destructive'
                             )}
                         >
                             {entry.color ? (
                                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: entry.color }} />
                             ) : entry.icon ? (
-                                <entry.icon className="h-4 w-4 shrink-0 text-zinc-400" />
+                                <entry.icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                             ) : (
                                 <span className="w-4 shrink-0" />
                             )}
                             <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-                            {entry.hint && <span className="shrink-0 text-xs text-zinc-500">{entry.hint}</span>}
-                            {entry.items && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" />}
+                            {entry.hint && <span className="shrink-0 text-xs text-muted-foreground">{entry.hint}</span>}
+                            {entry.items && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                         </button>
                     )
                 )}

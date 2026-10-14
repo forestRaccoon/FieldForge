@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, memo, useContext } from 'react'
+import { createContext, memo, useContext, useEffect, useRef, useState } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { Loader2 } from 'lucide-react'
 import {
@@ -44,17 +44,37 @@ export type MenuTarget =
     | { type: 'port'; environmentId: string }
     | { type: 'device'; deviceId: string }
     | { type: 'wire'; wireId: string }
+    | { type: 'note'; noteId: string }
 
-export const CanvasMenuContext = createContext<(e: React.MouseEvent, target: MenuTarget) => void>(() => undefined)
-
-const CONNECTION_DOT: Record<ConnectionInfo['state'], string> = {
-    stopped: 'bg-zinc-600',
-    connecting: 'bg-amber-400 animate-pulse',
-    connected: 'bg-emerald-500',
-    error: 'bg-red-500',
+export interface CanvasActions {
+    openMenu: (e: React.MouseEvent, target: MenuTarget) => void
+    /** Комментарий в режиме редактирования (только что добавленный или по двойному клику). */
+    editingNote: string | null
+    setEditingNote: (id: string | null) => void
+    saveNote: (id: string, text: string) => void
 }
 
-const handleClass = '!h-3 !w-3 !rounded-full !border-2 !border-zinc-950 transition-transform hover:scale-125'
+export const CanvasContext = createContext<CanvasActions>({
+    openMenu: () => undefined,
+    editingNote: null,
+    setEditingNote: () => undefined,
+    saveNote: () => undefined,
+})
+
+const CONNECTION_DOT: Record<ConnectionInfo['state'], string> = {
+    stopped: 'bg-muted-foreground/40',
+    connecting: 'bg-status-warning animate-pulse',
+    connected: 'bg-status-online',
+    error: 'bg-status-error',
+}
+
+/** Порт — крупная «таблетка» с подписью протокола: за неё удобно тянуть провод. */
+const portClass =
+    '!flex !h-5 !w-auto !min-w-11 !items-center !justify-center !rounded-full !border-2 !border-card !px-2 ' +
+    '!text-[10px] !font-semibold !leading-none !text-white cursor-crosshair shadow-md shadow-black/40 ' +
+    'transition-[box-shadow,opacity] hover:!ring-2 hover:!ring-white/50'
+
+const nodeClass = 'relative flex flex-col rounded-lg border bg-card text-card-foreground shadow-lg shadow-black/30'
 
 // =============================================================================
 // ПК
@@ -63,26 +83,23 @@ const handleClass = '!h-3 !w-3 !rounded-full !border-2 !border-zinc-950 transiti
 export const HostNode = memo(function HostNode({ selected }: NodeProps) {
     const { t } = useTranslation()
     const envs = useProjectStore((s) => s.project?.environments ?? NO_ENVS)
-    const openMenu = useContext(CanvasMenuContext)
+    const { openMenu } = useContext(CanvasContext)
 
     return (
         <div
             style={{ width: hostWidth(envs.length), height: HOST_H }}
-            className={cn(
-                'relative flex flex-col rounded-lg border bg-zinc-900/95 text-zinc-100 shadow-lg shadow-black/40',
-                selected ? 'border-sky-500/80' : 'border-zinc-700'
-            )}
+            className={cn(nodeClass, selected ? 'border-primary/60' : 'border-muted-foreground/25')}
         >
             <div className="flex items-center gap-3 px-4 pt-3">
                 <PcIcon className="h-9 w-12 text-sky-300/90" />
                 <div className="min-w-0">
                     <div className="text-sm font-semibold">{t('canvas.host')}</div>
-                    <div className="truncate text-xs text-zinc-500">{t('canvas.hostHint')}</div>
+                    <div className="truncate text-xs text-muted-foreground">{t('canvas.hostHint')}</div>
                 </div>
             </div>
 
-            <div className="mt-auto flex gap-0 px-4 pb-2">
-                {envs.length === 0 && <div className="pb-3 text-xs italic text-zinc-500">{t('canvas.noProtocols')}</div>}
+            <div className="mt-auto flex gap-0 px-4 pb-4">
+                {envs.length === 0 && <div className="pb-1 text-xs italic text-muted-foreground">{t('canvas.noProtocols')}</div>}
                 {envs.map((env) => (
                     <HostPort key={env.id} env={env} onContextMenu={(e) => openMenu(e, { type: 'port', environmentId: env.id })} />
                 ))}
@@ -110,7 +127,7 @@ function HostPort({ env, onContextMenu }: { env: ProjectEnvironment; onContextMe
     return (
         <div
             style={{ width: HOST_PORT_W - 8 }}
-            className="relative mr-2 rounded-md border border-zinc-700/80 bg-zinc-950/70 px-2 py-1.5"
+            className="relative mr-2 rounded-md border border-border bg-background/60 px-2 pb-2.5 pt-1.5"
             title={title}
             onContextMenu={(e) => {
                 e.preventDefault()
@@ -124,16 +141,12 @@ function HostPort({ env, onContextMenu }: { env: ProjectEnvironment; onContextMe
                 <span className="truncate text-[11px] font-semibold" style={{ color }}>
                     {PROTOCOL_INFO[env.kind].label}
                 </span>
-                {connection?.scanning && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-zinc-400" />}
+                {connection?.scanning && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />}
             </div>
-            <div className="truncate font-mono text-[10px] text-zinc-500">{describeLink(env.link)}</div>
-            <Handle
-                id={env.id}
-                type="source"
-                position={Position.Bottom}
-                className={handleClass}
-                style={{ background: color, bottom: -15 }}
-            />
+            <div className="truncate font-mono text-[10px] text-muted-foreground">{describeLink(env.link)}</div>
+            <Handle id={env.id} type="source" position={Position.Bottom} className={portClass} style={{ background: color, bottom: -19 }}>
+                {PROTOCOL_SHORT[env.kind]}
+            </Handle>
         </div>
     )
 }
@@ -163,14 +176,15 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
         <div
             style={{ width: DEVICE_SIZE.w, height: DEVICE_SIZE.h }}
             className={cn(
-                'relative flex flex-col rounded-lg border bg-zinc-900/95 text-zinc-100 shadow-lg shadow-black/40 transition-[border-color,opacity]',
-                selected ? 'border-sky-500/80 ring-1 ring-sky-500/40' : 'border-zinc-700',
-                !attached && 'border-dashed bg-zinc-900/70',
+                nodeClass,
+                'transition-[border-color,opacity]',
+                selected ? 'border-primary/60 ring-1 ring-primary/25' : 'border-muted-foreground/25',
+                !attached && 'border-dashed bg-card/70',
                 !device.enabled && 'opacity-60'
             )}
         >
             <div className="flex min-h-0 flex-1 gap-3 px-3 pt-3">
-                <Icon className={cn('h-14 w-10 shrink-0', attached ? 'text-zinc-300' : 'text-zinc-600')} />
+                <Icon className={cn('h-14 w-10 shrink-0', attached ? 'text-foreground/80' : 'text-muted-foreground/50')} />
                 <div className="min-w-0 flex-1">
                     <div className="flex items-start gap-1">
                         <div className="min-w-0 flex-1 truncate text-sm font-semibold" title={device.name}>
@@ -178,29 +192,16 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
                         </div>
                         <DeviceStatusLamp kind={kind} title={stateText} />
                     </div>
-                    <div className="truncate text-xs text-zinc-400">
+                    <div className="truncate text-xs text-muted-foreground">
                         {profile ? `${profile.vendor} ${profile.model}` : device.profileRef ?? t('canvas.unknown')}
                     </div>
-                    <div className="mt-1 truncate font-mono text-[11px] text-zinc-500">
+                    <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground/80">
                         {env && device.address ? formatDeviceAddress(device.address, env) : t('canvas.detached')}
                     </div>
                 </div>
             </div>
 
-            <div className="relative h-6">
-                {device.protocols.map((p, i) => (
-                    <span
-                        key={p}
-                        className={cn(
-                            'absolute bottom-2 -translate-x-1/2 text-[10px] font-semibold tracking-wide',
-                            wired && wired !== p && 'opacity-30'
-                        )}
-                        style={{ color: PROTOCOL_COLORS[p], left: `${((i + 1) / (n + 1)) * 100}%` }}
-                    >
-                        {PROTOCOL_SHORT[p]}
-                    </span>
-                ))}
-            </div>
+            <div className="h-5" />
             {device.protocols.map((p, i) => (
                 <Handle
                     key={p}
@@ -208,10 +209,75 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
                     type="source"
                     position={Position.Bottom}
                     title={PROTOCOL_INFO[p].label}
-                    className={cn(handleClass, wired && wired !== p && 'opacity-30')}
+                    className={cn(portClass, wired && wired !== p && 'opacity-35')}
                     style={{ background: PROTOCOL_COLORS[p], left: `${((i + 1) / (n + 1)) * 100}%` }}
-                />
+                >
+                    {PROTOCOL_SHORT[p]}
+                </Handle>
             ))}
+        </div>
+    )
+})
+
+// =============================================================================
+// КОММЕНТАРИЙ
+// =============================================================================
+
+export const NOTE_WIDTH = 224
+
+export const NoteNode = memo(function NoteNode({ id, selected }: NodeProps) {
+    const { t } = useTranslation()
+    const text = useProjectStore((s) => s.project?.canvas.notes.find((n) => n.id === id)?.text ?? '')
+    const { editingNote, setEditingNote, saveNote } = useContext(CanvasContext)
+    const editing = editingNote === id
+    const [draft, setDraft] = useState(text)
+    const ref = useRef<HTMLTextAreaElement>(null)
+
+    useEffect(() => {
+        if (!editing) return
+        setDraft(text)
+        ref.current?.focus()
+        ref.current?.select()
+        // Черновик берётся из проекта только при входе в редактирование
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [editing])
+
+    function finish(commit: boolean) {
+        setEditingNote(null)
+        if (commit && draft !== text) saveNote(id, draft)
+        else if (!text.trim()) saveNote(id, '')
+    }
+
+    return (
+        <div
+            style={{ width: NOTE_WIDTH }}
+            onDoubleClick={() => setEditingNote(id)}
+            className={cn(
+                'rounded-md border border-l-4 bg-card/90 px-3 py-2 text-sm text-card-foreground shadow-md shadow-black/30',
+                selected || editing ? 'border-status-warning/70' : 'border-status-warning/30'
+            )}
+        >
+            {editing ? (
+                <textarea
+                    ref={ref}
+                    value={draft}
+                    maxLength={2000}
+                    rows={Math.max(3, draft.split('\n').length)}
+                    placeholder={t('canvas.note.placeholder')}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onBlur={() => finish(true)}
+                    onKeyDown={(e) => {
+                        e.stopPropagation()
+                        if (e.key === 'Escape') finish(false)
+                        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) finish(true)
+                    }}
+                    className="nodrag nowheel w-full resize-none bg-transparent outline-none placeholder:text-muted-foreground"
+                />
+            ) : (
+                <div className={cn('whitespace-pre-wrap break-words', !text && 'italic text-muted-foreground')}>
+                    {text || t('canvas.note.placeholder')}
+                </div>
+            )}
         </div>
     )
 })
