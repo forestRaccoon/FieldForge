@@ -3,6 +3,8 @@ import {
     ByteOrderSchema,
     DeviceAddressSchema,
     DISCOVERY_METHODS,
+    PROTOCOLS,
+    UuidSchema,
     SECTION_NAMES,
     type ConnectionRole,
     type ErrorPayload,
@@ -48,6 +50,16 @@ export interface WatchTarget {
 export interface ConnectionInfo extends DriverStatus {
     /** Пользователь включил связь (Link). */
     enabled: boolean
+    /** Идёт сканирование линии. */
+    scanning: boolean
+    /** Драйвер протокола реализован. */
+    available: boolean
+}
+
+/** Записан параметр шины — UI предлагает обновить настройки окружения. */
+export interface PendingLinkPatch {
+    environmentId: string
+    patch: LinkPatch
 }
 
 export interface RuntimeSnapshot {
@@ -56,20 +68,19 @@ export interface RuntimeSnapshot {
     dirty: boolean
     profiles: Record<string, Profile>
     missingProfiles: string[]
-    connection: ConnectionInfo
+    /** Связь по каждому окружению (порту ПК). */
+    connections: Record<string, ConnectionInfo>
     devices: Record<string, DeviceLiveState>
     values: Record<string, Record<string, LiveValue>>
     watch: WatchTarget | null
-    scanning: boolean
-    /** Записан параметр шины — UI предлагает обновить настройки окружения. */
-    pendingLinkPatch: LinkPatch | null
+    pendingLinkPatch: PendingLinkPatch | null
 }
 
 export type RuntimeEvent =
     | { type: 'snapshot'; snapshot: RuntimeSnapshot }
     | { type: 'project'; project: Project; fileName: string; dirty: boolean }
     | { type: 'profiles'; profiles: Record<string, Profile>; missingProfiles: string[] }
-    | { type: 'connection'; connection: ConnectionInfo }
+    | { type: 'connection'; environmentId: string; connection: ConnectionInfo }
     | { type: 'device'; deviceId: string; state: DeviceLiveState }
     | {
     type: 'values'
@@ -80,8 +91,7 @@ export type RuntimeEvent =
     reset?: boolean
 }
     | { type: 'watch'; watch: WatchTarget | null }
-    | { type: 'scan'; scanning: boolean }
-    | { type: 'pendingLinkPatch'; patch: LinkPatch | null }
+    | { type: 'pendingLinkPatch'; pending: PendingLinkPatch | null }
     | { type: 'closed' }
 
 // =============================================================================
@@ -137,12 +147,20 @@ export type ScanStreamEvent =
 // ВХОДНЫЕ ДАННЫЕ КОМАНД
 // =============================================================================
 
+const PositionSchema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict()
+
 export const AddDeviceRequestSchema = z
     .object({
-        address: DeviceAddressSchema,
+        address: DeviceAddressSchema.nullable().default(null),
         profileRef: z.string().nullable().default(null),
         name: z.string().trim().min(1).max(100).optional(),
         method: z.enum(DISCOVERY_METHODS).default('manual'),
+        /** Для устройства без профиля — обязательны (по ним работает опознание). */
+        protocols: z.array(z.enum(PROTOCOLS)).min(1).optional(),
+        /** Желаемое место на схеме; занято — ближайшее свободное. Не задано — «этажами» под ПК. */
+        position: PositionSchema.optional(),
+        /** Подключить в конец цепочки этой линии (найденные сканированием). */
+        environmentId: UuidSchema.optional(),
     })
     .strict()
 export type AddDeviceRequest = z.input<typeof AddDeviceRequestSchema>
@@ -153,9 +171,24 @@ export const DevicePatchSchema = z
         enabled: z.boolean().optional(),
         address: DeviceAddressSchema.optional(),
         notes: z.string().max(10_000).optional(),
+        position: PositionSchema.optional(),
     })
     .strict()
 export type DevicePatch = z.infer<typeof DevicePatchSchema>
+
+/** Новый провод; addresses — адреса устройств, которые этим проводом попадают на линию. */
+export const WireRequestSchema = z
+    .object({
+        kind: z.enum(PROTOCOLS),
+        a: UuidSchema,
+        b: UuidSchema,
+        addresses: z.record(UuidSchema, DeviceAddressSchema).default({}),
+    })
+    .strict()
+export type WireRequest = z.input<typeof WireRequestSchema>
+
+export const CanvasPatchSchema = z.object({ host: PositionSchema }).strict()
+export type CanvasPatch = z.infer<typeof CanvasPatchSchema>
 
 export const MetaPatchSchema = z
     .object({

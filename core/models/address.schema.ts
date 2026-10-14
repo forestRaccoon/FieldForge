@@ -172,6 +172,19 @@ export const BacnetAddressSchema = z
 export type BacnetAddress = z.infer<typeof BacnetAddressSchema>
 
 // =============================================================================
+// ETHERNET/IP (CIP: класс / экземпляр / атрибут)
+// =============================================================================
+
+export const CipAddressSchema = z
+    .object({
+        class: intOrHex(1, 0xffff),
+        instance: intOrHex(0, 0xffff),
+        attribute: intOrHex(1, 0xffff),
+    })
+    .strict()
+export type CipAddress = z.infer<typeof CipAddressSchema>
+
+// =============================================================================
 // АДРЕС ПАРАМЕТРА (карта по семействам)
 // =============================================================================
 
@@ -180,6 +193,7 @@ export const ParameterAddressSchema = z
         modbus: ModbusAddressSchema.optional(),
         canopen: CanopenAddressSchema.optional(),
         bacnet: BacnetAddressSchema.optional(),
+        'ethernet-ip': CipAddressSchema.optional(),
     })
     .strict()
 export type ParameterAddress = z.infer<typeof ParameterAddressSchema>
@@ -237,6 +251,13 @@ export function formatBacnetAddress(a: BacnetAddress): string {
     return a.property === 'presentValue' ? obj : `${obj}.${a.property}`
 }
 
+/** 0x8B/0x01/0x69 / 139/1/105 */
+export function formatCipAddress(a: CipAddress, format: AddressFormat): string {
+    return format === 'hex'
+        ? `${toHex(a.class, 2)}/${toHex(a.instance, 2)}/${toHex(a.attribute, 2)}`
+        : `${a.class}/${a.instance}/${a.attribute}`
+}
+
 /** null — у параметра нет адреса для этого семейства. */
 export function formatParameterAddress(
     address: ParameterAddress,
@@ -250,5 +271,7 @@ export function formatParameterAddress(
             return address.canopen ? formatCanopenAddress(address.canopen, format) : null
         case 'bacnet':
             return address.bacnet ? formatBacnetAddress(address.bacnet) : null
+        case 'ethernet-ip':
+            return address['ethernet-ip'] ? formatCipAddress(address['ethernet-ip'], format) : null
     }
 }

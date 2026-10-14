@@ -22,6 +22,7 @@ export const errorsRu = {
     'error.code.project-mismatch': 'В приложении открыт другой проект',
     'error.code.not-connected': 'Связь с оборудованием отключена',
     'error.code.device-not-identified': 'Устройству не назначен профиль',
+    'error.code.device-detached': 'Устройство не подключено к ПК проводами',
     'error.code.scan-in-progress': 'Сканирование уже выполняется',
     'error.code.write-requires-stop': 'Параметр меняется только при остановленном приводе',
     'error.code.write-requires-stop.unknown': 'Состояние привода неизвестно, а параметр меняется только в останове',

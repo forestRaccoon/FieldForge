@@ -2,7 +2,13 @@ import { z } from 'zod'
 import { SlaveIdSchema, PortSchema } from './common.schema'
 import { BACNET_MAX_INSTANCE } from './address.schema'
 import { Ipv4Schema } from './net'
-import type { EnvironmentKind, ModbusTcpEnvironment, BacnetIpEnvironment, ProjectEnvironment } from './environment.schema'
+import type {
+    EnvironmentKind,
+    ModbusTcpEnvironment,
+    BacnetIpEnvironment,
+    EthernetIpEnvironment,
+    ProjectEnvironment,
+} from './environment.schema'
 import type { ConnectionRole } from './profile.schema'
 
 // =============================================================================
@@ -48,12 +54,21 @@ export const BacnetMstpAddressSchema = z
     })
     .strict()
 
+/** Explicit messaging по TCP; port — если не задан, protocol.port окружения. */
+export const EthernetIpAddressSchema = z
+    .object({
+        host: Ipv4Schema,
+        port: PortSchema.optional(),
+    })
+    .strict()
+
 export const DEVICE_ADDRESS_SCHEMAS = {
     'modbus-rtu': ModbusRtuAddressSchema,
     'modbus-tcp': ModbusTcpAddressSchema,
     canopen: CanopenNodeAddressSchema,
     'bacnet-ip': BacnetIpAddressSchema,
     'bacnet-mstp': BacnetMstpAddressSchema,
+    'ethernet-ip': EthernetIpAddressSchema,
 } as const satisfies Record<EnvironmentKind, z.ZodTypeAny>
 
 /** Наборы полей не пересекаются, поэтому strict-объекты различаются однозначно. */
@@ -63,6 +78,7 @@ export const DeviceAddressSchema = z.union([
     CanopenNodeAddressSchema,
     BacnetIpAddressSchema,
     BacnetMstpAddressSchema,
+    EthernetIpAddressSchema,
 ])
 
 export type ModbusRtuAddress = z.infer<typeof ModbusRtuAddressSchema>
@@ -70,6 +86,7 @@ export type ModbusTcpAddress = z.infer<typeof ModbusTcpAddressSchema>
 export type CanopenNodeAddress = z.infer<typeof CanopenNodeAddressSchema>
 export type BacnetIpAddress = z.infer<typeof BacnetIpAddressSchema>
 export type BacnetMstpAddress = z.infer<typeof BacnetMstpAddressSchema>
+export type EthernetIpAddress = z.infer<typeof EthernetIpAddressSchema>
 export type DeviceAddress = z.infer<typeof DeviceAddressSchema>
 
 export type DeviceAddressByKind = {
@@ -78,6 +95,7 @@ export type DeviceAddressByKind = {
     canopen: CanopenNodeAddress
     'bacnet-ip': BacnetIpAddress
     'bacnet-mstp': BacnetMstpAddress
+    'ethernet-ip': EthernetIpAddress
 }
 
 /** null — адрес не подходит для этого вида окружения. */
@@ -115,6 +133,10 @@ export const ADDRESS_FIELDS: Record<EnvironmentKind, AddressFieldSpec[]> = {
         { name: 'mac', type: 'int', min: 0, max: 254 },
         { name: 'deviceInstance', type: 'int', min: 0, max: BACNET_MAX_INSTANCE },
     ],
+    'ethernet-ip': [
+        { name: 'host', type: 'ipv4' },
+        { name: 'port', type: 'int', min: 1, max: 65535, optional: true },
+    ],
 }
 
 // =============================================================================
@@ -122,6 +144,10 @@ export const ADDRESS_FIELDS: Record<EnvironmentKind, AddressFieldSpec[]> = {
 // =============================================================================
 
 export function getDeviceTcpPort(address: ModbusTcpAddress, env: ModbusTcpEnvironment): number {
+    return address.port ?? env.protocol.port
+}
+
+export function getEthernetIpDevicePort(address: EthernetIpAddress, env: EthernetIpEnvironment): number {
     return address.port ?? env.protocol.port
 }
 
@@ -146,6 +172,10 @@ export function getDeviceAddressKeys(address: DeviceAddress, env: ProjectEnviron
         case 'bacnet-mstp': {
             const a = address as BacnetMstpAddress
             return [`device:${a.deviceInstance}`, `mac:${a.mac}`]
+        }
+        case 'ethernet-ip': {
+            const a = address as EthernetIpAddress
+            return [`eip:${a.host}:${getEthernetIpDevicePort(a, env)}`]
         }
     }
 }
@@ -175,6 +205,11 @@ export function formatDeviceAddress(address: DeviceAddress, env: ProjectEnvironm
         case 'bacnet-mstp': {
             const a = address as BacnetMstpAddress
             return `MAC ${a.mac} · #${a.deviceInstance}`
+        }
+        case 'ethernet-ip': {
+            const a = address as EthernetIpAddress
+            const port = getEthernetIpDevicePort(a, env)
+            return `${a.host}${port !== env.protocol.port ? `:${port}` : ''}`
         }
     }
 }

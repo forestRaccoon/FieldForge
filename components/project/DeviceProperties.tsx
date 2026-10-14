@@ -5,14 +5,22 @@ import { Binary, Copy, Loader2, PackageSearch, ScanSearch, Trash2 } from 'lucide
 import { toast } from 'sonner'
 import {
     getDeviceByteOrder,
-    getEnvironmentFamily,
+    getProtocolFamily,
     isByteOrderOverridden,
     type DeviceAddress,
     type ProjectDevice,
 } from '@core/models'
 import type { DevicePatch } from '@core/runtime/types'
 import { runtimeApi } from '@lib/api'
-import { confirmAction, useDevice, useDeviceProfile, useEnvironment, useProjectStore } from '@lib/stores'
+import {
+    confirmAction,
+    getLines,
+    useDevice,
+    useDeviceConnected,
+    useDeviceEnvironment,
+    useDeviceProfile,
+    useProjectStore,
+} from '@lib/stores'
 import { useDeviceActions, useErrorToast, useNow } from '@lib/hooks'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
@@ -31,10 +39,10 @@ export function DeviceProperties({ deviceId }: { deviceId: string }) {
     const showError = useErrorToast()
     const device = useDevice(deviceId)
     const profile = useDeviceProfile(deviceId)
-    const env = useEnvironment()
-    const devices = useProjectStore((s) => s.project?.devices ?? NO_DEVICES)
+    const env = useDeviceEnvironment(deviceId)
+    const project = useProjectStore((s) => s.project)
     const live = useProjectStore((s) => s.devices[deviceId])
-    const connected = useProjectStore((s) => s.connection?.enabled ?? false)
+    const connected = useDeviceConnected(deviceId)
     const { identify, identifying } = useDeviceActions(deviceId)
     const now = useNow(5000)
 
@@ -48,7 +56,11 @@ export function DeviceProperties({ deviceId }: { deviceId: string }) {
     useEffect(() => setName(device?.name ?? ''), [device?.name])
     useEffect(() => setNotes(device?.notes ?? ''), [device?.notes])
 
-    if (!device || !env) return null
+    // Адреса уникальны в пределах линии устройства
+    const lineDevices =
+        project && env ? project.devices.filter((d) => getLines(project).get(d.id) === env.id) : NO_DEVICES
+
+    if (!device) return null
 
     async function patch(p: DevicePatch): Promise<boolean> {
         try {
@@ -107,9 +119,9 @@ export function DeviceProperties({ deviceId }: { deviceId: string }) {
         }
     }
 
-    const kind = getIndicator(device, live, connected)
+    const kind = getIndicator(device, live, connected, env !== null)
     const stateLines = describeIndicator(kind, live, t, tp, now, locale).split('\n')
-    const isModbus = getEnvironmentFamily(env) === 'modbus'
+    const isModbus = device.protocols.some((p) => getProtocolFamily(p) === 'modbus')
 
     return (
         <div className="space-y-5 p-4">
@@ -150,7 +162,11 @@ export function DeviceProperties({ deviceId }: { deviceId: string }) {
             {/* --- адрес --- */}
             <div className="space-y-1.5">
                 <Label>{t('device.address')}</Label>
-                <AddressEditor device={device} env={env} devices={devices} onSave={saveAddress} />
+                {env ? (
+                    <AddressEditor device={device} env={env} devices={lineDevices} onSave={saveAddress} />
+                ) : (
+                    <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">{t('canvas.props.detached')}</p>
+                )}
             </div>
 
             {/* --- профиль --- */}

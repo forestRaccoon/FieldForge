@@ -1,7 +1,9 @@
 import { create } from 'zustand'
 import {
     getAllParameters,
-    getPrimaryEnvironment,
+    getDeviceLines,
+    getDeviceWireKind,
+    type Protocol,
     type ErrorPayload,
     type ParameterValue,
     type Profile,
@@ -14,8 +16,8 @@ import {
 import type {
     ConnectionInfo,
     DeviceLiveState,
-    LinkPatch,
     LiveValue,
+    PendingLinkPatch,
     RuntimeEvent,
     RuntimeSnapshot,
     WatchTarget,
@@ -53,13 +55,13 @@ interface ProjectData {
     dirty: boolean
     profiles: Record<string, Profile>
     missingProfiles: string[]
-    connection: ConnectionInfo | null
+    /** Связь по окружениям (портам ПК). */
+    connections: Record<string, ConnectionInfo>
     devices: Record<string, DeviceLiveState>
     values: DeviceMap<LiveValue>
     valueErrors: DeviceMap<ErrorPayload>
     watch: WatchTarget | null
-    scanning: boolean
-    pendingLinkPatch: LinkPatch | null
+    pendingLinkPatch: PendingLinkPatch | null
 
     selectedDeviceId: string | null
     activeSection: SectionName
@@ -107,12 +109,11 @@ const INITIAL: ProjectData = {
     dirty: false,
     profiles: {},
     missingProfiles: [],
-    connection: null,
+    connections: {},
     devices: {},
     values: {},
     valueErrors: {},
     watch: null,
-    scanning: false,
     pendingLinkPatch: null,
     selectedDeviceId: null,
     activeSection: 'configuration',
@@ -140,9 +141,9 @@ function prune<T>(map: Record<string, T>, ids: Set<string>): Record<string, T> {
     return changed ? next : map
 }
 
+/** Выбранное устройство сохраняется, пока оно есть в проекте; иначе — ничего не выбрано. */
 function pickSelected(current: string | null, project: Project): string | null {
-    if (current && project.devices.some((d) => d.id === current)) return current
-    return project.devices[0]?.id ?? null
+    return current && project.devices.some((d) => d.id === current) ? current : null
 }
 
 /** Новая версия проекта: убираем данные удалённых устройств. */
@@ -152,6 +153,7 @@ function projectPatch(s: ProjectData, project: Project, fileName: string, dirty:
         project,
         fileName,
         dirty,
+        connections: prune(s.connections, new Set(project.environments.map((e) => e.id))),
         devices: prune(s.devices, ids),
         values: prune(s.values, ids),
         valueErrors: prune(s.valueErrors, ids),
@@ -171,12 +173,11 @@ function snapshotPatch(s: ProjectData, snap: RuntimeSnapshot): Partial<ProjectDa
         dirty: snap.dirty,
         profiles: snap.profiles,
         missingProfiles: snap.missingProfiles,
-        connection: snap.connection,
+        connections: snap.connections,
         devices: snap.devices,
         values: snap.values,
         valueErrors: {},
         watch: snap.watch,
-        scanning: snap.scanning,
         pendingLinkPatch: snap.pendingLinkPatch,
         // Незаписанные правки этого же проекта сохраняются (переход по страницам, переподключение)
         edits: prune(s.edits, ids),
@@ -248,17 +249,15 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
                 case 'profiles':
                     return { profiles: event.profiles, missingProfiles: event.missingProfiles }
                 case 'connection':
-                    return { connection: event.connection }
+                    return { connections: { ...s.connections, [event.environmentId]: event.connection } }
                 case 'device':
                     return { devices: { ...s.devices, [event.deviceId]: event.state } }
                 case 'values':
                     return valuesPatch(s, event.deviceId, event.values, event.errors, event.reset === true)
                 case 'watch':
                     return { watch: event.watch }
-                case 'scan':
-                    return { scanning: event.scanning }
                 case 'pendingLinkPatch':
-                    return { pendingLinkPatch: event.patch }
+                    return { pendingLinkPatch: event.pending }
                 case 'closed':
                     return s.loadState === 'ready' ? { loadState: 'closed' } : {}
             }
@@ -337,8 +336,52 @@ export function useDeviceProfile(deviceId: string | null): Profile | null {
     return useProjectStore((s) => getDeviceProfile(s, deviceId))
 }
 
-export function useEnvironment(): ProjectEnvironment | null {
-    return useProjectStore((s) => (s.project ? getPrimaryEnvironment(s.project) : null))
+/** Линии проекта считаются один раз на версию проекта. */
+const linesCache = new WeakMap<Project, Map<string, string>>()
+
+export function getLines(project: Project): Map<string, string> {
+    let lines = linesCache.get(project)
+    if (!lines) {
+        lines = getDeviceLines(project)
+        linesCache.set(project, lines)
+    }
+    return lines
+}
+
+/** Окружение, к порту которого устройство подключено проводами; null — устройство вне линии. */
+export function getDeviceEnvironment(s: ProjectData, deviceId: string | null): ProjectEnvironment | null {
+    if (!s.project || !deviceId) return null
+    const envId = getLines(s.project).get(deviceId)
+    return envId ? s.project.environments.find((e) => e.id === envId) ?? null : null
+}
+
+export function useEnvironment(environmentId: string | null): ProjectEnvironment | null {
+    return useProjectStore((s) => s.project?.environments.find((e) => e.id === environmentId) ?? null)
+}
+
+export function useDeviceEnvironment(deviceId: string | null): ProjectEnvironment | null {
+    return useProjectStore((s) => getDeviceEnvironment(s, deviceId))
+}
+
+/** Устройство на линии, и связь этой линии включена. */
+export function isDeviceConnected(s: ProjectData, deviceId: string | null): boolean {
+    const env = getDeviceEnvironment(s, deviceId)
+    return env ? s.connections[env.id]?.enabled ?? false : false
+}
+
+/** Протокол, по которому устройство работает: линии, провода, иначе первый из его протоколов. */
+export function getDeviceProtocol(s: ProjectData, deviceId: string | null): Protocol | null {
+    const device = findDevice(s.project, deviceId)
+    if (!device || !s.project) return null
+    return getDeviceEnvironment(s, deviceId)?.kind ?? getDeviceWireKind(s.project, device.id) ?? device.protocols[0]
+}
+
+export function useDeviceProtocol(deviceId: string | null): Protocol | null {
+    return useProjectStore((s) => getDeviceProtocol(s, deviceId))
+}
+
+export function useDeviceConnected(deviceId: string | null): boolean {
+    return useProjectStore((s) => isDeviceConnected(s, deviceId))
 }
 
 /** Число незаписанных правок во всём проекте. */

@@ -1,6 +1,6 @@
 'use client'
 
-import { Activity, AlertTriangle, CircleDashed } from 'lucide-react'
+import { Activity, AlertTriangle, CircleDashed, Unplug } from 'lucide-react'
 import type { ProjectDevice } from '@core/models'
 import type { DeviceLiveState } from '@core/runtime/types'
 import { cn } from '@lib/utils'
@@ -15,6 +15,7 @@ import type { Translate, TranslatePlural, TranslationKey } from '@/messages'
  */
 export type IndicatorKind =
     | 'disconnected'
+    | 'detached'
     | 'disabled'
     | 'noProfile'
     | 'profileIssue'
@@ -26,9 +27,12 @@ export type IndicatorKind =
 export function getIndicator(
     device: ProjectDevice,
     live: DeviceLiveState | undefined,
-    connectionEnabled: boolean
+    connectionEnabled: boolean,
+    /** Устройство дотягивается проводами до порта ПК. */
+    attached = true
 ): IndicatorKind {
     if (!device.enabled) return 'disabled'
+    if (!attached) return 'detached'
     const profileState = live?.profileState ?? (device.profileRef ? 'ok' : 'none')
     if (profileState === 'none') return 'noProfile'
     if (profileState !== 'ok') return 'profileIssue'
@@ -51,6 +55,8 @@ function labelKey(kind: IndicatorKind, live: DeviceLiveState | undefined): Trans
             return 'device.state.unknown'
         case 'disconnected':
             return 'device.state.disconnected'
+        case 'detached':
+            return 'device.state.detached'
         case 'disabled':
             return 'device.state.disabled'
         case 'noProfile':
@@ -100,6 +106,9 @@ export function DeviceStatusLamp({ kind, title, className }: { kind: IndicatorKi
             break
         case 'disconnected':
             content = <span className={cn(dot, 'bg-status-unknown/50')} />
+            break
+        case 'detached':
+            content = <Unplug className="h-3.5 w-3.5 text-status-unknown" />
             break
         case 'disabled':
             content = <span className={cn(dot, 'border border-status-unknown')} />

@@ -1,6 +1,7 @@
 import {
     collectProfileWarnings,
     compareSemver,
+    type DeviceCategory,
     getProfileKey,
     type Localized,
     type Profile,
@@ -43,6 +44,7 @@ export interface CatalogEntry {
     vendor: string
     model: string
     type: Localized
+    category: DeviceCategory
     /** От новой к старой. */
     versions: CatalogVersion[]
 }
@@ -163,6 +165,7 @@ class ProfileRegistryImpl {
                     vendor: profile.vendor,
                     model: profile.model,
                     type: profile.type,
+                    category: profile.category,
                     versions: [],
                 }
                 byCode.set(profile.code, entry)

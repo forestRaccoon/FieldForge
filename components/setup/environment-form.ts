@@ -5,6 +5,7 @@ import {
     BacnetMstpEnvironmentSchema,
     CanopenEnvironmentSchema,
     EnvironmentSchema,
+    EthernetIpEnvironmentSchema,
     ModbusRtuEnvironmentSchema,
     ModbusTcpEnvironmentSchema,
     getProtocolLinkType,
@@ -44,6 +45,7 @@ const SCHEMAS = {
     canopen: CanopenEnvironmentSchema,
     'bacnet-ip': BacnetIpEnvironmentSchema,
     'bacnet-mstp': BacnetMstpEnvironmentSchema,
+    'ethernet-ip': EthernetIpEnvironmentSchema,
 } satisfies Record<EnvironmentKind, z.AnyZodObject>
 
 /** Значения по умолчанию берутся из схемы — один источник правды. */
@@ -227,6 +229,11 @@ export const PROTOCOL_SETTINGS: Record<EnvironmentKind, SettingSpec[]> = {
         { key: 'maxInfoFrames', label: 'setup.field.maxInfoFrames', kind: 'int', min: 1, max: 255 },
         WRITE_PRIORITY,
     ],
+    'ethernet-ip': [
+        ...COMMON,
+        { key: 'connectTimeout', label: 'setup.field.connectTimeout', kind: 'int', min: 100, max: 60_000, unit: ms },
+        DEVICE_PORT,
+    ],
 }
 
 export const SCAN_SETTINGS: Record<EnvironmentKind, SettingSpec[]> = {
@@ -246,6 +253,7 @@ export const SCAN_SETTINGS: Record<EnvironmentKind, SettingSpec[]> = {
     ],
     'bacnet-ip': [{ key: 'timeout', label: 'setup.field.whoIsTimeout', kind: 'int', min: 100, max: 30_000, unit: ms }],
     'bacnet-mstp': [{ key: 'timeout', label: 'setup.field.whoIsTimeout', kind: 'int', min: 100, max: 30_000, unit: ms }],
+    'ethernet-ip': [{ key: 'timeout', label: 'setup.field.scanTimeout', kind: 'int', min: 100, max: 30_000, unit: ms }],
 }
 
 // =============================================================================

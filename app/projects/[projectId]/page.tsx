@@ -1,8 +1,8 @@
 'use client'
 
-import { use, useState } from 'react'
+import { use } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertCircle, Cpu, Loader2, Plus, Radar } from 'lucide-react'
+import { AlertCircle, Loader2, X } from 'lucide-react'
 import { countEdits, useProjectStore } from '@lib/stores'
 import { useBeforeUnload, useProjectSession } from '@lib/hooks'
 import { describeError, describeErrorDetail } from '@lib/i18n/errors'
@@ -10,13 +10,8 @@ import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { ProjectHeader } from '@components/project/ProjectHeader'
 import { ProjectBanners } from '@components/project/ProjectBanners'
-import { ConnectionPanel } from '@components/project/ConnectionPanel'
-import { DeviceTree } from '@components/project/DeviceTree'
 import { DeviceProperties } from '@components/project/DeviceProperties'
-import { EnvironmentDialog } from '@components/project/EnvironmentDialog'
-import { AddDeviceDialog } from '@components/project/AddDeviceDialog'
-import { ScanDialog } from '@components/project/ScanDialog'
-import { ParameterView } from '@components/device/ParameterView'
+import { ProjectCanvas } from '@components/canvas/ProjectCanvas'
 
 export default function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
     const { projectId } = use(params)
@@ -30,15 +25,13 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 }
 
 // =============================================================================
-// РАБОЧАЯ ОБЛАСТЬ
+// РАБОЧАЯ ОБЛАСТЬ: схема, справа — свойства выбранного устройства
 // =============================================================================
 
 function ProjectWorkspace({ onReopen }: { onReopen: () => void }) {
+    const { t } = useTranslation()
     const selectedId = useProjectStore((s) => s.selectedDeviceId)
     const unsaved = useProjectStore((s) => s.dirty || countEdits(s.edits) > 0)
-    const [envOpen, setEnvOpen] = useState(false)
-    const [scanOpen, setScanOpen] = useState(false)
-    const [addOpen, setAddOpen] = useState(false)
 
     // Переходы внутри приложения ничего не теряют (проект живёт на сервере), закрытие вкладки — может
     useBeforeUnload(unsaved)
@@ -49,60 +42,24 @@ function ProjectWorkspace({ onReopen }: { onReopen: () => void }) {
             <ProjectBanners onReopen={onReopen} />
 
             <div className="flex min-h-0 flex-1">
-                <aside className="flex w-72 shrink-0 flex-col border-r bg-card/30">
-                    <ConnectionPanel onSettings={() => setEnvOpen(true)} onScan={() => setScanOpen(true)} />
-                    <DeviceTree onAdd={() => setAddOpen(true)} />
-                </aside>
-
                 <main className="min-w-0 flex-1 overflow-hidden">
-                    {selectedId ? (
-                        <ParameterView key={selectedId} deviceId={selectedId} />
-                    ) : (
-                        <EmptyWorkspace onScan={() => setScanOpen(true)} onAdd={() => setAddOpen(true)} />
-                    )}
+                    <ProjectCanvas />
                 </main>
 
                 {selectedId && (
-                    <aside className="w-80 shrink-0 overflow-y-auto border-l">
+                    <aside className="relative w-80 shrink-0 overflow-y-auto border-l bg-background">
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            className="absolute right-2 top-2 h-7 w-7"
+                            onClick={() => useProjectStore.getState().selectDevice(null)}
+                            title={t('common.close')}
+                        >
+                            <X className="h-4 w-4" />
+                        </Button>
                         <DeviceProperties key={selectedId} deviceId={selectedId} />
                     </aside>
                 )}
-            </div>
-
-            <EnvironmentDialog open={envOpen} onOpenChange={setEnvOpen} />
-            <ScanDialog open={scanOpen} onOpenChange={setScanOpen} />
-            <AddDeviceDialog open={addOpen} onOpenChange={setAddOpen} />
-        </div>
-    )
-}
-
-function EmptyWorkspace({ onScan, onAdd }: { onScan: () => void; onAdd: () => void }) {
-    const { t } = useTranslation()
-    const hasDevices = useProjectStore((s) => (s.project?.devices.length ?? 0) > 0)
-    const connected = useProjectStore((s) => s.connection?.enabled ?? false)
-
-    if (hasDevices) {
-        return (
-            <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                {t('device.selectHint')}
-            </div>
-        )
-    }
-
-    return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-            <Cpu className="h-10 w-10 text-muted-foreground/50" />
-            <div className="font-medium">{t('tree.empty')}</div>
-            <div className="max-w-sm text-sm text-muted-foreground">{t('tree.emptyHint')}</div>
-            <div className="mt-2 flex gap-2">
-                <Button onClick={onScan} disabled={!connected} title={connected ? undefined : t('tree.scanDisabled')}>
-                    <Radar className="h-4 w-4" />
-                    {t('tree.scan')}
-                </Button>
-                <Button variant="outline" onClick={onAdd}>
-                    <Plus className="h-4 w-4" />
-                    {t('tree.add')}
-                </Button>
             </div>
         </div>
     )

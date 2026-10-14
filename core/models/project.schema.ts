@@ -1,12 +1,25 @@
 import { z } from 'zod'
 import { UuidSchema, IsoDateSchema, ByteOrderSchema, DEFAULT_BYTE_ORDER, type ByteOrder } from './common.schema'
-import { PROTOCOL_INFO, getProtocolFamily, type ProtocolFamily } from './protocol'
+import { PROTOCOLS, PROTOCOL_INFO, getProtocolFamily, type Protocol, type ProtocolFamily } from './protocol'
 import { BACNET_MSTP_BAUD_RATES, parseProfileKey, getProfileByteOrder, type Profile } from './profile.schema'
 import { EnvironmentSchema, type ProjectEnvironment } from './environment.schema'
-import { DeviceAddressSchema, formatDeviceAddress, getDeviceAddressKeys, parseDeviceAddress } from './device-address'
+import {
+    DeviceAddressSchema,
+    formatDeviceAddress,
+    getDeviceAddressKeys,
+    parseDeviceAddress,
+    type DeviceAddress,
+} from './device-address'
+import { describeLink, getLinkResource } from './link.schema'
+import { DEVICE_SIZE, HOST_H, hostWidth, placeInRows, type Rect } from './canvas'
 import { formatZodIssues, readStringField, type SchemaIssue } from './issues'
 
-export const PROJECT_FORMAT_VERSION = '2.0'
+export const PROJECT_FORMAT_VERSION = '3.0'
+/** Предыдущий формат: одно окружение, устройства привязаны к нему полем environmentId. */
+const LEGACY_FORMAT_VERSION = '2.0'
+
+const PositionSchema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict()
+export type Position = z.infer<typeof PositionSchema>
 
 export const DISCOVERY_METHODS = [
     'identity', // FC 0x2B / объект 0x1018 / Device
@@ -35,9 +48,14 @@ export const ProjectDeviceSchema = z
         id: UuidSchema,
         name: z.string().trim().min(1, 'Имя устройства не может быть пустым').max(100),
         enabled: z.boolean().default(true),
-        environmentId: UuidSchema,
-        /** Форма адреса зависит от вида окружения — проверяется на уровне проекта. */
-        address: DeviceAddressSchema,
+        /** Протоколы, которыми устройство может подключаться: из профиля или выбранные при создании. */
+        protocols: z.array(z.enum(PROTOCOLS)).min(1),
+        /**
+         * Адрес на линии, к которой устройство подключено проводами (форма зависит от протокола линии).
+         * null — устройство ещё ни разу не подключалось.
+         */
+        address: DeviceAddressSchema.nullable().default(null),
+        position: PositionSchema.default({ x: 0, y: 0 }),
         profileRef: z
             .string()
             .refine((k) => parseProfileKey(k) !== null, 'Ожидается ключ профиля вида vendor.model@1.0.0')
@@ -52,7 +70,35 @@ export const ProjectDeviceSchema = z
     .strict()
 
 export type ProjectDevice = z.infer<typeof ProjectDeviceSchema>
+/** Устройство на линии: адрес проверен схемой проекта под протокол линии. */
+export type AttachedDevice = ProjectDevice & { address: DeviceAddress }
 export type ProjectDeviceInput = z.input<typeof ProjectDeviceSchema>
+
+// =============================================================================
+// СХЕМА: ПРОВОДА
+// =============================================================================
+
+/**
+ * Провод между двумя узлами: устройство — устройство или окружение (порт протокола на ПК) — устройство.
+ * Устройство участвует в опросе, только если по проводам дотягивается до порта ПК.
+ */
+export const WireSchema = z
+    .object({
+        id: UuidSchema,
+        kind: z.enum(PROTOCOLS),
+        a: UuidSchema,
+        b: UuidSchema,
+    })
+    .strict()
+export type Wire = z.infer<typeof WireSchema>
+
+const CanvasSchema = z
+    .object({
+        /** Положение узла ПК. */
+        host: PositionSchema.default({ x: 0, y: 0 }),
+        wires: z.array(WireSchema).default([]),
+    })
+    .strict()
 
 // =============================================================================
 // META И ПРОЕКТ
@@ -81,8 +127,10 @@ const ProjectObjectSchema = z
     .object({
         formatVersion: z.literal(PROJECT_FORMAT_VERSION),
         meta: ProjectMetaSchema,
-        environments: z.array(EnvironmentSchema).length(1, 'В этой версии поддерживается ровно одно окружение'),
+        /** Протоколы ПК: у каждого свой канал (COM-порт, сетевой интерфейс, CAN-адаптер). */
+        environments: z.array(EnvironmentSchema).max(16).default([]),
         devices: z.array(ProjectDeviceSchema).default([]),
+        canvas: CanvasSchema.default({}),
     })
     .strict()
 
@@ -91,28 +139,43 @@ export const ProjectSchema = ProjectObjectSchema.superRefine((project, ctx) => {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path, message })
 
     const envIds = new Set<string>()
+    const resources = new Map<string, string>()
     project.environments.forEach((env, i) => {
         if (envIds.has(env.id)) add(['environments', i, 'id'], `id окружения "${env.id}" повторяется`)
         envIds.add(env.id)
         if (env.kind === 'bacnet-mstp' && !(BACNET_MSTP_BAUD_RATES as readonly number[]).includes(env.link.baudRate)) {
             add(['environments', i, 'link', 'baudRate'], `Скорости MS/TP: ${BACNET_MSTP_BAUD_RATES.join(', ')}`)
         }
+        // COM-порт и CAN-адаптер открываются одним протоколом: второму нужен свой переходник
+        const resource = getLinkResource(env.link)
+        if (resource) {
+            const owner = resources.get(resource)
+            if (owner) add(['environments', i, 'link'], `${describeLink(env.link)} уже занят протоколом ${owner}`)
+            else resources.set(resource, PROTOCOL_INFO[env.kind].label)
+        }
     })
-    const envById = new Map(project.environments.map((e) => [e.id, e]))
 
     const deviceIds = new Set<string>()
-    const owners = new Map<string, string>()
     project.devices.forEach((device, i) => {
         if (deviceIds.has(device.id)) add(['devices', i, 'id'], `id устройства "${device.id}" повторяется`)
         deviceIds.add(device.id)
-
-        const env = envById.get(device.environmentId)
-        if (!env) {
-            add(['devices', i, 'environmentId'], `Окружение ${device.environmentId} не найдено`)
-            return
+        if (new Set(device.protocols).size !== device.protocols.length) {
+            add(['devices', i, 'protocols'], 'Протоколы не должны повторяться')
         }
-        if (!parseDeviceAddress(env.kind, device.address)) {
-            add(['devices', i, 'address'], `Адрес устройства "${device.name}" не подходит для ${PROTOCOL_INFO[env.kind].label}`)
+    })
+
+    for (const issue of checkTopology(project)) add(issue.path, issue.message)
+
+    // Адреса проверяются у подключённых устройств: в пределах линии они уникальны
+    const lines = getDeviceLines(project)
+    const envById = new Map(project.environments.map((e) => [e.id, e]))
+    const owners = new Map<string, string>()
+    project.devices.forEach((device, i) => {
+        const envId = lines.get(device.id)
+        const env = envId ? envById.get(envId) : undefined
+        if (!env) return
+        if (!device.address || !parseDeviceAddress(env.kind, device.address)) {
+            add(['devices', i, 'address'], `Нужен адрес устройства "${device.name}" для ${PROTOCOL_INFO[env.kind].label}`)
             return
         }
         for (const key of getDeviceAddressKeys(device.address, env)) {
@@ -141,9 +204,137 @@ export function getEnvironment(project: Project, id: string): ProjectEnvironment
     return project.environments.find((e) => e.id === id) ?? null
 }
 
-/** В этой версии окружение ровно одно. */
-export function getPrimaryEnvironment(project: Project): ProjectEnvironment {
-    return project.environments[0]
+// =============================================================================
+// ТОПОЛОГИЯ
+// =============================================================================
+
+type TopologyInput = Pick<Project, 'environments' | 'devices' | 'canvas'>
+
+/** Нарушения правил соединения: протокол провода, дубликаты, один протокол на устройство, одна линия — один порт ПК. */
+export interface TopologyIssue {
+    path: (string | number)[]
+    message: string
+}
+
+export function checkTopology(project: TopologyInput): TopologyIssue[] {
+    const issues: TopologyIssue[] = []
+    const envById = new Map(project.environments.map((e) => [e.id, e]))
+    const deviceById = new Map(project.devices.map((d) => [d.id, d]))
+    const seen = new Set<string>()
+    const deviceKind = new Map<string, Protocol>()
+
+    project.canvas.wires.forEach((w, i) => {
+        const add = (message: string) => issues.push({ path: ['canvas', 'wires', i], message })
+        const label = PROTOCOL_INFO[w.kind].label
+        if (w.a === w.b) return add('Провод не может соединять узел с самим собой')
+        const ends = [w.a, w.b]
+        if (ends.every((id) => envById.has(id))) return add('Порты ПК нельзя соединять между собой')
+        for (const id of ends) {
+            const env = envById.get(id)
+            const device = deviceById.get(id)
+            if (env) {
+                if (env.kind !== w.kind) return add(`Провод ${label} нельзя подключить к порту ${PROTOCOL_INFO[env.kind].label}`)
+            } else if (device) {
+                if (!device.protocols.includes(w.kind)) return add(`Устройство "${device.name}" не поддерживает ${label}`)
+                const other = deviceKind.get(id)
+                if (other && other !== w.kind) {
+                    return add(`Устройство "${device.name}" уже подключено по ${PROTOCOL_INFO[other].label}`)
+                }
+                deviceKind.set(id, w.kind)
+            } else {
+                return add(`Узел ${id} не найден`)
+            }
+        }
+        const key = [w.a, w.b].sort().join('|')
+        if (seen.has(key)) return add('Эти узлы уже соединены')
+        seen.add(key)
+    })
+
+    // Линия (связная группа проводов) питается не больше чем от одного порта ПК
+    const adjacency = buildAdjacency(project.canvas.wires)
+    for (const env of project.environments) {
+        for (const id of walk(adjacency, env.id)) {
+            if (id !== env.id && envById.has(id)) {
+                issues.push({ path: ['canvas', 'wires'], message: 'Одна линия не может идти к двум портам ПК' })
+                return issues
+            }
+        }
+    }
+    return issues
+}
+
+function buildAdjacency(wires: readonly Wire[]): Map<string, string[]> {
+    const adjacency = new Map<string, string[]>()
+    const link = (from: string, to: string) => {
+        const list = adjacency.get(from)
+        if (list) list.push(to)
+        else adjacency.set(from, [to])
+    }
+    for (const w of wires) {
+        link(w.a, w.b)
+        link(w.b, w.a)
+    }
+    return adjacency
+}
+
+function walk(adjacency: Map<string, string[]>, start: string): Set<string> {
+    const visited = new Set([start])
+    const queue = [start]
+    while (queue.length > 0) {
+        for (const next of adjacency.get(queue.shift()!) ?? []) {
+            if (visited.has(next)) continue
+            visited.add(next)
+            queue.push(next)
+        }
+    }
+    return visited
+}
+
+/**
+ * Устройство → окружение, до порта которого оно дотягивается по проводам.
+ * Устройств без пути к ПК в карте нет: они отключены и не опрашиваются.
+ */
+export function getDeviceLines(project: TopologyInput): Map<string, string> {
+    const adjacency = buildAdjacency(project.canvas.wires)
+    const deviceIds = new Set(project.devices.map((d) => d.id))
+    const lines = new Map<string, string>()
+    for (const env of project.environments) {
+        for (const id of walk(adjacency, env.id)) if (deviceIds.has(id) && !lines.has(id)) lines.set(id, env.id)
+    }
+    return lines
+}
+
+/** Устройства, подключённые к линии окружения envId. */
+export function getAttachedDevices(project: Project, lines: Map<string, string>, envId: string): AttachedDevice[] {
+    return project.devices.filter((d): d is AttachedDevice => lines.get(d.id) === envId && d.address !== null)
+}
+
+export function getDeviceEnvironment(project: Project, deviceId: string): ProjectEnvironment | null {
+    const envId = getDeviceLines(project).get(deviceId)
+    return envId ? getEnvironment(project, envId) : null
+}
+
+/** Протокол, по которому устройство подключено проводами (даже если линия не доходит до ПК). */
+export function getDeviceWireKind(project: Pick<Project, 'canvas'>, deviceId: string): Protocol | null {
+    return project.canvas.wires.find((w) => w.a === deviceId || w.b === deviceId)?.kind ?? null
+}
+
+/** Прямоугольники узлов на схеме; exceptId — узел, который сейчас перемещают. */
+export function getNodeRects(project: Pick<Project, 'environments' | 'devices' | 'canvas'>, exceptId?: string): Rect[] {
+    const rects: Rect[] = []
+    if (exceptId !== HOST_NODE_ID) {
+        rects.push({ ...project.canvas.host, w: hostWidth(project.environments.length), h: HOST_H })
+    }
+    for (const d of project.devices) if (d.id !== exceptId) rects.push({ ...d.position, ...DEVICE_SIZE })
+    return rects
+}
+
+/** id узла ПК на схеме (у устройств и окружений — UUID). */
+export const HOST_NODE_ID = 'host'
+
+/** Под узлом ПК: туда расставляются найденные и перенесённые устройства. */
+export function getRowsOrigin(project: Pick<Project, 'canvas'>): { x: number; y: number } {
+    return { x: project.canvas.host.x, y: project.canvas.host.y + HOST_H + 120 }
 }
 
 export function isDeviceIdentified(device: ProjectDevice): device is ProjectDevice & { profileRef: string } {
@@ -156,7 +347,7 @@ export function getUsedProfileKeys(project: Project): string[] {
     return Array.from(keys)
 }
 
-export function profileSupportsEnvironment(profile: Profile, env: ProjectEnvironment): boolean {
+export function profileSupportsEnvironment(profile: Profile, env: Pick<ProjectEnvironment, 'kind'>): boolean {
     return profile.protocols.includes(env.kind)
 }
 
@@ -178,7 +369,37 @@ export type ProjectParseResult =
     | { ok: false; reason: 'unsupported-version'; version: string | null; issues: SchemaIssue[] }
     | { ok: false; reason: 'schema'; issues: SchemaIssue[] }
 
-export function parseProjectDocument(input: unknown): ProjectParseResult {
+/** Проект формата 2.0 → 3.0: устройства цепочкой подключаются к единственному окружению и расставляются рядами. */
+export function upgradeProjectDocument(input: unknown): unknown {
+    if (readStringField(input, 'formatVersion') !== LEGACY_FORMAT_VERSION) return input
+    const doc = input as Record<string, unknown>
+    const envs = Array.isArray(doc.environments) ? (doc.environments as Record<string, unknown>[]) : []
+    const env = envs[0]
+    const devices = Array.isArray(doc.devices) ? (doc.devices as Record<string, unknown>[]) : []
+    if (!env || typeof env.id !== 'string' || typeof env.kind !== 'string') return input
+
+    const host = { x: 0, y: 0 }
+    const spots = placeInRows([{ ...host, w: hostWidth(1), h: HOST_H }], getRowsOrigin({ canvas: { host, wires: [] } }), devices.length)
+    const wires: Record<string, unknown>[] = []
+    let prev = env.id
+    const upgraded = devices.map((d, i) => {
+        const { environmentId: _removed, ...rest } = d
+        if (typeof d.id === 'string') {
+            wires.push({ id: deterministicUuid(i), kind: env.kind, a: prev, b: d.id })
+            prev = d.id
+        }
+        return { ...rest, protocols: [env.kind], position: spots[i] }
+    })
+    return { ...doc, formatVersion: PROJECT_FORMAT_VERSION, devices: upgraded, canvas: { host, wires } }
+}
+
+/** Стабильные id проводов при обновлении: один и тот же файл даёт один и тот же результат. */
+function deterministicUuid(n: number): string {
+    return `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`
+}
+
+export function parseProjectDocument(raw: unknown): ProjectParseResult {
+    const input = upgradeProjectDocument(raw)
     const version = readStringField(input, 'formatVersion')
     if (version !== PROJECT_FORMAT_VERSION) {
         return {

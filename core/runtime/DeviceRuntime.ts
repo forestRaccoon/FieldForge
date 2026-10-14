@@ -12,7 +12,7 @@ import {
     type ParameterValue,
     type Profile,
     type ProfileParameter,
-    type ProjectDevice,
+    type AttachedDevice,
     type ProjectEnvironment,
     type ProtocolFamily,
     type SectionName,
@@ -66,7 +66,7 @@ function isSilent(e: Error): boolean {
 }
 
 export class DeviceRuntime {
-    device: ProjectDevice
+    device: AttachedDevice
     readonly profile: Profile | null
     readonly profileState: ProfileState
     /** Идёт запись — фоновые опросы устройство пропускают. */
@@ -90,7 +90,7 @@ export class DeviceRuntime {
     private lastEmitted = ''
 
     constructor(
-        device: ProjectDevice,
+        device: AttachedDevice,
         profile: Profile | null,
         env: ProjectEnvironment,
         private readonly ctx: DeviceContext
@@ -200,7 +200,7 @@ export class DeviceRuntime {
     // ===========================================================================
 
     /** Обновление на месте: имя, адрес, enabled, заметки, сохранённые значения. */
-    update(next: ProjectDevice): void {
+    update(next: AttachedDevice): void {
         const prev = this.device
         this.device = next
 

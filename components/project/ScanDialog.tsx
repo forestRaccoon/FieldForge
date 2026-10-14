@@ -44,15 +44,18 @@ function formatDuration(ms: number, t: Translate): string {
 }
 
 interface ScanDialogProps {
-    open: boolean
-    onOpenChange: (open: boolean) => void
+    /** Линия (порт ПК), которую сканировать; null — диалог закрыт. */
+    environmentId: string | null
+    onClose: () => void
 }
 
-export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
+export function ScanDialog({ environmentId, onClose }: ScanDialogProps) {
     const { t, tp } = useTranslation()
     const showError = useErrorToast()
-    const env = useEnvironment()
-    const connected = useProjectStore((s) => s.connection?.enabled ?? false)
+    const open = environmentId !== null
+    const onOpenChange = (v: boolean) => !v && onClose()
+    const env = useEnvironment(environmentId)
+    const connected = useProjectStore((s) => (environmentId ? s.connections[environmentId]?.enabled ?? false : false))
 
     const [phase, setPhase] = useState<Phase>('setup')
     const [from, setFrom] = useState(1)
@@ -182,7 +185,7 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
         setError(null)
         setCancelled(false)
         try {
-            await runtimeApi.scan(request as Record<string, unknown>, handleEvent, controller.signal)
+            await runtimeApi.scan(environment.id, request as Record<string, unknown>, handleEvent, controller.signal)
         } catch (e) {
             if (isAbortError(e)) setCancelled(true)
             else setError(describeError(e, t))
@@ -214,6 +217,9 @@ export function ScanDialog({ open, onOpenChange }: ScanDialogProps) {
                 return {
                     address: i.address,
                     profileRef,
+                    // Без профиля опознание потом идёт по протоколу этой линии
+                    protocols: [environment.kind],
+                    environmentId: environment.id,
                     method: profileRef ? (i.identification.method ?? 'scan') : 'scan',
                 }
             })

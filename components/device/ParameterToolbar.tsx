@@ -3,7 +3,7 @@
 import { Download, Loader2, Radio, Upload, X } from 'lucide-react'
 import type { SectionName } from '@core/models'
 import { runtimeApi, type ReadTarget } from '@lib/api'
-import { confirmAction, useEnvironment, useProjectStore } from '@lib/stores'
+import { confirmAction, useDeviceEnvironment, useProjectStore } from '@lib/stores'
 import { useErrorToast } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
@@ -41,7 +41,7 @@ export function ParameterToolbar({
                                  }: ParameterToolbarProps) {
     const { t, tp } = useTranslation()
     const showError = useErrorToast()
-    const env = useEnvironment()
+    const env = useDeviceEnvironment(deviceId)
     const watching = useProjectStore((s) => s.watch?.deviceId === deviceId && s.watch.section === section)
 
     // Число — примитив: селектор не вызывает лишних перерисовок

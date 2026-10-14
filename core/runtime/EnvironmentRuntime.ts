@@ -2,8 +2,8 @@ import {
     AppError,
     getDeviceAddressKey,
     type DeviceAddress,
+    type AttachedDevice,
     type Profile,
-    type ProjectDevice,
     type ProjectEnvironment,
 } from '@core/models'
 import { createProtocolDriver } from '@core/protocols/catalog'
@@ -45,7 +45,7 @@ export class EnvironmentRuntime {
 
     constructor(
         env: ProjectEnvironment,
-        devices: ProjectDevice[],
+        devices: AttachedDevice[],
         private readonly ctx: EnvironmentContext,
         private readonly lookupProfile: (key: string | null) => Profile | null
     ) {
@@ -65,7 +65,7 @@ export class EnvironmentRuntime {
     // ===========================================================================
 
     getConnection(): ConnectionInfo {
-        return { ...this.driver.getStatus(), enabled: this.enabled }
+        return { ...this.driver.getStatus(), enabled: this.enabled, scanning: this.scanning, available: true }
     }
 
     async connect(): Promise<void> {
@@ -131,7 +131,7 @@ export class EnvironmentRuntime {
         log.info(`Канал пересоздан: ${this.driver.getStatus().description}`)
     }
 
-    async applyDevices(prev: ProjectDevice[], next: ProjectDevice[]): Promise<void> {
+    async applyDevices(prev: AttachedDevice[], next: AttachedDevice[]): Promise<void> {
         const diff = diffDevices(prev, next)
 
         for (const id of diff.removed) {
@@ -220,12 +220,12 @@ export class EnvironmentRuntime {
         if (!this.enabled) throw notConnectedError()
         if (this.scanning) throw new AppError('scan-in-progress', 'Сканирование уже идёт')
         this.scanning = true
-        this.ctx.emit({ type: 'scan', scanning: true })
+        this.emitConnection()
         try {
             return await this.driver.scan(request, catalog, signal, callbacks)
         } finally {
             this.scanning = false
-            this.ctx.emit({ type: 'scan', scanning: false })
+            this.emitConnection()
         }
     }
 
@@ -269,7 +269,7 @@ export class EnvironmentRuntime {
     // ===========================================================================
 
     /** События устройства проходят наружу, только пока этот объект актуален. */
-    private createDevice(d: ProjectDevice): DeviceRuntime {
+    private createDevice(d: AttachedDevice): DeviceRuntime {
         const ctx: DeviceContext = {
             emit: (event) => {
                 if (this.devices.get(d.id) === dev) this.ctx.emit(event)
@@ -308,6 +308,6 @@ export class EnvironmentRuntime {
     }
 
     private emitConnection(): void {
-        this.ctx.emit({ type: 'connection', connection: this.getConnection() })
+        this.ctx.emit({ type: 'connection', environmentId: this.env.id, connection: this.getConnection() })
     }
 }

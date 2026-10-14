@@ -6,10 +6,10 @@
 // Семейство — общий язык адресов в профиле (modbus-rtu и modbus-tcp — одно семейство).
 // Канал — физический интерфейс: последовательный порт, IP-сеть, шина CAN.
 
-export const PROTOCOLS = ['modbus-rtu', 'modbus-tcp', 'canopen', 'bacnet-ip', 'bacnet-mstp'] as const
+export const PROTOCOLS = ['modbus-rtu', 'modbus-tcp', 'canopen', 'bacnet-ip', 'bacnet-mstp', 'ethernet-ip'] as const
 export type Protocol = (typeof PROTOCOLS)[number]
 
-export const PROTOCOL_FAMILIES = ['modbus', 'canopen', 'bacnet'] as const
+export const PROTOCOL_FAMILIES = ['modbus', 'canopen', 'bacnet', 'ethernet-ip'] as const
 export type ProtocolFamily = (typeof PROTOCOL_FAMILIES)[number]
 
 /** serial — COM-порт (RS-485/RS-232); ip — сетевой интерфейс; can — адаптер CAN. */
@@ -28,12 +28,29 @@ export const PROTOCOL_INFO: Record<Protocol, ProtocolInfo> = {
     canopen: { family: 'canopen', link: 'can', label: 'CANopen' },
     'bacnet-ip': { family: 'bacnet', link: 'ip', label: 'BACnet/IP' },
     'bacnet-mstp': { family: 'bacnet', link: 'serial', label: 'BACnet MS/TP' },
+    'ethernet-ip': { family: 'ethernet-ip', link: 'ip', label: 'EtherNet/IP' },
+}
+
+/**
+ * Цвет провода и порта протокола на схеме — фиксирован для всего приложения.
+ * Подобраны под тёмный холст и по ассоциациям: RS-485 — янтарный, Ethernet — зелёный,
+ * CANopen — тёмная бирюза (#00695F), BACnet/IP — синий, BACnet MS/TP — приглушённый фиолетовый,
+ * EtherNet/IP — кирпичный (Allen-Bradley). У каждого протокола свой цвет.
+ */
+export const PROTOCOL_COLORS: Record<Protocol, string> = {
+    'modbus-rtu': '#D9962B',
+    'modbus-tcp': '#3FA463',
+    canopen: '#00695F',
+    'bacnet-ip': '#3A7FC2',
+    'bacnet-mstp': '#7E5BA6',
+    'ethernet-ip': '#B5523A',
 }
 
 export const FAMILY_LABELS: Record<ProtocolFamily, string> = {
     modbus: 'Modbus',
     canopen: 'CANopen',
     bacnet: 'BACnet',
+    'ethernet-ip': 'EtherNet/IP',
 }
 
 export function getProtocolFamily(protocol: Protocol): ProtocolFamily {

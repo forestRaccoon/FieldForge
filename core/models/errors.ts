@@ -24,6 +24,7 @@ export const ERROR_STATUS = {
     'project-mismatch': 409,
     'not-connected': 409,
     'device-not-identified': 409,
+    'device-detached': 409,
     'scan-in-progress': 409,
     'write-requires-stop': 409,
     'request-aborted': 409,

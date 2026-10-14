@@ -2,19 +2,28 @@ import { randomUUID } from 'node:crypto'
 import {
     AppError,
     CONNECTION_ROLE_TARGET,
+    EnvironmentSchema,
     PROTOCOL_INFO,
     ProjectSchema,
     SECTION_NAMES,
     applyAddressRole,
+    describeLink,
+    findFreeSpot,
     formatDeviceAddress,
     formatZodIssues,
+    getAttachedDevices,
     getDeviceAddressKey,
+    getDeviceLines,
+    getDeviceWireKind,
     getLinkPatchForRole,
-    getPrimaryEnvironment,
+    getNodeRects,
+    getRowsOrigin,
     getUsedProfileKeys,
+    isAppError,
     isReadable,
     parseDeviceAddress,
-    profileSupportsEnvironment,
+    placeInRows,
+    DEVICE_SIZE,
     type ConnectionRole,
     type DeviceAddress,
     type DiscoveryMethod,
@@ -24,10 +33,13 @@ import {
     type ProfileParameter,
     type Project,
     type ProjectDevice,
+    type ProjectEnvironment,
+    type Wire,
 } from '@core/models'
 import { pickAutoAssign } from '@core/identification'
 import { profileRegistry } from '@core/profiles'
 import { loadProjectById, resolveProjectProfiles, writeProjectFile } from '@core/projects'
+import { isProtocolAvailable } from '@core/protocols/catalog'
 import type { ScanFound, ScanProgress } from '@core/protocols'
 import { buildConfigurationSnapshot } from '@core/values'
 import { Listeners } from '@core/utils/listeners'
@@ -38,12 +50,18 @@ import { toErrorPayload } from './errors'
 import {
     AddDeviceRequestSchema,
     ByteOrderRequestSchema,
+    CanvasPatchSchema,
     DevicePatchSchema,
     MetaPatchSchema,
     ReadRequestSchema,
+    WireRequestSchema,
     type ConnectionChange,
+    type ConnectionInfo,
+    type DeviceLiveState,
     type IdentifyResponse,
     type LinkPatch,
+    type LiveValue,
+    type PendingLinkPatch,
     type ReadResponse,
     type RuntimeEvent,
     type RuntimeSnapshot,
@@ -65,8 +83,13 @@ interface OpenState {
     dirty: boolean
     profiles: Map<string, Profile>
     missing: string[]
-    env: EnvironmentRuntime
-    pendingLinkPatch: LinkPatch | null
+    /** Устройство → окружение, до порта которого оно дотягивается проводами. */
+    lines: Map<string, string>
+    /** Окружения с драйвером. */
+    envs: Map<string, EnvironmentRuntime>
+    /** Окружения без драйвера (протокол ещё не реализован): причина. */
+    unavailable: Map<string, string>
+    pendingLinkPatch: PendingLinkPatch | null
 }
 
 export interface ScanRuntimeCallbacks {
@@ -74,9 +97,18 @@ export interface ScanRuntimeCallbacks {
     onFound?: (item: ScanResultItem) => void
 }
 
+/** Окружение без id — в теле запроса. */
+function readEnvironmentInput(input: unknown): Record<string, unknown> {
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+        throw new AppError('bad-request', 'Ожидаются настройки окружения')
+    }
+    return input as Record<string, unknown>
+}
+
 /**
  * Открытый проект — единственный источник правды.
  * Клиент присылает команды, сервер применяет их и рассылает события.
+ * Каждое окружение (порт протокола на ПК) — своя линия со своим драйвером и опросом.
  */
 class ProjectRuntimeImpl {
     private state: OpenState | null = null
@@ -95,7 +127,7 @@ class ProjectRuntimeImpl {
         return this.exclusive(async () => {
             if (this.state?.project.meta.projectId === projectId) {
                 this.idleDisconnected = false
-                await this.state.env.connect()
+                await this.connectAll(this.state)
                 return this.snapshot()
             }
 
@@ -103,21 +135,24 @@ class ProjectRuntimeImpl {
 
             const { project, fileName } = await loadProjectById(projectId)
             const { profiles, missing } = await resolveProjectProfiles(project)
-            const env = new EnvironmentRuntime(
-                getPrimaryEnvironment(project),
-                project.devices,
-                {
-                    emit: (event) => this.emit(event),
-                    onConfigValueChanged: () => this.markDirty(),
-                },
-                (key) => (key ? profiles.get(key) ?? null : null)
-            )
+            const s: OpenState = {
+                project,
+                fileName,
+                dirty: false,
+                profiles,
+                missing,
+                lines: getDeviceLines(project),
+                envs: new Map(),
+                unavailable: new Map(),
+                pendingLinkPatch: null,
+            }
+            for (const env of project.environments) this.createEnvRuntime(s, env)
 
-            this.state = { project, fileName, dirty: false, profiles, missing, env, pendingLinkPatch: null }
+            this.state = s
             this.idleDisconnected = false
-            await env.connect()
+            await this.connectAll(s)
 
-            log.info(`Открыт проект ${project.meta.name}: ${project.devices.length} устройств`)
+            log.info(`Открыт проект ${project.meta.name}: ${project.devices.length} устройств, ${s.envs.size} линий`)
             const snapshot = this.snapshot()
             this.emit({ type: 'snapshot', snapshot })
             return snapshot
@@ -133,8 +168,10 @@ class ProjectRuntimeImpl {
         if (!s) return
         this.state = null
         this.clearIdle()
-        await s.env.disconnect().catch((e) => log.warn(`Ошибка отключения: ${(e as Error).message}`))
-        await s.env.dispose().catch((e) => log.warn(`Ошибка освобождения ресурсов: ${(e as Error).message}`))
+        for (const rt of s.envs.values()) {
+            await rt.disconnect().catch((e) => log.warn(`Ошибка отключения: ${(e as Error).message}`))
+            await rt.dispose().catch((e) => log.warn(`Ошибка освобождения ресурсов: ${(e as Error).message}`))
+        }
         this.emit({ type: 'closed' })
         log.info(`Закрыт проект ${s.project.meta.name}`)
     }
@@ -156,17 +193,22 @@ class ProjectRuntimeImpl {
     // СВЯЗЬ
     // ===========================================================================
 
-    connect(): Promise<void> {
+    /** Все линии; environmentId — одна. */
+    connect(environmentId?: string): Promise<void> {
         return this.exclusive(async () => {
+            const s = this.require()
             this.idleDisconnected = false
-            await this.require().env.connect()
+            if (environmentId) await this.requireEnv(s, environmentId).connect()
+            else await this.connectAll(s)
         })
     }
 
-    disconnect(): Promise<void> {
+    disconnect(environmentId?: string): Promise<void> {
         return this.exclusive(async () => {
+            const s = this.require()
             this.idleDisconnected = false
-            await this.require().env.disconnect()
+            if (environmentId) await this.requireEnv(s, environmentId).disconnect()
+            else for (const rt of s.envs.values()) await rt.disconnect()
         })
     }
 
@@ -179,7 +221,7 @@ class ProjectRuntimeImpl {
         return this.exclusive(async () => {
             const s = this.require()
             const devices = s.project.devices.map((d) => {
-                const dev = s.env.getDevice(d.id)
+                const dev = this.findDeviceRuntime(s, d.id)
                 const profile = d.profileRef ? s.profiles.get(d.profileRef) ?? null : null
                 const values =
                     profile && dev?.profileState === 'ok'
@@ -198,7 +240,7 @@ class ProjectRuntimeImpl {
             s.project = project
             s.fileName = fileName
             s.dirty = false
-            await s.env.applyDevices(prev.devices, project.devices)
+            await this.syncRuntimes(s, prev, project)
             this.emit({ type: 'project', project, fileName, dirty: false })
             return { fileName }
         })
@@ -216,20 +258,57 @@ class ProjectRuntimeImpl {
         })
     }
 
-    /** input — окружение целиком без id. Вид окружения сменить нельзя: адреса устройств не подойдут. */
-    updateEnvironment(input: unknown): Promise<Project> {
+    /** Новый протокол ПК. Настройки задаются сразу; линия подключается. */
+    addEnvironment(input: unknown): Promise<{ project: Project; environmentId: string }> {
         return this.exclusive(async () => {
-            if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-                throw new AppError('bad-request', 'Ожидаются настройки окружения')
-            }
-            const raw = input as Record<string, unknown>
             const s = this.require()
-            const current = getPrimaryEnvironment(s.project)
+            const parsed = EnvironmentSchema.safeParse({ ...readEnvironmentInput(input), id: randomUUID() })
+            if (!parsed.success) {
+                throw new AppError('schema', 'Настройки окружения не прошли проверку', {}, formatZodIssues(parsed.error, input))
+            }
+            const env = parsed.data
+            if (!isProtocolAvailable(env.kind)) {
+                throw new AppError('protocol-unsupported', `${PROTOCOL_INFO[env.kind].label} пока не поддерживается`, {
+                    kind: env.kind,
+                })
+            }
+            const project = await this.commit({ ...s.project, environments: [...s.project.environments, env] })
+            if (!this.idleDisconnected) {
+                await s.envs.get(env.id)?.connect().catch((e) => log.warn(`Линия не подключена: ${(e as Error).message}`))
+            }
+            return { project, environmentId: env.id }
+        })
+    }
+
+    /** input — окружение целиком без id. Вид окружения сменить нельзя: адреса устройств не подойдут. */
+    updateEnvironment(environmentId: string, input: unknown): Promise<Project> {
+        return this.exclusive(async () => {
+            const raw = readEnvironmentInput(input)
+            const s = this.require()
+            const current = this.requireEnvironment(s, environmentId)
             if (raw.kind !== current.kind) {
                 throw new AppError('bad-request', 'Вид окружения изменить нельзя', { kind: String(raw.kind) })
             }
-            const project = await this.commit({ ...s.project, environments: [{ ...raw, id: current.id }] })
-            this.setPendingLinkPatch(s, null)
+            const project = await this.commit({
+                ...s.project,
+                environments: s.project.environments.map((e) => (e.id === environmentId ? { ...raw, id: current.id } : e)),
+            })
+            if (s.pendingLinkPatch?.environmentId === environmentId) this.setPendingLinkPatch(s, null)
+            return project
+        })
+    }
+
+    /** Протокол убирается с ПК вместе с проводами к его порту: устройства линии становятся отключёнными. */
+    removeEnvironment(environmentId: string): Promise<Project> {
+        return this.exclusive(async () => {
+            const s = this.require()
+            this.requireEnvironment(s, environmentId)
+            const project = await this.commit({
+                ...s.project,
+                environments: s.project.environments.filter((e) => e.id !== environmentId),
+                canvas: { ...s.project.canvas, wires: s.project.canvas.wires.filter((w) => w.a !== environmentId && w.b !== environmentId) },
+            })
+            if (s.pendingLinkPatch?.environmentId === environmentId) this.setPendingLinkPatch(s, null)
             return project
         })
     }
@@ -237,24 +316,53 @@ class ProjectRuntimeImpl {
     addDevices(requests: unknown[]): Promise<string[]> {
         return this.exclusive(async () => {
             const s = this.require()
-            const env = getPrimaryEnvironment(s.project)
             const now = new Date().toISOString()
             const added: ProjectDevice[] = []
+            const wires: Wire[] = [...s.project.canvas.wires]
+            const rects = getNodeRects(s.project)
+            const tails = new Map<string, string>()
 
             for (const raw of requests) {
                 const req = AddDeviceRequestSchema.parse(raw)
-                if (!parseDeviceAddress(env.kind, req.address)) {
+                const profile = req.profileRef ? await this.loadProfileFor(req.profileRef) : null
+                const protocols = profile ? profile.protocols : req.protocols
+                if (!protocols) throw new AppError('bad-request', 'Для устройства без профиля укажите протоколы')
+
+                const env = req.environmentId ? this.requireEnvironment(s, req.environmentId) : null
+                if (env && !protocols.includes(env.kind)) {
+                    throw new AppError('protocol-unsupported', `Устройство не поддерживает ${PROTOCOL_INFO[env.kind].label}`, {
+                        kind: env.kind,
+                    })
+                }
+                if (env && !parseDeviceAddress(env.kind, req.address)) {
                     throw new AppError('bad-request', `Адрес не подходит для ${PROTOCOL_INFO[env.kind].label}`)
                 }
-                const profile = req.profileRef ? await this.loadProfileFor(req.profileRef) : null
+
+                const position = req.position
+                    ? findFreeSpot(rects, req.position)
+                    : placeInRows(rects, getRowsOrigin(s.project), 1)[0]
+                rects.push({ ...position, ...DEVICE_SIZE })
+
+                const id = randomUUID()
+                if (env) {
+                    // Найденные устройства встают в конец цепочки линии
+                    const tail = tails.get(env.id) ?? this.findLineTail(s, env.id)
+                    wires.push({ id: randomUUID(), kind: env.kind, a: tail, b: id })
+                    tails.set(env.id, id)
+                }
                 added.push({
-                    id: randomUUID(),
+                    id,
                     name:
                         req.name ??
-                        (profile ? `${profile.vendor} ${profile.model}` : `Device ${formatDeviceAddress(req.address, env)}`),
+                        (profile
+                            ? `${profile.vendor} ${profile.model}`
+                            : env && req.address
+                                ? `Device ${formatDeviceAddress(req.address, env)}`
+                                : 'Unknown'),
                     enabled: true,
-                    environmentId: env.id,
+                    protocols,
                     address: req.address,
+                    position,
                     profileRef: req.profileRef,
                     discovery: { method: req.method, at: now },
                     values: {},
@@ -262,7 +370,11 @@ class ProjectRuntimeImpl {
                 })
             }
 
-            await this.commit({ ...s.project, devices: [...s.project.devices, ...added] })
+            await this.commit({
+                ...s.project,
+                devices: [...s.project.devices, ...added],
+                canvas: { ...s.project.canvas, wires },
+            })
             return added.map((d) => d.id)
         })
     }
@@ -280,11 +392,15 @@ class ProjectRuntimeImpl {
             if (!s.project.devices.some((d) => d.id === deviceId)) {
                 throw new AppError('device-not-found', 'Устройство не найдено', { deviceId })
             }
-            return this.commit({ ...s.project, devices: s.project.devices.filter((d) => d.id !== deviceId) })
+            return this.commit({
+                ...s.project,
+                devices: s.project.devices.filter((d) => d.id !== deviceId),
+                canvas: { ...s.project.canvas, wires: s.project.canvas.wires.filter((w) => w.a !== deviceId && w.b !== deviceId) },
+            })
         })
     }
 
-    /** Смена профиля сбрасывает сохранённые значения и переопределения. */
+    /** Смена профиля сбрасывает сохранённые значения и переопределения; протоколы берутся из профиля. */
     assignProfile(deviceId: string, key: string | null, method?: DiscoveryMethod): Promise<Project> {
         return this.exclusive(async () => {
             const s = this.require()
@@ -292,13 +408,21 @@ class ProjectRuntimeImpl {
             if (!current) throw new AppError('device-not-found', 'Устройство не найдено', { deviceId })
             if (current.profileRef === key) return s.project
 
-            if (key !== null) await this.loadProfileFor(key)
+            const profile = key !== null ? await this.loadProfileFor(key) : null
+            const wired = getDeviceWireKind(s.project, deviceId)
+            if (profile && wired && !profile.protocols.includes(wired)) {
+                throw new AppError('protocol-unsupported', `Профиль ${key} не поддерживает ${PROTOCOL_INFO[wired].label}`, {
+                    key: key ?? '',
+                    kind: wired,
+                })
+            }
             const now = new Date().toISOString()
             return this.updateDevice(deviceId, (d) => {
                 const { overrides: _removed, ...rest } = d
                 return {
                     ...rest,
                     profileRef: key,
+                    protocols: profile ? profile.protocols : d.protocols,
                     values: {},
                     ...(method ? { discovery: { method, at: now } } : {}),
                 }
@@ -321,6 +445,59 @@ class ProjectRuntimeImpl {
     }
 
     // ===========================================================================
+    // СХЕМА: ПРОВОДА И ПОЛОЖЕНИЕ ПК
+    // ===========================================================================
+
+    /** Правила соединения проверяет схема проекта: протокол, одна линия — один порт, адреса. */
+    addWire(input: unknown): Promise<Project> {
+        return this.exclusive(async () => {
+            const req = WireRequestSchema.parse(input)
+            const s = this.require()
+            const devices = s.project.devices.map((d) => {
+                const address = req.addresses[d.id]
+                return address ? { ...d, address } : d
+            })
+            return this.commit({
+                ...s.project,
+                devices,
+                canvas: { ...s.project.canvas, wires: [...s.project.canvas.wires, { id: randomUUID(), kind: req.kind, a: req.a, b: req.b }] },
+            })
+        })
+    }
+
+    removeWire(wireId: string): Promise<Project> {
+        return this.exclusive(async () => {
+            const s = this.require()
+            if (!s.project.canvas.wires.some((w) => w.id === wireId)) {
+                throw new AppError('not-found', 'Провод не найден', { wireId })
+            }
+            return this.commit({
+                ...s.project,
+                canvas: { ...s.project.canvas, wires: s.project.canvas.wires.filter((w) => w.id !== wireId) },
+            })
+        })
+    }
+
+    /** Все провода устройства: оно остаётся на схеме, но выпадает из опроса. */
+    detachDevice(deviceId: string): Promise<Project> {
+        return this.exclusive(async () => {
+            const s = this.require()
+            return this.commit({
+                ...s.project,
+                canvas: { ...s.project.canvas, wires: s.project.canvas.wires.filter((w) => w.a !== deviceId && w.b !== deviceId) },
+            })
+        })
+    }
+
+    updateCanvas(input: unknown): Promise<Project> {
+        return this.exclusive(async () => {
+            const patch = CanvasPatchSchema.parse(input)
+            const s = this.require()
+            return this.commit({ ...s.project, canvas: { ...s.project.canvas, ...patch } })
+        })
+    }
+
+    // ===========================================================================
     // ОТЛОЖЕННЫЕ НАСТРОЙКИ ШИНЫ
     // ===========================================================================
 
@@ -328,10 +505,15 @@ class ProjectRuntimeImpl {
     applyPendingLinkPatch(): Promise<Project> {
         return this.exclusive(async () => {
             const s = this.require()
-            const patch = s.pendingLinkPatch
-            if (!patch) throw new AppError('bad-request', 'Нет отложенных изменений настроек шины')
-            const env = getPrimaryEnvironment(s.project)
-            const project = await this.commit({ ...s.project, environments: [{ ...env, link: { ...env.link, ...patch } }] })
+            const pending = s.pendingLinkPatch
+            if (!pending) throw new AppError('bad-request', 'Нет отложенных изменений настроек шины')
+            const env = this.requireEnvironment(s, pending.environmentId)
+            const project = await this.commit({
+                ...s.project,
+                environments: s.project.environments.map((e) =>
+                    e.id === env.id ? { ...env, link: { ...env.link, ...pending.patch } } : e
+                ),
+            })
             this.setPendingLinkPatch(s, null)
             return project
         })
@@ -400,6 +582,7 @@ class ProjectRuntimeImpl {
         // --- роли подключения ---
         const connectionChanges: ConnectionChange[] = []
         let linkPatch: LinkPatch | null = null
+        const rt = this.state ? this.findEnvRuntime(this.state, deviceId) : null
         for (const p of written) {
             const role = p.connectionRole
             const value = values[p.key]
@@ -409,17 +592,16 @@ class ProjectRuntimeImpl {
                 const applied = await this.applyAddressChange(deviceId, role, value)
                 connectionChanges.push({ role, value, target: 'address', applied })
             } else {
-                const s = this.state
-                const patch = s ? getLinkPatchForRole(getPrimaryEnvironment(s.project), role, value) : null
+                const patch = rt ? getLinkPatchForRole(rt.env, role, value) : null
                 if (patch) linkPatch = { ...(linkPatch ?? {}), ...patch }
                 connectionChanges.push({ role, value, target: 'link', applied: false })
             }
         }
-        if (linkPatch && this.state) this.setPendingLinkPatch(this.state, linkPatch)
+        if (linkPatch && this.state && rt) this.setPendingLinkPatch(this.state, { environmentId: rt.env.id, patch: linkPatch })
 
         // --- перечитывание (по новому адресу, если он сменился) ---
         const verify = written.filter(isReadable)
-        const current = this.state?.env.getDevice(deviceId)
+        const current = this.state ? this.findDeviceRuntime(this.state, deviceId) : null
         if (current && verify.length > 0) {
             try {
                 const r = await current.read(verify, { priority: 'user', signal: options.signal })
@@ -440,11 +622,12 @@ class ProjectRuntimeImpl {
     /** 0x2B → fingerprint (Modbus) / 0x1018 (CANopen) / Device (BACnet). Одна модель — назначается сразу. */
     async identify(deviceId: string, signal?: AbortSignal): Promise<IdentifyResponse> {
         const s = this.require()
-        if (!s.env.enabled) throw notConnectedError()
-        const dev = s.env.requireDevice(deviceId)
+        const rt = this.requireDeviceLine(s, deviceId)
+        if (!rt.enabled) throw notConnectedError()
+        const dev = rt.requireDevice(deviceId)
 
         await profileRegistry.ensureLoaded()
-        const identification = await s.env.driver.identify(dev.device.address, profileRegistry.getAll(), {
+        const identification = await rt.driver.identify(dev.device.address, profileRegistry.getAll(), {
             priority: 'user',
             signal,
         })
@@ -456,33 +639,47 @@ class ProjectRuntimeImpl {
         return { identification, assigned }
     }
 
-    /** Проверка параметров сканирования по схеме протокола (бросает ошибку до старта потока). */
-    validateScanRequest(input: unknown): unknown {
-        return this.require().env.validateScanRequest(input)
+    /** Проверка перед стартом потока: линия есть, связь включена, сканирование не идёт, параметры верны. */
+    validateScanRequest(environmentId: string, input: unknown): unknown {
+        const rt = this.requireEnv(this.require(), environmentId)
+        const request = rt.validateScanRequest(input)
+        if (!rt.enabled) throw notConnectedError()
+        if (rt.scanning) throw new AppError('scan-in-progress', 'Сканирование уже идёт')
+        return request
     }
 
-    async scan(input: unknown, signal: AbortSignal, callbacks: ScanRuntimeCallbacks = {}): Promise<ScanResultItem[]> {
+    async scan(
+        environmentId: string,
+        input: unknown,
+        signal: AbortSignal,
+        callbacks: ScanRuntimeCallbacks = {}
+    ): Promise<ScanResultItem[]> {
         const s = this.require()
+        const rt = this.requireEnv(s, environmentId)
         await profileRegistry.ensureLoaded()
-        const request = s.env.validateScanRequest(input)
+        const request = rt.validateScanRequest(input)
 
         const toItem = (found: ScanFound): ScanResultItem => ({
             ...found,
-            existingDeviceId: this.findDeviceByAddress(found.address),
+            existingDeviceId: this.findDeviceByAddress(environmentId, found.address),
         })
 
-        const found = await s.env.scan(profileRegistry.getAll(), request, signal, {
+        const found = await rt.scan(profileRegistry.getAll(), request, signal, {
             onProgress: callbacks.onProgress,
             onFound: (f) => callbacks.onFound?.(toItem(f)),
         })
         return found.map(toItem)
     }
 
+    /** Авто-обновление одно на весь проект: включение на одной линии выключает его на остальных. */
     setWatch(target: WatchTarget | null): void {
         if (target && !(SECTION_NAMES as readonly string[]).includes(target.section)) {
             throw new AppError('bad-request', `Неизвестная секция: ${target.section}`)
         }
-        this.require().env.setWatch(target)
+        const s = this.require()
+        const rt = target ? this.requireDeviceLine(s, target.deviceId) : null
+        for (const other of s.envs.values()) if (other !== rt) other.setWatch(null)
+        rt?.setWatch(target)
     }
 
     // ===========================================================================
@@ -529,10 +726,48 @@ class ProjectRuntimeImpl {
         return this.state
     }
 
-    /** Устройство готово к обмену: профиль есть и подходит, устройство включено, связь включена. */
+    private requireEnvironment(s: OpenState, environmentId: string): ProjectEnvironment {
+        const env = s.project.environments.find((e) => e.id === environmentId)
+        if (!env) throw new AppError('not-found', 'Протокол не найден на ПК', { environmentId })
+        return env
+    }
+
+    /** Линия с драйвером; без драйвера — protocol-unsupported. */
+    private requireEnv(s: OpenState, environmentId: string): EnvironmentRuntime {
+        const env = this.requireEnvironment(s, environmentId)
+        const rt = s.envs.get(environmentId)
+        if (!rt) {
+            throw new AppError('protocol-unsupported', `${PROTOCOL_INFO[env.kind].label} пока не поддерживается`, {
+                kind: env.kind,
+            })
+        }
+        return rt
+    }
+
+    private findEnvRuntime(s: OpenState, deviceId: string): EnvironmentRuntime | null {
+        const envId = s.lines.get(deviceId)
+        return envId ? s.envs.get(envId) ?? null : null
+    }
+
+    private findDeviceRuntime(s: OpenState, deviceId: string): DeviceRuntime | null {
+        return this.findEnvRuntime(s, deviceId)?.getDevice(deviceId) ?? null
+    }
+
+    /** Линия устройства; устройство без пути к ПК — device-detached. */
+    private requireDeviceLine(s: OpenState, deviceId: string): EnvironmentRuntime {
+        if (!s.project.devices.some((d) => d.id === deviceId)) {
+            throw new AppError('device-not-found', 'Устройство не найдено', { deviceId })
+        }
+        const envId = s.lines.get(deviceId)
+        if (!envId) throw new AppError('device-detached', 'Устройство не подключено к ПК', { deviceId })
+        return this.requireEnv(s, envId)
+    }
+
+    /** Устройство готово к обмену: на линии, профиль есть и подходит, устройство включено, связь включена. */
     private requireActive(deviceId: string): DeviceRuntime {
         const s = this.require()
-        const dev = s.env.requireDevice(deviceId)
+        const rt = this.requireDeviceLine(s, deviceId)
+        const dev = rt.requireDevice(deviceId)
         const key = dev.device.profileRef ?? ''
         switch (dev.profileState) {
             case 'none':
@@ -547,17 +782,18 @@ class ProjectRuntimeImpl {
         if (!dev.device.enabled) {
             throw new AppError('conflict', 'Устройство отключено в проекте', { deviceId, reason: 'disabled' })
         }
-        if (!s.env.enabled) throw notConnectedError()
+        if (!rt.enabled) throw notConnectedError()
         return dev
     }
 
     /** Записан параметр с ролью address — адрес в проекте меняется, прочитанные значения сохраняются. */
     private async applyAddressChange(deviceId: string, role: ConnectionRole, value: number): Promise<boolean> {
         const s = this.state
-        const dev = s?.env.getDevice(deviceId)
-        if (!s || !dev) return false
+        const rt = s ? this.findEnvRuntime(s, deviceId) : null
+        const dev = rt?.getDevice(deviceId)
+        if (!rt || !dev) return false
 
-        const next: DeviceAddress | null = applyAddressRole(getPrimaryEnvironment(s.project), dev.device.address, role, value)
+        const next: DeviceAddress | null = applyAddressRole(rt.env, dev.device.address, role, value)
         if (!next) return false
         if (JSON.stringify(next) === JSON.stringify(dev.device.address)) return true
 
@@ -572,24 +808,16 @@ class ProjectRuntimeImpl {
         }
     }
 
-    private setPendingLinkPatch(s: OpenState, patch: LinkPatch | null): void {
-        if (JSON.stringify(s.pendingLinkPatch) === JSON.stringify(patch)) return
-        s.pendingLinkPatch = patch
-        this.emit({ type: 'pendingLinkPatch', patch })
+    private setPendingLinkPatch(s: OpenState, pending: PendingLinkPatch | null): void {
+        if (JSON.stringify(s.pendingLinkPatch) === JSON.stringify(pending)) return
+        s.pendingLinkPatch = pending
+        this.emit({ type: 'pendingLinkPatch', pending })
     }
 
-    /** Только проверка. В карту профилей профиль кладёт syncProfiles — и рассылает событие браузеру. */
+    /** Только наличие в каталоге. Поддержку протокола линии проверяют вызывающие и схема. */
     private async loadProfileFor(key: string): Promise<Profile> {
-        const s = this.require()
         const profile = await profileRegistry.getOrLoad(key)
         if (!profile) throw new AppError('profile-not-found', `Профиль ${key} не найден`, { key })
-        const env = getPrimaryEnvironment(s.project)
-        if (!profileSupportsEnvironment(profile, env)) {
-            throw new AppError('protocol-unsupported', `Профиль ${key} не поддерживает ${PROTOCOL_INFO[env.kind].label}`, {
-                key,
-                kind: env.kind,
-            })
-        }
         return profile
     }
 
@@ -602,7 +830,7 @@ class ProjectRuntimeImpl {
         return this.commit({ ...s.project, devices })
     }
 
-    /** Проверка схемой → профили → окружение → устройства → событие. */
+    /** Проверка схемой → профили → линии → событие. */
     private async commit(next: unknown): Promise<Project> {
         const s = this.require()
         const parsed = ProjectSchema.safeParse(next)
@@ -616,11 +844,74 @@ class ProjectRuntimeImpl {
         s.dirty = true
 
         await this.syncProfiles(s, project)
-        await s.env.applyEnvironment(getPrimaryEnvironment(project))
-        await s.env.applyDevices(prev.devices, project.devices)
+        await this.syncRuntimes(s, prev, project)
 
         this.emit({ type: 'project', project, fileName: s.fileName, dirty: true })
         return project
+    }
+
+    /** Линии: удалённые закрываются, новые создаются, у остальных обновляются настройки и состав устройств. */
+    private async syncRuntimes(s: OpenState, prev: Project, next: Project): Promise<void> {
+        const prevLines = s.lines
+        const nextLines = getDeviceLines(next)
+        s.lines = nextLines
+        const nextEnvIds = new Set(next.environments.map((e) => e.id))
+
+        for (const [id, rt] of s.envs) {
+            if (nextEnvIds.has(id)) continue
+            s.envs.delete(id)
+            await rt.disconnect().catch((e) => log.warn(`Ошибка отключения: ${(e as Error).message}`))
+            await rt.dispose().catch((e) => log.warn(`Ошибка освобождения ресурсов: ${(e as Error).message}`))
+        }
+        for (const id of s.unavailable.keys()) if (!nextEnvIds.has(id)) s.unavailable.delete(id)
+
+        for (const env of next.environments) {
+            const rt = s.envs.get(env.id)
+            if (!rt) {
+                if (!s.unavailable.has(env.id)) {
+                    const created = this.createEnvRuntime(s, env)
+                    this.emit({ type: 'connection', environmentId: env.id, connection: this.getConnection(s, env) })
+                    if (created) for (const d of getAttachedDevices(next, nextLines, env.id)) this.emitDevice(s, d.id)
+                }
+                continue
+            }
+            await rt.applyEnvironment(env)
+            await rt.applyDevices(getAttachedDevices(prev, prevLines, env.id), getAttachedDevices(next, nextLines, env.id))
+        }
+
+        // Отключённые от ПК: состояние «вне линии», прочитанные значения неактуальны
+        for (const d of next.devices) {
+            if (nextLines.has(d.id)) continue
+            if (prevLines.has(d.id)) this.emit({ type: 'values', deviceId: d.id, values: {}, errors: {}, reset: true })
+            this.emitDevice(s, d.id)
+        }
+    }
+
+    private createEnvRuntime(s: OpenState, env: ProjectEnvironment): EnvironmentRuntime | null {
+        try {
+            const rt = new EnvironmentRuntime(
+                env,
+                getAttachedDevices(s.project, s.lines, env.id),
+                {
+                    emit: (event) => this.emit(event),
+                    onConfigValueChanged: () => this.markDirty(),
+                },
+                (key) => (key ? s.profiles.get(key) ?? null : null)
+            )
+            s.envs.set(env.id, rt)
+            return rt
+        } catch (e) {
+            // Протокол без драйвера: линия рисуется, но не опрашивается
+            if (!isAppError(e) || e.code !== 'protocol-unsupported') throw e
+            s.unavailable.set(env.id, e.message)
+            return null
+        }
+    }
+
+    private async connectAll(s: OpenState): Promise<void> {
+        for (const rt of s.envs.values()) {
+            await rt.connect().catch((e) => log.warn(`Линия ${describeLink(rt.env.link)} не подключена: ${(e as Error).message}`))
+        }
     }
 
     private async syncProfiles(s: OpenState, project: Project): Promise<void> {
@@ -642,12 +933,21 @@ class ProjectRuntimeImpl {
         }
     }
 
-    private findDeviceByAddress(address: DeviceAddress): string | null {
+    /** Последнее устройство цепочки линии (или сам порт ПК, если линия пуста). */
+    private findLineTail(s: OpenState, environmentId: string): string {
+        const onLine = s.project.devices.filter((d) => s.lines.get(d.id) === environmentId)
+        return onLine.at(-1)?.id ?? environmentId
+    }
+
+    private findDeviceByAddress(environmentId: string, address: DeviceAddress): string | null {
         const s = this.state
-        if (!s) return null
-        const env = getPrimaryEnvironment(s.project)
+        const env = s?.project.environments.find((e) => e.id === environmentId)
+        if (!s || !env) return null
         const key = getDeviceAddressKey(address, env)
-        return s.project.devices.find((d) => getDeviceAddressKey(d.address, env) === key)?.id ?? null
+        return (
+            getAttachedDevices(s.project, s.lines, environmentId).find((d) => getDeviceAddressKey(d.address, env) === key)
+                ?.id ?? null
+        )
     }
 
     private markDirty(): void {
@@ -657,19 +957,65 @@ class ProjectRuntimeImpl {
         this.emit({ type: 'project', project: s.project, fileName: s.fileName, dirty: true })
     }
 
+    private getConnection(s: OpenState, env: ProjectEnvironment): ConnectionInfo {
+        const rt = s.envs.get(env.id)
+        if (rt) return rt.getConnection()
+        return {
+            state: 'error',
+            error: s.unavailable.get(env.id) ?? null,
+            description: describeLink(env.link),
+            endpoints: [],
+            enabled: false,
+            scanning: false,
+            available: false,
+        }
+    }
+
+    /** Состояние устройства вне линии: опроса нет, известен только профиль. */
+    private getDetachedState(s: OpenState, d: ProjectDevice): DeviceLiveState {
+        const profile = d.profileRef ? s.profiles.get(d.profileRef) ?? null : null
+        return {
+            link: 'unknown',
+            run: 'unknown',
+            hasStatus: profile?.status !== undefined,
+            profileState: d.profileRef === null ? 'none' : profile ? 'ok' : 'missing',
+            lastError: null,
+            lastSeenAt: d.lastSeenAt ?? null,
+        }
+    }
+
+    private emitDevice(s: OpenState, deviceId: string): void {
+        const dev = this.findDeviceRuntime(s, deviceId)
+        const d = s.project.devices.find((x) => x.id === deviceId)
+        if (!d) return
+        this.emit({ type: 'device', deviceId, state: dev ? dev.getState() : this.getDetachedState(s, d) })
+    }
+
     private snapshot(): RuntimeSnapshot {
         const s = this.require()
+        const connections: Record<string, ConnectionInfo> = {}
+        for (const env of s.project.environments) connections[env.id] = this.getConnection(s, env)
+
+        const devices: Record<string, DeviceLiveState> = {}
+        const values: Record<string, Record<string, LiveValue>> = {}
+        let watch: WatchTarget | null = null
+        for (const rt of s.envs.values()) {
+            Object.assign(devices, rt.getDeviceStates())
+            Object.assign(values, rt.getValues())
+            watch ??= rt.watch
+        }
+        for (const d of s.project.devices) devices[d.id] ??= this.getDetachedState(s, d)
+
         return {
             project: s.project,
             fileName: s.fileName,
             dirty: s.dirty,
             profiles: Object.fromEntries(s.profiles),
             missingProfiles: [...s.missing],
-            connection: s.env.getConnection(),
-            devices: s.env.getDeviceStates(),
-            values: s.env.getValues(),
-            watch: s.env.watch,
-            scanning: s.env.scanning,
+            connections,
+            devices,
+            values,
+            watch,
             pendingLinkPatch: s.pendingLinkPatch,
         }
     }
@@ -683,9 +1029,9 @@ class ProjectRuntimeImpl {
         this.idleTimer = setTimeout(() => {
             this.idleTimer = null
             void this.exclusive(async () => {
-                const env = this.state?.env
-                if (this.subscribers > 0 || !env?.enabled) return
-                await env.disconnect()
+                const envs = Array.from(this.state?.envs.values() ?? [])
+                if (this.subscribers > 0 || !envs.some((rt) => rt.enabled)) return
+                for (const rt of envs) await rt.disconnect()
                 this.idleDisconnected = true
                 log.info('Нет открытых вкладок — оборудование отключено')
             })

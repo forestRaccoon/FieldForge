@@ -94,3 +94,25 @@
 ::-webkit-scrollbar-thumb:hover {
     @apply bg-muted-foreground/30;
 }
+/* Схема проекта (React Flow) */
+.ff-canvas .react-flow__node {
+    cursor: pointer;
+}
+
+.ff-canvas-move .react-flow__node {
+    cursor: move;
+}
+
+/* Узел, который при перемещении наложился на другой: место будет отклонено */
+.ff-canvas .react-flow__node.ff-blocked > div {
+    outline: 2px solid rgb(239 68 68 / 0.8);
+    outline-offset: 2px;
+}
+
+.ff-canvas .react-flow__edge-path {
+    transition: stroke-width 120ms;
+}
+
+.ff-canvas .react-flow__handle.connectingto {
+    box-shadow: 0 0 0 4px rgb(255 255 255 / 0.25);
+}

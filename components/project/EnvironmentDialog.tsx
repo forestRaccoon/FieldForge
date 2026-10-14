@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, AlertTriangle, Loader2, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
-import { PROTOCOL_INFO } from '@core/models'
+import { PROTOCOL_INFO, describeLink, getLinkResource, type EnvironmentKind } from '@core/models'
 import { runtimeApi } from '@lib/api'
 import { useEnvironment, useProjectStore } from '@lib/stores'
 import { useErrorToast, useSystemResources } from '@lib/hooks'
@@ -17,7 +17,9 @@ import { SettingsFields } from '@components/setup/SettingsFields'
 import {
     PROTOCOL_SETTINGS,
     SCAN_SETTINGS,
+    autoFillLink,
     buildEnvironmentInput,
+    createDraft,
     draftFromEnvironment,
     getDefaults,
     getErrorTab,
@@ -34,16 +36,25 @@ const TAB_LABEL: Record<Tab, TranslationKey> = {
     scan: 'setup.tab.scan',
 }
 
+/** environmentId — настройка протокола ПК; kind — новый протокол (настройки задаются при добавлении). */
+export type EnvironmentTarget = { environmentId: string } | { kind: EnvironmentKind }
+
 interface EnvironmentDialogProps {
-    open: boolean
-    onOpenChange: (open: boolean) => void
+    target: EnvironmentTarget | null
+    onClose: () => void
 }
 
-export function EnvironmentDialog({ open, onOpenChange }: EnvironmentDialogProps) {
+export function EnvironmentDialog({ target, onClose }: EnvironmentDialogProps) {
     const { t } = useTranslation()
     const showError = useErrorToast()
-    const env = useEnvironment()
-    const connected = useProjectStore((s) => s.connection?.enabled ?? false)
+    const open = target !== null
+    const onOpenChange = (v: boolean) => !v && onClose()
+    const environmentId = target && 'environmentId' in target ? target.environmentId : null
+    const newKind = target && 'kind' in target ? target.kind : null
+    const env = useEnvironment(environmentId)
+    const connected = useProjectStore((s) => (environmentId ? s.connections[environmentId]?.enabled ?? false : false))
+    const environments = useProjectStore((s) => s.project?.environments)
+    const others = useMemo(() => (environments ?? []).filter((e) => e.id !== environmentId), [environments, environmentId])
     const resources = useSystemResources(open)
 
     const [draft, setDraft] = useState<EnvironmentDraft | null>(null)
@@ -56,19 +67,40 @@ export function EnvironmentDialog({ open, onOpenChange }: EnvironmentDialogProps
     // Значения берутся из проекта в момент открытия и не сбрасываются, пока диалог открыт
     const wasOpen = useRef(false)
     useEffect(() => {
-        if (open && !wasOpen.current && env) {
-            const d = draftFromEnvironment(env)
+        if (open && !wasOpen.current && (env || newKind)) {
+            const d = env ? draftFromEnvironment(env) : createDraft(newKind!)
             setDraft(d)
-            initialInput.current = JSON.stringify(buildEnvironmentInput(d))
+            initialInput.current = env ? JSON.stringify(buildEnvironmentInput(d)) : ''
             initialLink.current = JSON.stringify(d.link)
             setTab('link')
             setSubmitted(false)
         }
         wasOpen.current = open
-    }, [open, env])
+    }, [open, env, newKind])
 
-    const errors = useMemo(() => (draft ? validateDraft(draft, t) : {}), [draft, t])
-    if (!draft || !env) return null
+    // Новый протокол: первый свободный порт или интерфейс подставляется сам
+    useEffect(() => {
+        if (!newKind) return
+        const busy = new Set(others.map((e) => getLinkResource(e.link)))
+        const ports = resources.ports.filter((p) => !busy.has(`serial:${p.path}`))
+        setDraft((d) => (d ? autoFillLink(d, ports, resources.interfaces) : d))
+    }, [newKind, resources.ports, resources.interfaces, others])
+
+    const errors = useMemo(() => {
+        if (!draft) return {}
+        const out = validateDraft(draft, t)
+        // COM-порт и CAN-адаптер открываются одним протоколом — второму нужен свой переходник
+        const resource = getLinkResource(draft.link)
+        const owner = resource ? others.find((e) => getLinkResource(e.link) === resource) : undefined
+        if (owner) {
+            out['link.port'] = t('canvas.port.busy', {
+                link: describeLink(owner.link),
+                protocol: PROTOCOL_INFO[owner.kind].label,
+            })
+        }
+        return out
+    }, [draft, t, others])
+    if (!draft || (!env && !newKind)) return null
 
     const shown = submitted ? errors : {}
     const unplaced = submitted ? getUnplacedErrors(errors, draft.kind) : []
@@ -86,9 +118,15 @@ export function EnvironmentDialog({ open, onOpenChange }: EnvironmentDialogProps
         }
         setBusy(true)
         try {
-            const { project } = await runtimeApi.updateEnvironment(buildEnvironmentInput(draft))
-            useProjectStore.getState().applyProject(project)
-            toast.success(t('setup.env.saved'), { description: t('setup.env.note') })
+            if (environmentId) {
+                const { project } = await runtimeApi.updateEnvironment(environmentId, buildEnvironmentInput(draft))
+                useProjectStore.getState().applyProject(project)
+                toast.success(t('setup.env.saved'), { description: t('setup.env.note') })
+            } else {
+                const { project } = await runtimeApi.addEnvironment(buildEnvironmentInput(draft))
+                useProjectStore.getState().applyProject(project)
+                toast.success(t('canvas.protocolAdded', { protocol: PROTOCOL_INFO[draft.kind].label }))
+            }
             onOpenChange(false)
         } catch (e) {
             showError(e)
@@ -106,7 +144,7 @@ export function EnvironmentDialog({ open, onOpenChange }: EnvironmentDialogProps
         <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
             <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden sm:max-w-xl">
                 <DialogHeader>
-                    <DialogTitle>{t('setup.env.title')}</DialogTitle>
+                    <DialogTitle>{environmentId ? t('setup.env.title') : t('canvas.addProtocol')}</DialogTitle>
                     <DialogDescription>{PROTOCOL_INFO[draft.kind].label}</DialogDescription>
                 </DialogHeader>
 
@@ -186,7 +224,7 @@ export function EnvironmentDialog({ open, onOpenChange }: EnvironmentDialogProps
                     </Button>
                     <Button type="submit" form="environment-form" disabled={busy || !changed} className={cn(busy && 'gap-2')}>
                         {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                        {t('common.apply')}
+                        {environmentId ? t('common.apply') : t('canvas.add')}
                     </Button>
                 </DialogFooter>
             </DialogContent>

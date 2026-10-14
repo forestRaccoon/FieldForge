@@ -22,6 +22,7 @@ export const errorsEn: Translations<typeof errorsRu> = {
     'error.code.project-mismatch': 'Another project is open in the application',
     'error.code.not-connected': 'Equipment is disconnected',
     'error.code.device-not-identified': 'No profile assigned to the device',
+    'error.code.device-detached': 'The device is not wired to the PC',
     'error.code.scan-in-progress': 'A scan is already running',
     'error.code.write-requires-stop': 'This parameter can only be changed while the drive is stopped',
     'error.code.write-requires-stop.unknown': 'Drive state is unknown, and this parameter can only be changed while stopped',

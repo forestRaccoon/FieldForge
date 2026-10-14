@@ -74,7 +74,7 @@ export async function listProjectSummaries(): Promise<ProjectSummary[]> {
         try {
             const json: unknown = JSON.parse(await fs.readFile(path.join(getProjectsDir(), file), 'utf-8'))
             summary.formatVersion = readStringField(json, 'formatVersion')
-            summary.supported = summary.formatVersion === PROJECT_FORMAT_VERSION
+            summary.supported = summary.formatVersion === PROJECT_FORMAT_VERSION || summary.formatVersion === '2.0'
             if (!summary.supported) {
                 summary.problem = `Формат ${summary.formatVersion ?? '(не указан)'} не поддерживается`
             }

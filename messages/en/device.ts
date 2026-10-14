@@ -11,6 +11,7 @@ export const deviceEn: Translations<typeof deviceRu> = {
     'device.state.running': 'Running',
     'device.state.stopped': 'Stopped',
     'device.state.disabled': 'Disabled in project',
+    'device.state.detached': 'Not connected to the PC — not polled',
     'device.state.noProfile': 'No profile assigned',
     'device.state.profileMissing': 'Profile is missing from the catalog',
     'device.state.profileUnsupported': 'Profile does not support the connection protocol',

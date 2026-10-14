@@ -8,6 +8,7 @@ export const deviceRu = {
     'device.state.running': 'Работает',
     'device.state.stopped': 'Остановлен',
     'device.state.disabled': 'Отключено в проекте',
+    'device.state.detached': 'Не подключено к ПК — не опрашивается',
     'device.state.noProfile': 'Профиль не назначен',
     'device.state.profileMissing': 'Профиль отсутствует в каталоге',
     'device.state.profileUnsupported': 'Профиль не поддерживает протокол подключения',

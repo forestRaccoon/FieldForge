@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { PROTOCOL_INFO, type Localized, type Protocol } from '@core/models'
 import { localize } from '@core/values'
 import { catalogApi, runtimeApi, type CatalogEntry } from '@lib/api'
-import { confirmAction, useDevice, useEnvironment, useProjectStore } from '@lib/stores'
+import { confirmAction, useDevice, useDeviceProtocol, useProjectStore } from '@lib/stores'
 import { useErrorToast } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
@@ -37,7 +37,8 @@ export function AssignProfileDialog({ open, onOpenChange, deviceId, candidates }
     const { t, locale } = useTranslation()
     const showError = useErrorToast()
     const device = useDevice(deviceId)
-    const env = useEnvironment()
+    // Профиль должен поддерживать протокол, по которому устройство подключено
+    const kind = useDeviceProtocol(deviceId)
 
     const [entries, setEntries] = useState<CatalogEntry[]>([])
     const [loading, setLoading] = useState(false)
@@ -63,7 +64,7 @@ export function AssignProfileDialog({ open, onOpenChange, deviceId, candidates }
     }, [open, candidates, device?.profileRef, showError])
 
     const options = useMemo<Option[]>(() => {
-        if (!env) return []
+        if (!kind) return []
         return entries.flatMap((e) =>
             e.versions.map((v) => ({
                 key: v.key,
@@ -73,10 +74,10 @@ export function AssignProfileDialog({ open, onOpenChange, deviceId, candidates }
                 type: e.type,
                 version: v.version,
                 protocols: v.protocols,
-                supported: v.protocols.includes(env.kind),
+                supported: v.protocols.includes(kind),
             }))
         )
-    }, [entries, env])
+    }, [entries, kind])
 
     const candidateSet = useMemo(() => new Set(candidates ?? []), [candidates])
 
@@ -93,8 +94,8 @@ export function AssignProfileDialog({ open, onOpenChange, deviceId, candidates }
         }
     }, [options, query, showUnsupported, candidateSet, device?.profileRef])
 
-    if (!device || !env) return null
-    const protocol = PROTOCOL_INFO[env.kind].label
+    if (!device || !kind) return null
+    const protocol = PROTOCOL_INFO[kind].label
     const current = device.profileRef
 
     async function assign(key: string | null) {

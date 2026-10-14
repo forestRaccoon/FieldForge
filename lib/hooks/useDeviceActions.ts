@@ -172,11 +172,12 @@ export function useDeviceActions(deviceId: string | null) {
     // ОПОЗНАНИЕ
     // ===========================================================================
 
-    const identify = useCallback(async (): Promise<IdentifyResponse | null> => {
-        if (!deviceId) return null
+    /** id — другое устройство (опознание из меню схемы). */
+    const identify = useCallback(async (id: string | null = deviceId): Promise<IdentifyResponse | null> => {
+        if (!id) return null
         setIdentifying(true)
         try {
-            const response = await runtimeApi.identify(deviceId)
+            const response = await runtimeApi.identify(id)
             const { identification, assigned } = response
 
             if (assigned) {

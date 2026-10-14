@@ -34,25 +34,32 @@ export function useProjectCommands() {
         }
     }, [showError, t])
 
-    const toggleConnection = useCallback(async () => {
-        const enabled = useProjectStore.getState().connection?.enabled ?? false
-        setSwitching(true)
-        try {
-            const { connection } = enabled ? await runtimeApi.disconnect() : await runtimeApi.connect()
-            useProjectStore.getState().applyEvent({ type: 'connection', connection })
-            if (enabled) {
-                toast.info(t('connection.disconnected'))
-            } else if (connection.state === 'error') {
-                toast.error(t('connection.connectFailed'), connection.error ? { description: connection.error } : undefined)
-            } else {
-                toast.success(t('connection.connected'))
+    /** Связь одной линии (порта ПК). */
+    const toggleConnection = useCallback(
+        async (environmentId: string) => {
+            const enabled = useProjectStore.getState().connections[environmentId]?.enabled ?? false
+            setSwitching(true)
+            try {
+                const { connections } = enabled
+                    ? await runtimeApi.disconnect(environmentId)
+                    : await runtimeApi.connect(environmentId)
+                const connection = connections[environmentId]
+                if (connection) useProjectStore.getState().applyEvent({ type: 'connection', environmentId, connection })
+                if (enabled) {
+                    toast.info(t('connection.disconnected'))
+                } else if (connection?.state === 'error') {
+                    toast.error(t('connection.connectFailed'), connection.error ? { description: connection.error } : undefined)
+                } else {
+                    toast.success(t('connection.connected'))
+                }
+            } catch (e) {
+                showError(e)
+            } finally {
+                setSwitching(false)
             }
-        } catch (e) {
-            showError(e)
-        } finally {
-            setSwitching(false)
-        }
-    }, [showError, t])
+        },
+        [showError, t]
+    )
 
     const rename = useCallback(
         async (name: string) => {
@@ -105,7 +112,7 @@ export function useProjectCommands() {
     const discardLinkPatch = useCallback(async () => {
         try {
             await runtimeApi.discardLinkPatch()
-            useProjectStore.getState().applyEvent({ type: 'pendingLinkPatch', patch: null })
+            useProjectStore.getState().applyEvent({ type: 'pendingLinkPatch', pending: null })
         } catch (e) {
             showError(e)
         }

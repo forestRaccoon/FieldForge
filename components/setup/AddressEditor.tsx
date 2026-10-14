@@ -35,7 +35,7 @@ export function AddressEditor({ device, env, devices, disabled, onSave }: Addres
 
     // Адрес сменился снаружи (например, записан новый slaveId) — показываем новый
     useEffect(() => {
-        setValues(addressToValues(ADDRESS_FIELDS[env.kind], JSON.parse(addressJson) as DeviceAddress))
+        setValues(addressToValues(ADDRESS_FIELDS[env.kind], JSON.parse(addressJson) as DeviceAddress | null))
     }, [addressJson, env.kind])
 
     const { address, errors } = useMemo(() => valuesToAddress(fields, values, t), [fields, values, t])
@@ -43,7 +43,7 @@ export function AddressEditor({ device, env, devices, disabled, onSave }: Addres
     const parsed = useMemo(() => {
         if (Object.keys(errors).length > 0) return null
         // Поля, которых нет в форме (например, route у BACnet/IP), сохраняются
-        const merged = { ...(JSON.parse(addressJson) as Record<string, unknown>) }
+        const merged = { ...(JSON.parse(addressJson) as Record<string, unknown> | null) }
         for (const f of fields) delete merged[f.name]
         Object.assign(merged, address)
         return parseDeviceAddress(env.kind, merged)
@@ -55,11 +55,13 @@ export function AddressEditor({ device, env, devices, disabled, onSave }: Addres
         if (!parsed || !changed) return null
         const keys = new Set(getDeviceAddressKeys(parsed, env))
         return (
-            devices.find((d) => d.id !== device.id && getDeviceAddressKeys(d.address, env).some((k) => keys.has(k))) ?? null
+            devices.find(
+                (d) => d.id !== device.id && d.address !== null && getDeviceAddressKeys(d.address, env).some((k) => keys.has(k))
+            ) ?? null
         )
     }, [parsed, changed, devices, device.id, env])
 
-    const dirty = JSON.stringify(values) !== JSON.stringify(addressToValues(fields, JSON.parse(addressJson) as DeviceAddress))
+    const dirty = JSON.stringify(values) !== JSON.stringify(addressToValues(fields, JSON.parse(addressJson) as DeviceAddress | null))
 
     async function save() {
         if (!parsed || !changed || owner) return
@@ -115,7 +117,7 @@ export function AddressEditor({ device, env, devices, disabled, onSave }: Addres
                             size="sm"
                             variant="ghost"
                             disabled={busy}
-                            onClick={() => setValues(addressToValues(fields, JSON.parse(addressJson) as DeviceAddress))}
+                            onClick={() => setValues(addressToValues(fields, JSON.parse(addressJson) as DeviceAddress | null))}
                         >
                             <RotateCcw className="h-3.5 w-3.5" />
                             {t('common.reset')}

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { IsoDateSchema } from './common.schema'
-import { ProjectSchema, getUsedProfileKeys, PROJECT_FORMAT_VERSION, type Project } from './project.schema'
+import { ProjectSchema, getUsedProfileKeys, upgradeProjectDocument, PROJECT_FORMAT_VERSION, type Project } from './project.schema'
 import { ProfileSchema, getProfileKey, PROFILE_SCHEMA_VERSION, type Profile } from './profile.schema'
 import { formatZodIssues, readStringField, type SchemaIssue } from './issues'
 
@@ -63,7 +63,8 @@ export function parsePackageDocument(input: unknown): PackageParseResult {
             message: `Формат пакета ${packageVersion ?? '(не указан)'} не поддерживается, ожидается ${PACKAGE_VERSION}`,
         })
     }
-    const record = input as Record<string, unknown>
+    const record = { ...(input as Record<string, unknown>) }
+    record.project = upgradeProjectDocument(record.project)
     const projectVersion = readStringField(record.project, 'formatVersion')
     if (projectVersion !== PROJECT_FORMAT_VERSION) {
         versionIssues.push({
@@ -86,7 +87,7 @@ export function parsePackageDocument(input: unknown): PackageParseResult {
         return { ok: false, reason: 'unsupported-version', issues: versionIssues }
     }
 
-    const result = ProjectPackageSchema.safeParse(input)
+    const result = ProjectPackageSchema.safeParse(record)
     if (!result.success) {
         return { ok: false, reason: 'schema', issues: formatZodIssues(result.error) }
     }

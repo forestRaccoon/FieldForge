@@ -208,6 +208,34 @@ export const BacnetMstpEnvironmentSchema = z
     .strict()
 
 // =============================================================================
+// ETHERNET/IP
+// =============================================================================
+
+export const EthernetIpEnvironmentSchema = z
+    .object({
+        ...EnvironmentBase,
+        kind: z.literal('ethernet-ip'),
+        link: IpLinkSchema,
+        protocol: z
+            .object({
+                ...baseProtocol(1000, 1),
+                connectTimeout: z.number().int().min(100).max(60_000).default(3000),
+                /** Порт explicit messaging устройств по умолчанию. */
+                port: PortSchema.default(44818),
+            })
+            .strict()
+            .default({}),
+        scan: z
+            .object({
+                /** Ожидание ответов ListIdentity, мс. */
+                timeout: z.number().int().min(100).max(30_000).default(2000),
+            })
+            .strict()
+            .default({}),
+    })
+    .strict()
+
+// =============================================================================
 // ОКРУЖЕНИЕ
 // =============================================================================
 
@@ -217,6 +245,7 @@ export const EnvironmentSchema = z.discriminatedUnion('kind', [
     CanopenEnvironmentSchema,
     BacnetIpEnvironmentSchema,
     BacnetMstpEnvironmentSchema,
+    EthernetIpEnvironmentSchema,
 ])
 
 export type ProjectEnvironment = z.infer<typeof EnvironmentSchema>
@@ -226,4 +255,5 @@ export type ModbusTcpEnvironment = z.infer<typeof ModbusTcpEnvironmentSchema>
 export type CanopenEnvironment = z.infer<typeof CanopenEnvironmentSchema>
 export type BacnetIpEnvironment = z.infer<typeof BacnetIpEnvironmentSchema>
 export type BacnetMstpEnvironment = z.infer<typeof BacnetMstpEnvironmentSchema>
+export type EthernetIpEnvironment = z.infer<typeof EthernetIpEnvironmentSchema>
 export type EnvironmentByKind<K extends EnvironmentKind> = Extract<ProjectEnvironment, { kind: K }>

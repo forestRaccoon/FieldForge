@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatDeviceAddress, isWritable, type ParameterValue, type ProfileParameter, type ProjectDevice } from '@core/models'
-import { useDevice, useDeviceProfile, useEnvironment, useProjectStore } from '@lib/stores'
+import { getLines, useDevice, useDeviceProfile, useProjectStore } from '@lib/stores'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
@@ -36,8 +36,8 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
     const { t } = useTranslation()
     const device = useDevice(deviceId)
     const profile = useDeviceProfile(deviceId)
-    const env = useEnvironment()
-    const devices = useProjectStore((s) => s.project?.devices ?? NO_DEVICES)
+    const project = useProjectStore((s) => s.project)
+    const devices = project?.devices ?? NO_DEVICES
 
     const [sourceId, setSourceId] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
@@ -70,7 +70,11 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
         return map
     }, [sources, parameters])
 
-    if (!device || !env) return null
+    if (!device || !project) return null
+    const addressOf = (d: ProjectDevice) => {
+        const env = project.environments.find((e) => e.id === getLines(project).get(d.id))
+        return env && d.address ? formatDeviceAddress(d.address, env) : ''
+    }
 
     async function apply() {
         const source = sources.find((s) => s.id === sourceId)
@@ -141,7 +145,7 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
                                                 <span className="flex items-center gap-2">
                                                     <span className="truncate">{s.name}</span>
                                                     <span className="font-mono text-xs text-muted-foreground">
-                                                        {formatDeviceAddress(s.address, env)}
+                                                        {addressOf(s)}
                                                     </span>
                                                     <span
                                                         className={cn(

@@ -159,11 +159,19 @@ const BacnetDefaultsSchema = z
     })
     .strict()
 
+const EthernetIpDefaultsSchema = z
+    .object({
+        /** Порт explicit messaging устройства. */
+        port: PortSchema.default(44818),
+    })
+    .strict()
+
 const DefaultsSchema = z
     .object({
         modbus: ModbusDefaultsSchema.optional(),
         canopen: CanopenDefaultsSchema.optional(),
         bacnet: BacnetDefaultsSchema.optional(),
+        'ethernet-ip': EthernetIpDefaultsSchema.optional(),
     })
     .strict()
 export type ProfileDefaults = z.infer<typeof DefaultsSchema>
@@ -337,11 +345,21 @@ const BacnetIdentificationSchema = z
         message: 'Укажите deviceObject и/или fingerprint',
     })
 
+/** Identity object CIP (класс 0x01): vendor ID, device type, product code. */
+const EthernetIpIdentificationSchema = z
+    .object({
+        vendorId: z.number().int().min(0).max(0xffff),
+        deviceType: z.number().int().min(0).max(0xffff).optional(),
+        productCode: z.number().int().min(0).max(0xffff).optional(),
+    })
+    .strict()
+
 const IdentificationSchema = z
     .object({
         modbus: ModbusIdentificationSchema.optional(),
         canopen: CanopenIdentificationSchema.optional(),
         bacnet: BacnetIdentificationSchema.optional(),
+        'ethernet-ip': EthernetIpIdentificationSchema.optional(),
     })
     .strict()
 export type ProfileIdentification = z.infer<typeof IdentificationSchema>
@@ -505,6 +523,10 @@ export type ProfileSection = z.infer<typeof SectionSchema>
 // ПРОФИЛЬ
 // =============================================================================
 
+/** Вид оборудования: по нему выбирается обозначение на схеме и раздел меню добавления. */
+export const DEVICE_CATEGORIES = ['vfd', 'valve'] as const
+export type DeviceCategory = (typeof DEVICE_CATEGORIES)[number]
+
 const ProfileObjectSchema = z
     .object({
         schemaVersion: z.literal(PROFILE_SCHEMA_VERSION),
@@ -516,6 +538,8 @@ const ProfileObjectSchema = z
         vendor: z.string().min(1),
         model: z.string().min(1),
         type: LocalizedSchema,
+        /** Профили без поля — ПЧ (так были описаны все профили до появления задвижек). */
+        category: z.enum(DEVICE_CATEGORIES).default('vfd'),
         description: LocalizedSchema.optional(),
         protocols: z.array(z.enum(PROTOCOLS)).min(1),
         defaults: DefaultsSchema,

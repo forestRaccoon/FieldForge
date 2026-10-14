@@ -5,7 +5,7 @@ import { Hash, Search, X } from 'lucide-react'
 import {
     PROTOCOL_INFO,
     SECTION_NAMES,
-    getEnvironmentFamily,
+    getProtocolFamily,
     hasFamilyAddress,
     isReadable,
     isWritable,
@@ -15,7 +15,15 @@ import {
     type SectionName,
 } from '@core/models'
 import { runtimeApi } from '@lib/api'
-import { useDevice, useDeviceProfile, useEnvironment, useProjectStore, useUIStore } from '@lib/stores'
+import {
+    useDevice,
+    useDeviceConnected,
+    useDeviceEnvironment,
+    useDeviceProfile,
+    useDeviceProtocol,
+    useProjectStore,
+    useUIStore,
+} from '@lib/stores'
 import { useDeviceActions, useNow } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation, type TranslationKey } from '@/messages'
@@ -52,9 +60,11 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     const { t, tp, locale } = useTranslation()
     const device = useDevice(deviceId)
     const profile = useDeviceProfile(deviceId)
-    const env = useEnvironment()
+    const env = useDeviceEnvironment(deviceId)
+    // Устройство вне линии показывает параметры своего протокола без обмена
+    const protocolKind = useDeviceProtocol(deviceId)
     const live = useProjectStore((s) => s.devices[deviceId])
-    const connected = useProjectStore((s) => s.connection?.enabled ?? false)
+    const connected = useDeviceConnected(deviceId)
     const activeSection = useProjectStore((s) => s.activeSection)
     const addressFormat = useUIStore((s) => s.addressFormat)
     const toggleAddressFormat = useUIStore((s) => s.toggleAddressFormat)
@@ -73,7 +83,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
         }
     }, [deviceId])
 
-    const family = env ? getEnvironmentFamily(env) : null
+    const family = protocolKind ? getProtocolFamily(protocolKind) : null
 
     // Параметры по разделам и группам; без адреса для текущего протокола — скрыты
     const data = useMemo(() => {
@@ -119,13 +129,19 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     // ПРОВЕРКИ
     // ===========================================================================
 
-    if (!device || !env || !context) return null
+    if (!device || !protocolKind || !context) return null
 
     const profileState =
         live?.profileState ??
-        (!device.profileRef ? 'none' : !profile ? 'missing' : profileSupportsEnvironment(profile, env) ? 'ok' : 'unsupported')
+        (!device.profileRef
+            ? 'none'
+            : !profile
+                ? 'missing'
+                : profileSupportsEnvironment(profile, { kind: protocolKind })
+                    ? 'ok'
+                    : 'unsupported')
     const blocked: BlockReason | null = !device.enabled ? 'disabled' : profileState === 'ok' ? null : profileState
-    const protocol = PROTOCOL_INFO[env.kind].label
+    const protocol = PROTOCOL_INFO[protocolKind].label
 
     if (blocked || !profile || !data) {
         return (
@@ -152,7 +168,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
         useProjectStore.getState().setActiveSection(section)
     }
 
-    const kind = getIndicator(device, live, connected)
+    const kind = getIndicator(device, live, connected, env !== null)
     const stateText = describeIndicator(kind, live, t, tp, now, locale)
     const section = data[activeSection]
     const collapsePrefix = `${device.profileRef}|`

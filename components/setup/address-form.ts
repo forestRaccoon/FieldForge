@@ -17,8 +17,8 @@ export function addressFieldLabel(name: string, t: Translate): string {
 }
 
 /** Адрес → строки полей формы. */
-export function addressToValues(fields: AddressFieldSpec[], address: DeviceAddress): Record<string, string> {
-    const a = address as unknown as Record<string, unknown>
+export function addressToValues(fields: AddressFieldSpec[], address: DeviceAddress | null): Record<string, string> {
+    const a = (address ?? {}) as unknown as Record<string, unknown>
     const out: Record<string, string> = {}
     for (const f of fields) {
         const v = a[f.name]

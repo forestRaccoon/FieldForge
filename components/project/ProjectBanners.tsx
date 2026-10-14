@@ -19,7 +19,7 @@ export function ProjectBanners({ onReopen }: ProjectBannersProps) {
     const streamState = useProjectStore((s) => s.streamState)
     const loadState = useProjectStore((s) => s.loadState)
     const missing = useProjectStore((s) => s.missingProfiles)
-    const patch = useProjectStore((s) => s.pendingLinkPatch)
+    const patch = useProjectStore((s) => s.pendingLinkPatch?.patch ?? null)
     const { applyLinkPatch, discardLinkPatch } = useProjectCommands()
 
     // Уведомление, когда связь с сервером вернулась после обрыва

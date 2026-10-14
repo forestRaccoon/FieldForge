@@ -2,10 +2,11 @@
 
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, Check, CircleDot, Download, Loader2, PencilLine, Save } from 'lucide-react'
-import { PROTOCOL_INFO } from '@core/models'
-import { countEdits, useEnvironment, useProjectStore } from '@lib/stores'
-import { useCtrlHotkey, useProjectCommands } from '@lib/hooks'
+import { ArrowLeft, Check, CircleDot, Download, Loader2, PencilLine, Power, Save } from 'lucide-react'
+import { PROTOCOL_COLORS, PROTOCOL_INFO } from '@core/models'
+import { runtimeApi } from '@lib/api'
+import { ask, countEdits, useProjectStore } from '@lib/stores'
+import { useCtrlHotkey, useErrorToast, useProjectCommands } from '@lib/hooks'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 
@@ -16,8 +17,33 @@ export function ProjectHeader() {
     const dirty = useProjectStore((s) => s.dirty)
     const editsCount = useProjectStore((s) => countEdits(s.edits))
     const ready = useProjectStore((s) => s.loadState === 'ready')
-    const env = useEnvironment()
+    const envs = useProjectStore((s) => s.project?.environments)
     const { save, saving, exportProject, rename } = useProjectCommands()
+    const showError = useErrorToast()
+    const [closing, setClosing] = useState(false)
+
+    /** Закрытие проекта на сервере отключает все линии; несохранённое — по выбору пользователя. */
+    async function closeProject() {
+        const s = useProjectStore.getState()
+        if (s.dirty || countEdits(s.edits) > 0) {
+            const choice = await ask({
+                title: t('project.close.unsavedTitle'),
+                description: t('project.close.unsavedText'),
+                confirmText: t('project.close.saveAndClose'),
+                secondaryText: t('project.close.discard'),
+            })
+            if (choice === 'cancel') return
+            if (choice === 'confirm' && !(await save())) return
+        }
+        setClosing(true)
+        try {
+            await runtimeApi.close()
+            router.push('/')
+        } catch (e) {
+            showError(e)
+            setClosing(false)
+        }
+    }
 
     // Ctrl+S: сохранить, если есть что сохранять (браузерное «Сохранить страницу» отключено всегда)
     useCtrlHotkey('KeyS', () => {
@@ -34,11 +60,15 @@ export function ProjectHeader() {
             <div className="min-w-0 flex-1">
                 <ProjectNameField name={name} onRename={rename} disabled={!ready} />
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
-                    {env && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
+                    {envs?.map((env) => (
+                        <span
+                            key={env.id}
+                            className="flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground"
+                        >
+                            <span className="h-2 w-2 rounded-full" style={{ background: PROTOCOL_COLORS[env.kind] }} />
                             {PROTOCOL_INFO[env.kind].label}
                         </span>
-                    )}
+                    ))}
                     {dirty ? (
                         <span className="flex items-center gap-1 text-status-warning">
                             <CircleDot className="h-3 w-3" />
@@ -66,6 +96,10 @@ export function ProjectHeader() {
             <Button onClick={() => void save()} disabled={!ready || !dirty || saving} title={t('project.saveHint')}>
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 {saving ? t('project.saving') : t('project.save')}
+            </Button>
+            <Button variant="outline" onClick={() => void closeProject()} disabled={!ready || closing} title={t('project.close.hint')}>
+                {closing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />}
+                {t('project.close')}
             </Button>
         </header>
     )
