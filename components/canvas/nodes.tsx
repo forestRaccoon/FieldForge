@@ -250,7 +250,6 @@ export const NoteNode = memo(function NoteNode({ id, selected }: NodeProps) {
     return (
         <div
             style={{ width: NOTE_WIDTH }}
-            onDoubleClick={() => setEditingNote(id)}
             className={cn(
                 'rounded-md border border-l-4 bg-card/90 px-3 py-2 text-sm text-card-foreground shadow-md shadow-black/30',
                 selected || editing ? 'border-status-warning/70' : 'border-status-warning/30'

@@ -21,17 +21,18 @@
       </feMerge>
     </filter>
 
-    <!-- Переливание: светлая полоса по диагонали проходит по знаку и тексту -->
+    <!-- Переливание: под бегущей полосой цвета инвертируются — «Field» голубой, «Forge» белый -->
     <linearGradient id="ffShine" gradientUnits="userSpaceOnUse" x1="-80" y1="0" x2="-40" y2="30">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0" />
-      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.75" />
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+      <stop offset="0%" stop-color="black" />
+      <stop offset="35%" stop-color="black" />
+      <stop offset="50%" stop-color="white" />
+      <stop offset="65%" stop-color="black" />
+      <stop offset="100%" stop-color="black" />
       <animate attributeName="x1" values="-80;220" dur="5s" repeatCount="indefinite" />
       <animate attributeName="x2" values="-40;260" dur="5s" repeatCount="indefinite" />
     </linearGradient>
     <mask id="ffShineMask">
-      <path d="M23 26C27 26 27 19 31 19H39.5M23 26H39.5M23 26C27 26 27 33 31 33H39.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" fill="none" />
-      <text x="51" y="31.6" font-weight="800" font-size="18.5" textLength="116" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">FieldForge</text>
+      <rect x="16" y="11" width="158" height="30" fill="url(#ffShine)" />
     </mask>
   </defs>
 
@@ -62,5 +63,10 @@
     <tspan fill="url(#ffField)">Field</tspan><tspan fill="url(#ffForge)">Forge</tspan>
   </text>
 
-  <rect x="16" y="11" width="158" height="30" fill="url(#ffShine)" mask="url(#ffShineMask)" />
+  <g mask="url(#ffShineMask)">
+    <path d="M23 26C27 26 27 19 31 19H39.5M23 26H39.5M23 26C27 26 27 33 31 33H39.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" fill="none" />
+    <text x="51" y="31.6" font-weight="800" font-size="18.5" textLength="116" lengthAdjust="spacingAndGlyphs">
+      <tspan fill="#22D3EE">Field</tspan><tspan fill="#FFFFFF">Forge</tspan>
+    </text>
+  </g>
 </svg>
