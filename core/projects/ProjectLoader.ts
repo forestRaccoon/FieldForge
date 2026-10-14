@@ -11,6 +11,7 @@ import {
 } from '@core/models'
 import { getProjectFilePath, getProjectsDir, sanitizeFileName, PROJECT_FILE_EXT } from '@core/config/paths'
 import { createLogger } from '@core/utils/logger'
+import { loadProjectCover, projectCoverUrl } from './ProjectCover'
 
 const log = createLogger('ProjectLoader')
 
@@ -25,6 +26,8 @@ export interface ProjectSummary {
     modifiedAt: string | null
     deviceCount: number
     environmentKind: string | null
+    /** Обложка проекта; null — показывается рисунок по умолчанию. */
+    imageUrl: string | null
     formatVersion: string | null
     /** false — формат не поддерживается, файл не откроется. */
     supported: boolean
@@ -66,6 +69,7 @@ export async function listProjectSummaries(): Promise<ProjectSummary[]> {
             modifiedAt: null,
             deviceCount: 0,
             environmentKind: null,
+            imageUrl: null,
             formatVersion: null,
             supported: false,
             problem: null,
@@ -81,7 +85,11 @@ export async function listProjectSummaries(): Promise<ProjectSummary[]> {
             if (isRecord(json)) {
                 const meta = json.meta
                 if (isRecord(meta)) {
-                    if (typeof meta.projectId === 'string') summary.projectId = meta.projectId
+                    if (typeof meta.projectId === 'string') {
+                        summary.projectId = meta.projectId
+                        const cover = await loadProjectCover(meta.projectId)
+                        if (cover) summary.imageUrl = projectCoverUrl(meta.projectId, cover)
+                    }
                     if (typeof meta.name === 'string') summary.name = meta.name
                     if (typeof meta.modifiedAt === 'string') summary.modifiedAt = meta.modifiedAt
                 }

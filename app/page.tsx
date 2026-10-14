@@ -6,6 +6,7 @@ import { AlertTriangle, Download, FolderOpen, Loader2, Plus, RefreshCw, Search, 
 import { toast } from 'sonner'
 import { PROTOCOLS, PROTOCOL_INFO, type EnvironmentKind } from '@core/models'
 import type { ProjectSummary } from '@core/projects/ProjectLoader'
+import { ProjectCover } from '@components/project/ProjectCover'
 import { api, downloadFile, runtimeApi } from '@lib/api'
 import { ask, confirmAction, countEdits, useProjectStore } from '@lib/stores'
 import { useErrorToast, useNow } from '@lib/hooks'
@@ -256,7 +257,20 @@ export default function ProjectsPage() {
                         const isOpen = p.projectId !== null && p.projectId === openProjectId
                         const modified = formatAgo(p.modifiedAt, now, t, tp, locale)
                         return (
-                            <Card key={p.fileName} className={cn('flex flex-col', !p.supported && 'opacity-80')}>
+                            <Card key={p.fileName} className={cn('flex flex-col overflow-hidden', !p.supported && 'opacity-80')}>
+                                <ProjectCover
+                                    projectId={p.projectId}
+                                    imageUrl={p.imageUrl}
+                                    className="border-b"
+                                    onChange={
+                                        p.supported && p.projectId
+                                            ? (imageUrl) =>
+                                                setProjects((list) =>
+                                                    list.map((x) => (x.fileName === p.fileName ? { ...x, imageUrl } : x))
+                                                )
+                                            : undefined
+                                    }
+                                />
                                 <CardContent className="flex flex-1 flex-col gap-3 p-4">
                                     <div className="flex items-start gap-2">
                                         <div className="min-w-0 flex-1">

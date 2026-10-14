@@ -1,6 +1,13 @@
 // Самопроверка правил схемы: npx tsx core/models/__checks__/topology.check.ts
 import assert from 'node:assert/strict'
-import { ProjectSchema, checkTopology, getDeviceLines, upgradeProjectDocument, parseProjectDocument } from '../project.schema'
+import {
+    ProjectSchema,
+    checkTopology,
+    getDeviceLines,
+    removeNodeWires,
+    upgradeProjectDocument,
+    parseProjectDocument,
+} from '../project.schema'
 import { findFreeSpot, isFree, placeInRows, DEVICE_SIZE } from '../canvas'
 
 const ENV = '11111111-1111-4111-8111-111111111111'
@@ -94,5 +101,22 @@ assert.equal(new Set(spots.map((s) => s.y)).size, 4)
 const rects = spots.map((s) => ({ ...s, ...DEVICE_SIZE }))
 rects.forEach((r, i) => assert.ok(isFree(r, rects.filter((_, j) => j !== i))))
 assert.ok(isFree({ ...findFreeSpot(rects, { x: 10, y: 10 }), ...DEVICE_SIZE }, rects))
+
+// Удаление устройства из середины цепочки ПК → D1 → D2 → D3: линия не рвётся
+{
+    const chain = [
+        { id: W(1), kind: 'modbus-rtu' as const, a: ENV, b: D1 },
+        { id: W(2), kind: 'modbus-rtu' as const, a: D1, b: D2 },
+        { id: W(3), kind: 'modbus-rtu' as const, a: D2, b: D3 },
+    ]
+    let n = 10
+    const healed = removeNodeWires(chain, D2, () => W(n++))
+    assert.equal(healed.length, 2)
+    assert.ok(healed.some((w) => [w.a, w.b].sort().join() === [D1, D3].sort().join() && w.kind === 'modbus-rtu'))
+    assert.equal(removeNodeWires(chain, D3, () => W(n++)).length, 2, 'конец цепочки — просто снимается провод')
+    // Звезда: у узла три соседа — соединяются цепочкой, без дубликатов
+    const star = [chain[0], { ...chain[1], a: D1, b: D2 }, { id: W(4), kind: 'modbus-rtu' as const, a: D1, b: D3 }]
+    assert.equal(removeNodeWires(star, D1, () => W(n++)).length, 2)
+}
 
 console.log('topology: ok')

@@ -10,6 +10,8 @@ export const projectEn: Translations<typeof projectRu> = {
     'project.unsaved': 'Unsaved changes',
     'project.allSaved': 'All changes saved',
     'project.export': 'Export',
+    'home.cover.change': 'Change photo',
+    'home.cover.remove': 'Remove photo',
     'project.close': 'Close project',
     'project.close.hint': 'Close the project and disconnect all lines',
     'project.close.unsavedTitle': 'Unsaved changes',

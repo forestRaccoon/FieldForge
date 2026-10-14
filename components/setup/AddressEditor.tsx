@@ -95,6 +95,8 @@ export function AddressEditor({ device, env, devices, disabled, onSave }: Addres
                             value={values[f.name] ?? ''}
                             disabled={disabled || busy}
                             inputMode={f.type === 'int' ? 'numeric' : 'decimal'}
+                            // Необязательное поле пустое — подсказкой показываем, что возьмётся из настроек протокола
+                            placeholder={f.optional ? defaultOf(env, f.name) : undefined}
                             onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
                             className={cn('h-8 font-mono', dirty && errors[f.name] && 'border-destructive')}
                         />
@@ -127,4 +129,9 @@ export function AddressEditor({ device, env, devices, disabled, onSave }: Addres
             )}
         </form>
     )
+}
+
+function defaultOf(env: ProjectEnvironment, field: string): string | undefined {
+    const value = (env.protocol as Record<string, unknown>)[field]
+    return typeof value === 'number' ? String(value) : undefined
 }

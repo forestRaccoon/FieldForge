@@ -15,7 +15,7 @@ export const canvasEn: Translations<typeof canvasRu> = {
     'canvas.overlap': 'Another node is already here — move cancelled',
     'canvas.wireRejected': 'These ports cannot be connected',
     'canvas.help':
-        'Right-click — menu · Shift + drag — move · drag from a port (or click two ports) — wire · double-click — edit comment · Delete — remove wire',
+        'Right-click — menu · Shift + drag — move · drag from a port (or click two ports) — wire · double-click — edit comment · Delete — remove selection',
     'canvas.note.placeholder': 'Comment…',
     'canvas.menu.addNote': 'Add comment',
     'canvas.menu.editNote': 'Edit',

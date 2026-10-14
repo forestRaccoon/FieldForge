@@ -162,7 +162,7 @@ export const setupRu = {
     'address.field.slaveId': 'Slave ID',
     'address.field.unitId': 'Unit ID',
     'address.field.host': 'IP-адрес',
-    'address.field.port': 'Порт (необязательно)',
+    'address.field.port': 'Порт',
     'address.field.nodeId': 'Node ID',
     'address.field.deviceInstance': 'Device instance',
     'address.field.mac': 'MAC-адрес',

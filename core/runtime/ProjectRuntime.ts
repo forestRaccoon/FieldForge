@@ -23,6 +23,7 @@ import {
     isReadable,
     parseDeviceAddress,
     placeInRows,
+    removeNodeWires,
     DEVICE_SIZE,
     type ConnectionRole,
     type DeviceAddress,
@@ -395,7 +396,7 @@ class ProjectRuntimeImpl {
             return this.commit({
                 ...s.project,
                 devices: s.project.devices.filter((d) => d.id !== deviceId),
-                canvas: { ...s.project.canvas, wires: s.project.canvas.wires.filter((w) => w.a !== deviceId && w.b !== deviceId) },
+                canvas: { ...s.project.canvas, wires: removeNodeWires(s.project.canvas.wires, deviceId, randomUUID) },
             })
         })
     }
@@ -478,13 +479,13 @@ class ProjectRuntimeImpl {
         })
     }
 
-    /** Все провода устройства: оно остаётся на схеме, но выпадает из опроса. */
+    /** Все провода устройства: оно остаётся на схеме и выпадает из опроса, соседи по линии соединяются напрямую. */
     detachDevice(deviceId: string): Promise<Project> {
         return this.exclusive(async () => {
             const s = this.require()
             return this.commit({
                 ...s.project,
-                canvas: { ...s.project.canvas, wires: s.project.canvas.wires.filter((w) => w.a !== deviceId && w.b !== deviceId) },
+                canvas: { ...s.project.canvas, wires: removeNodeWires(s.project.canvas.wires, deviceId, randomUUID) },
             })
         })
     }

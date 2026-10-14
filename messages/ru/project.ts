@@ -7,6 +7,8 @@ export const projectRu = {
     'project.unsaved': 'Есть несохранённые изменения',
     'project.allSaved': 'Все изменения сохранены',
     'project.export': 'Экспорт',
+    'home.cover.change': 'Сменить фото',
+    'home.cover.remove': 'Убрать фото',
     'project.close': 'Закрыть проект',
     'project.close.hint': 'Закрыть проект и отключить все линии связи',
     'project.close.unsavedTitle': 'Есть несохранённые изменения',

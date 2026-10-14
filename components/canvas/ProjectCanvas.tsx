@@ -188,6 +188,7 @@ function CanvasInner() {
     const [configureId, setConfigureId] = useState<string | null>(null)
     const [deviceDialog, setDeviceDialog] = useState<DeviceDialog | null>(null)
     const [editingNote, setEditingNote] = useState<string | null>(null)
+    const [selectedNote, setSelectedNote] = useState<string | null>(null)
 
     useEffect(() => {
         systemApi
@@ -212,8 +213,17 @@ function CanvasInner() {
 
     const edges = useMemo(() => buildEdges(project, selectedWire), [project, selectedWire])
     const shownNodes = useMemo(
-        () => (blockedId ? nodes.map((n) => (n.id === blockedId ? { ...n, className: 'ff-blocked' } : n)) : nodes),
-        [nodes, blockedId]
+        () =>
+            blockedId || selectedNote
+                ? nodes.map((n) =>
+                    n.id === blockedId
+                        ? { ...n, className: 'ff-blocked' }
+                        : n.id === selectedNote
+                            ? { ...n, selected: true }
+                            : n
+                )
+                : nodes,
+        [nodes, blockedId, selectedNote]
     )
 
     const apply = useCallback(
@@ -378,16 +388,21 @@ function CanvasInner() {
         [project, apply, t]
     )
 
-    // Delete: выбранный провод (или устройство) удаляется
+    // Delete: выбранный провод, комментарий или устройство удаляется
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             if ((e.key !== 'Delete' && e.key !== 'Backspace') || isTyping()) return
             if (selectedWire) void removeWire(selectedWire)
-            else if (selectedId && e.key === 'Delete') void removeDevice(selectedId)
+            else if (selectedNote) {
+                saveNote(selectedNote, '')
+                setSelectedNote(null)
+            } else if (selectedId && e.key === 'Delete') void removeDevice(selectedId)
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-    }, [selectedWire, selectedId, removeWire, removeDevice])
+    }, [selectedWire, selectedNote, selectedId, removeWire, removeDevice, saveNote])
+
+
 
     // ===========================================================================
     // КОНТЕКСТНЫЕ МЕНЮ
@@ -640,11 +655,16 @@ function CanvasInner() {
                     colorMode="dark"
                     onNodeClick={(_, node) => {
                         setSelectedWire(null)
+                        setSelectedNote(node.type === 'note' ? node.id : null)
                         useProjectStore.getState().selectDevice(node.type === 'device' ? node.id : null)
                     }}
-                    onEdgeClick={(_, edge) => setSelectedWire(edge.id)}
+                    onEdgeClick={(_, edge) => {
+                        setSelectedWire(edge.id)
+                        setSelectedNote(null)
+                    }}
                     onPaneClick={() => {
                         setSelectedWire(null)
+                        setSelectedNote(null)
                         useProjectStore.getState().selectDevice(null)
                     }}
                     onNodeDragStart={(_, node) => {

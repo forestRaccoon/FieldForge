@@ -153,7 +153,7 @@ export const setupEn: Translations<typeof setupRu> = {
     'address.field.slaveId': 'Slave ID',
     'address.field.unitId': 'Unit ID',
     'address.field.host': 'IP address',
-    'address.field.port': 'Port (optional)',
+    'address.field.port': 'Port',
     'address.field.nodeId': 'Node ID',
     'address.field.deviceInstance': 'Device instance',
     'address.field.mac': 'MAC address',

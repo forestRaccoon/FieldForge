@@ -12,6 +12,7 @@ import {
 import { profileRegistry } from '@core/profiles'
 import { isProtocolAvailable } from '@core/protocols/catalog'
 import { deleteProjectFile, findProjectFileName, readProjectFile, writeProjectFile } from './ProjectLoader'
+import { deleteProjectCover } from './ProjectCover'
 
 /** environment — без id; id присваивается здесь. */
 export async function createProject(
@@ -51,6 +52,7 @@ export async function deleteProjectById(projectId: string): Promise<void> {
     if (!fileName || !(await deleteProjectFile(fileName))) {
         throw new AppError('project-not-found', 'Проект не найден', { projectId })
     }
+    await deleteProjectCover(projectId)
 }
 
 /** Профили, которые используют устройства. Отсутствующие не мешают открытию. */

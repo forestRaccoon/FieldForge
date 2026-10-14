@@ -325,6 +325,23 @@ export function getDeviceEnvironment(project: Project, deviceId: string): Projec
     return envId ? getEnvironment(project, envId) : null
 }
 
+/**
+ * Провода без узла nodeId, но линия не рвётся: его соседи соединяются цепочкой между собой.
+ * newId — id для новых проводов.
+ */
+export function removeNodeWires(wires: readonly Wire[], nodeId: string, newId: () => string): Wire[] {
+    const kept = wires.filter((w) => w.a !== nodeId && w.b !== nodeId)
+    const touching = wires.filter((w) => w.a === nodeId || w.b === nodeId)
+    // У устройства провода одного протокола, поэтому соседи совместимы между собой
+    const neighbours = [...new Set(touching.map((w) => (w.a === nodeId ? w.b : w.a)))]
+    const linked = (a: string, b: string) => kept.some((w) => (w.a === a && w.b === b) || (w.a === b && w.b === a))
+    for (let i = 1; i < neighbours.length; i++) {
+        const [a, b] = [neighbours[i - 1], neighbours[i]]
+        if (!linked(a, b)) kept.push({ id: newId(), kind: touching[0].kind, a, b })
+    }
+    return kept
+}
+
 /** Протокол, по которому устройство подключено проводами (даже если линия не доходит до ПК). */
 export function getDeviceWireKind(project: Pick<Project, 'canvas'>, deviceId: string): Protocol | null {
     return project.canvas.wires.find((w) => w.a === deviceId || w.b === deviceId)?.kind ?? null

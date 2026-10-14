@@ -56,9 +56,13 @@ export interface SaveImageFile {
 
 /** null — изображения нет. */
 export async function loadDeviceImageInfo(code: string): Promise<DeviceImageInfo | null> {
-    const dir = getDeviceDir(code)
+    return loadImageIn(getDeviceDir(code), BASENAME)
+}
+
+/** Одно изображение на объект: файл base.<ext> в папке dir. Модели и обложки проектов. */
+export async function loadImageIn(dir: string, base: string): Promise<DeviceImageInfo | null> {
     for (const ext of IMAGE_EXTENSIONS) {
-        const fileName = `${BASENAME}.${ext}`
+        const fileName = `${base}.${ext}`
         const filePath = path.join(dir, fileName)
         try {
             const stat = await fs.stat(filePath)
@@ -76,16 +80,20 @@ export async function loadDeviceImageInfo(code: string): Promise<DeviceImageInfo
 
 /** У модели одно изображение: файлы других форматов удаляются. Запись атомарная. */
 export async function saveDeviceImage(code: string, file: SaveImageFile): Promise<DeviceImageInfo> {
+    const info = await saveImageIn(getDeviceDir(code), BASENAME, file)
+    log.info(`Сохранено изображение модели: ${code} → ${info.fileName}`)
+    return info
+}
+
+export async function saveImageIn(dir: string, base: string, file: SaveImageFile): Promise<DeviceImageInfo> {
     const ext = EXT_BY_MIME[file.mimetype]
     if (!ext) throw new AppError('bad-request', `Неподдерживаемый формат: ${file.mimetype || 'неизвестен'}`)
     if (file.buffer.length > MAX_DEVICE_IMAGE_SIZE) {
         throw new AppError('bad-request', `Файл больше ${MAX_DEVICE_IMAGE_SIZE / 1024} КБ`)
     }
 
-    const dir = getDeviceDir(code)
     await fs.mkdir(dir, { recursive: true })
-
-    const fileName = `${BASENAME}.${ext}`
+    const fileName = `${base}.${ext}`
     const filePath = path.join(dir, fileName)
     const tmp = `${filePath}.tmp`
     await fs.writeFile(tmp, file.buffer)
@@ -93,25 +101,28 @@ export async function saveDeviceImage(code: string, file: SaveImageFile): Promis
 
     for (const other of IMAGE_EXTENSIONS) {
         if (other === ext) continue
-        await fs.unlink(path.join(dir, `${BASENAME}.${other}`)).catch(() => undefined)
+        await fs.unlink(path.join(dir, `${base}.${other}`)).catch(() => undefined)
     }
 
     const stat = await fs.stat(filePath)
-    log.info(`Сохранено изображение модели: ${code} → ${fileName}`)
     return { filePath, fileName, ext, mtimeMs: stat.mtimeMs }
 }
 
 export async function deleteDeviceImage(code: string): Promise<boolean> {
-    const dir = getDeviceDir(code)
+    const deleted = await deleteImageIn(getDeviceDir(code), BASENAME)
+    if (deleted) log.info(`Удалено изображение модели: ${code}`)
+    return deleted
+}
+
+export async function deleteImageIn(dir: string, base: string): Promise<boolean> {
     let deleted = false
     for (const ext of IMAGE_EXTENSIONS) {
         try {
-            await fs.unlink(path.join(dir, `${BASENAME}.${ext}`))
+            await fs.unlink(path.join(dir, `${base}.${ext}`))
             deleted = true
         } catch {
             // нет такого файла
         }
     }
-    if (deleted) log.info(`Удалено изображение модели: ${code}`)
     return deleted
 }
