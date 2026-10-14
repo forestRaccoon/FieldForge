@@ -1,8 +1,8 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, Check, CircleDot, Download, Loader2, PencilLine, Power, Save } from 'lucide-react'
+import { ArrowLeft, Check, CircleDot, Download, Loader2, PencilLine, Power, Redo2, Save, Undo2 } from 'lucide-react'
 import { PROTOCOL_COLORS, PROTOCOL_INFO } from '@core/models'
 import { runtimeApi } from '@lib/api'
 import { ask, countEdits, useProjectStore } from '@lib/stores'
@@ -12,13 +12,15 @@ import { Button } from '@components/ui/button'
 
 export function ProjectHeader() {
     const router = useRouter()
-    const { t, tp } = useTranslation()
+    const { t, tp, locale } = useTranslation()
     const name = useProjectStore((s) => s.project?.meta.name ?? '')
     const dirty = useProjectStore((s) => s.dirty)
     const editsCount = useProjectStore((s) => countEdits(s.edits))
     const ready = useProjectStore((s) => s.loadState === 'ready')
     const envs = useProjectStore((s) => s.project?.environments)
-    const { save, saving, exportProject, rename } = useProjectCommands()
+    const history = useProjectStore((s) => s.history)
+    const autosavedAt = useProjectStore((s) => s.autosavedAt)
+    const { save, saving, exportProject, rename, travel } = useProjectCommands()
     const showError = useErrorToast()
     const [closing, setClosing] = useState(false)
 
@@ -51,6 +53,23 @@ export function ProjectHeader() {
         if (s.dirty && s.loadState === 'ready') void save()
     })
 
+    // Ctrl+Z — отменить, Ctrl+Shift+Z / Ctrl+Y — вернуть. В полях ввода работает обычная отмена текста
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+            const redo = e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey)
+            if (e.code !== 'KeyZ' && !redo) return
+            const el = document.activeElement
+            if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el as HTMLElement | null)?.isContentEditable) {
+                return
+            }
+            e.preventDefault()
+            void travel(redo ? 'redo' : 'undo')
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [travel])
+
     return (
         <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
             <Button variant="ghost" size="icon" onClick={() => router.push('/')} title={t('project.back')}>
@@ -77,7 +96,11 @@ export function ProjectHeader() {
                     ) : (
                         <span className="flex items-center gap-1 text-muted-foreground">
                             <Check className="h-3 w-3" />
-                            {t('project.allSaved')}
+                            {autosavedAt
+                                ? t('project.autosaved', {
+                                    time: new Date(autosavedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }),
+                                })
+                                : t('project.allSaved')}
                         </span>
                     )}
                     {editsCount > 0 && (
@@ -89,6 +112,26 @@ export function ProjectHeader() {
                 </div>
             </div>
 
+            <div className="flex">
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => void travel('undo')}
+                    disabled={!ready || history.undo === 0}
+                    title={t('project.undo')}
+                >
+                    <Undo2 className="h-4 w-4" />
+                </Button>
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => void travel('redo')}
+                    disabled={!ready || history.redo === 0}
+                    title={t('project.redo')}
+                >
+                    <Redo2 className="h-4 w-4" />
+                </Button>
+            </div>
             <Button variant="outline" onClick={() => void exportProject()} title={t('project.exportHint')} disabled={!ready}>
                 <Download className="h-4 w-4" />
                 {t('project.export')}

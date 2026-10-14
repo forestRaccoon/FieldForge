@@ -25,6 +25,17 @@ export const NODE_GAP = 16
 /** Сколько устройств в одном «этаже» при авторасстановке. */
 export const ROW_LIMIT = 6
 
+export const NOTE_WIDTH = 224
+
+/**
+ * Оценка высоты комментария по тексту (сервер не знает реальной вёрстки).
+ * shortcut: ~30 символов в строке и 20 px на строку; браузер проверяет по фактическому размеру.
+ */
+export function noteHeight(text: string): number {
+    const lines = text.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 30)), 0)
+    return 20 + 20 * lines
+}
+
 export function hostWidth(ports: number): number {
     return Math.max(HOST_MIN_W, ports * HOST_PORT_W + 32)
 }

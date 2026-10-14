@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import type { ErrorPayload, ParameterValue } from '@core/models'
 import type { IdentifyResponse, WriteKeyResult } from '@core/runtime/types'
 import { formatValue, valuesEqual } from '@core/values'
+import { localize } from '@core/values/localize'
 import { isAbortError, runtimeApi, type ReadTarget } from '@lib/api'
 import { confirmAction } from '@lib/stores/confirm.store'
 import { getDeviceLabel, getDeviceParameter, useProjectStore } from '@lib/stores/project.store'
@@ -13,6 +14,7 @@ import { useTranslation } from '@/messages'
 import { useErrorToast } from './useErrorMessage'
 
 const MAX_LISTED_ERRORS = 5
+const MAX_LISTED_CHANGES = 12
 
 /** Заголовок уведомлений об устройстве: имя и адрес. */
 function labelOf(deviceId: string): string {
@@ -124,6 +126,37 @@ export function useDeviceActions(deviceId: string | null) {
         [locale, t, tp]
     )
 
+    /**
+     * Работающему приводу и пачке из нескольких параметров — подтверждение со списком «было → станет».
+     * Одиночная правка остановленного устройства пишется сразу, чтобы не мешать наладке.
+     */
+    const confirmWrite = useCallback(
+        async (id: string, values: Record<string, ParameterValue>): Promise<boolean> => {
+            const store = useProjectStore.getState()
+            const keys = Object.keys(values)
+            const running = store.devices[id]?.run === 'running'
+            if (!running && keys.length < 2) return true
+
+            const saved = store.project?.devices.find((d) => d.id === id)?.values ?? {}
+            const lines = keys.slice(0, MAX_LISTED_CHANGES).map((key) => {
+                const p = getDeviceParameter(store, id, key)
+                if (!p) return `${key}: ${String(values[key])}`
+                const before = store.values[id]?.[key]?.value ?? saved[key]
+                const text = (v: ParameterValue) => formatValue(p, v, locale).text
+                return `${localize(p.name, locale)}: ${before !== undefined ? text(before) : '—'} → ${text(values[key])}`
+            })
+            if (keys.length > MAX_LISTED_CHANGES) lines.push('…')
+
+            return confirmAction({
+                title: tp('write.confirm.title', keys.length),
+                description: [labelOf(id), ...(running ? [t('write.confirm.running')] : []), '', ...lines].join('\n'),
+                confirmText: t('write.confirm.apply'),
+                destructive: running,
+            })
+        },
+        [locale, t, tp]
+    )
+
     /** keys не задан — записать все правки устройства. */
     const write = useCallback(
         async (keys?: string[]): Promise<boolean> => {
@@ -131,6 +164,7 @@ export function useDeviceActions(deviceId: string | null) {
             const all = useProjectStore.getState().edits[deviceId] ?? {}
             const values = keys ? pick(all, keys) : { ...all }
             if (Object.keys(values).length === 0) return true
+            if (!(await confirmWrite(deviceId, values))) return false
 
             setWriting(true)
             try {
@@ -172,7 +206,7 @@ export function useDeviceActions(deviceId: string | null) {
                 setWriting(false)
             }
         },
-        [applyWriteResults, deviceId, showError, t]
+        [applyWriteResults, confirmWrite, deviceId, showError, t]
     )
 
     // ===========================================================================

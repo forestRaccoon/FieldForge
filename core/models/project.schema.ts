@@ -11,7 +11,7 @@ import {
     type DeviceAddress,
 } from './device-address'
 import { describeLink, getLinkResource } from './link.schema'
-import { DEVICE_SIZE, HOST_H, hostWidth, placeInRows, type Rect } from './canvas'
+import { DEVICE_SIZE, HOST_H, NOTE_WIDTH, hostWidth, noteHeight, placeInRows, type Rect } from './canvas'
 import { formatZodIssues, readStringField, type SchemaIssue } from './issues'
 
 export const PROJECT_FORMAT_VERSION = '3.0'
@@ -354,6 +354,9 @@ export function getNodeRects(project: Pick<Project, 'environments' | 'devices' |
         rects.push({ ...project.canvas.host, w: hostWidth(project.environments.length), h: HOST_H })
     }
     for (const d of project.devices) if (d.id !== exceptId) rects.push({ ...d.position, ...DEVICE_SIZE })
+    for (const n of project.canvas.notes) {
+        if (n.id !== exceptId) rects.push({ ...n.position, w: NOTE_WIDTH, h: noteHeight(n.text) })
+    }
     return rects
 }
 

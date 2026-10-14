@@ -17,6 +17,7 @@ import {
 import type {
     ConnectionInfo,
     DeviceLiveState,
+    HistoryInfo,
     LiveValue,
     PendingLinkPatch,
     RuntimeEvent,
@@ -63,6 +64,9 @@ interface ProjectData {
     valueErrors: DeviceMap<ErrorPayload>
     watch: WatchTarget | null
     pendingLinkPatch: PendingLinkPatch | null
+    history: HistoryInfo
+    /** Время последнего автосохранения в этой сессии. */
+    autosavedAt: string | null
 
     selectedDeviceId: string | null
     activeSection: SectionName
@@ -116,6 +120,8 @@ const INITIAL: ProjectData = {
     valueErrors: {},
     watch: null,
     pendingLinkPatch: null,
+    history: { undo: 0, redo: 0 },
+    autosavedAt: null,
     selectedDeviceId: null,
     activeSection: 'configuration',
     edits: {},
@@ -180,6 +186,7 @@ function snapshotPatch(s: ProjectData, snap: RuntimeSnapshot): Partial<ProjectDa
         valueErrors: {},
         watch: snap.watch,
         pendingLinkPatch: snap.pendingLinkPatch,
+        history: snap.history,
         // Незаписанные правки этого же проекта сохраняются (переход по страницам, переподключение)
         edits: prune(s.edits, ids),
         sent: prune(s.sent, ids),
@@ -259,6 +266,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
                     return { watch: event.watch }
                 case 'pendingLinkPatch':
                     return { pendingLinkPatch: event.pending }
+                case 'history':
+                    return { history: event.history }
+                case 'autosaved':
+                    return { autosavedAt: new Date().toISOString() }
                 case 'closed':
                     return s.loadState === 'ready' ? { loadState: 'closed' } : {}
             }
@@ -267,7 +278,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     applyProject: (project, dirty = true) =>
         set((s) => (s.project ? projectPatch(s, project, s.fileName ?? '', dirty) : {})),
 
-    setSaved: (fileName) => set({ fileName, dirty: false }),
+    setSaved: (fileName) => set({ fileName, dirty: false, autosavedAt: null }),
 
     setStreamState: (streamState) => set({ streamState }),
 

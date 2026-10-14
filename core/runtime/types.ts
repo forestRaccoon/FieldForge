@@ -74,6 +74,13 @@ export interface RuntimeSnapshot {
     values: Record<string, Record<string, LiveValue>>
     watch: WatchTarget | null
     pendingLinkPatch: PendingLinkPatch | null
+    history: HistoryInfo
+}
+
+/** Сколько шагов можно отменить и вернуть (Ctrl+Z / Ctrl+Shift+Z). */
+export interface HistoryInfo {
+    undo: number
+    redo: number
 }
 
 export type RuntimeEvent =
@@ -92,6 +99,8 @@ export type RuntimeEvent =
 }
     | { type: 'watch'; watch: WatchTarget | null }
     | { type: 'pendingLinkPatch'; pending: PendingLinkPatch | null }
+    | { type: 'history'; history: HistoryInfo }
+    | { type: 'autosaved'; fileName: string }
     | { type: 'closed' }
 
 // =============================================================================

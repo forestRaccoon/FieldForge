@@ -240,7 +240,8 @@ export class ModbusDriver implements ProtocolDriver {
                 } catch (e) {
                     const error = toError(e)
                     results.set(key, { ok: false, error })
-                    if (isFatal(error)) fatal = error
+                    // Устройство перестало отвечать посреди пачки — остаток не пишем: состояние станет неполным
+                    if (isFatal(error) || isProtocolError(error, 'timeout')) fatal = error
                 }
             }
         } finally {

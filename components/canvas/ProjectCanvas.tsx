@@ -40,9 +40,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
-    DEVICE_SIZE,
-    HOST_H,
     HOST_NODE_ID,
+    NOTE_WIDTH,
     PROTOCOLS,
     PROTOCOL_COLORS,
     PROTOCOL_INFO,
@@ -50,10 +49,10 @@ import {
     checkTopology,
     getDeviceLines,
     getDeviceWireKind,
-    getNodeRects,
+    findFreeSpot,
     getProtocolFamily,
-    hostWidth,
-    isFree,
+    noteHeight,
+    rectsOverlap,
     type DeviceCategory,
     type EnvironmentKind,
     type Point,
@@ -141,8 +140,9 @@ function buildEdges(project: Project, selectedWire: string | null): Edge[] {
     })
 }
 
-function nodeSize(project: Project, id: string) {
-    return id === HOST_NODE_ID ? { w: hostWidth(project.environments.length), h: HOST_H } : DEVICE_SIZE
+
+function rectOf(n: Node) {
+    return { ...n.position, w: n.measured?.width ?? 0, h: n.measured?.height ?? 0 }
 }
 
 function isTyping(): boolean {
@@ -249,12 +249,10 @@ function CanvasInner() {
         setNodes((nds) => applyNodeChanges(changes.filter((c) => c.type !== 'select' && c.type !== 'remove'), nds))
     }, [])
 
-    // shortcut: комментарии не участвуют в проверке наложения (размер зависит от текста), при жалобах — мерить node.measured
+    /** Наложение — по фактическим размерам узлов на экране (устройства, ПК, комментарии). */
     const overlaps = useCallback(
-        (node: Node) =>
-            node.type !== 'note' &&
-            !isFree({ ...node.position, ...nodeSize(project, node.id) }, getNodeRects(project, node.id)),
-        [project]
+        (node: Node) => flow.getNodes().some((o) => o.id !== node.id && rectsOverlap(rectOf(node), rectOf(o))),
+        [flow]
     )
 
     // ===========================================================================
@@ -280,10 +278,11 @@ function CanvasInner() {
     const addNote = useCallback(
         async (position: Point) => {
             const id = crypto.randomUUID()
-            const at = { x: Math.round(position.x), y: Math.round(position.y) }
+            // Новый комментарий встаёт на ближайшее свободное место, как и устройство
+            const at = findFreeSpot(flow.getNodes().map(rectOf), position, { w: NOTE_WIDTH, h: noteHeight('') })
             if (await saveNotes([...project.canvas.notes, { id, text: '', position: at }])) setEditingNote(id)
         },
-        [project, saveNotes]
+        [project, saveNotes, flow]
     )
 
     const onNodeDragStop = useCallback(

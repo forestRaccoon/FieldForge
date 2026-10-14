@@ -31,6 +31,8 @@ export const runtimeApi = {
     disconnect: (environmentId?: string) =>
         api.post<{ connections: Record<string, ConnectionInfo> }>(`${R}/disconnect`, { environmentId }),
     save: () => api.post<{ fileName: string }>(`${R}/save`),
+    undo: () => api.post<{ project: Project }>(`${R}/undo`),
+    redo: () => api.post<{ project: Project }>(`${R}/redo`),
 
     updateMeta: (patch: MetaPatch) => api.patch<{ project: Project }>(`${R}/meta`, patch),
     /** Окружение целиком без id. */

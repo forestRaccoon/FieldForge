@@ -54,6 +54,12 @@ export const parameterRu = {
     'read.partial_many': 'Не прочитано {count} параметров',
     'read.partial_other': 'Не прочитано {count} параметра',
 
+    'write.confirm.title_one': 'Записать {count} параметр?',
+    'write.confirm.title_few': 'Записать {count} параметра?',
+    'write.confirm.title_many': 'Записать {count} параметров?',
+    'write.confirm.title_other': 'Записать {count} параметра?',
+    'write.confirm.running': '⚠ Привод работает — изменения применятся на ходу.',
+    'write.confirm.apply': 'Записать',
     'write.done_one': 'Записан {count} параметр',
     'write.done_few': 'Записано {count} параметра',
     'write.done_many': 'Записано {count} параметров',

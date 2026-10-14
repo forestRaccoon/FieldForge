@@ -118,5 +118,21 @@ export function useProjectCommands() {
         }
     }, [showError])
 
-    return { save, saving, toggleConnection, switching, rename, exportProject, applyLinkPatch, discardLinkPatch }
+    /** Отмена и возврат структуры проекта; пустая история — ничего не делаем. */
+    const travel = useCallback(
+        async (direction: 'undo' | 'redo') => {
+            const s = useProjectStore.getState()
+            if (s.loadState !== 'ready' || s.history[direction] === 0) return
+            try {
+                const { project } = direction === 'undo' ? await runtimeApi.undo() : await runtimeApi.redo()
+                useProjectStore.getState().applyProject(project)
+                toast(direction === 'undo' ? t('project.undone') : t('project.redone'), { duration: 1500 })
+            } catch (e) {
+                showError(e)
+            }
+        },
+        [showError, t]
+    )
+
+    return { save, saving, toggleConnection, switching, rename, exportProject, applyLinkPatch, discardLinkPatch, travel }
 }

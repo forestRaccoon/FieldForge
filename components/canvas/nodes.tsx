@@ -9,6 +9,7 @@ import {
     HOST_PORT_W,
     PROTOCOL_COLORS,
     PROTOCOL_INFO,
+    NOTE_WIDTH,
     describeLink,
     formatDeviceAddress,
     getDeviceWireKind,
@@ -222,8 +223,6 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
 // =============================================================================
 // КОММЕНТАРИЙ
 // =============================================================================
-
-export const NOTE_WIDTH = 224
 
 export const NoteNode = memo(function NoteNode({ id, selected }: NodeProps) {
     const { t } = useTranslation()

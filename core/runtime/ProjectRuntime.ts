@@ -77,6 +77,10 @@ const log = createLogger('ProjectRuntime')
 
 /** Через сколько после закрытия последней вкладки отключать оборудование. */
 const IDLE_DISCONNECT_MS = 10_000
+/** Период автосохранения: файл пишется, только если есть несохранённые изменения. */
+const AUTOSAVE_MS = 2 * 60_000
+/** Глубина истории отмены. */
+const HISTORY_LIMIT = 100
 
 interface OpenState {
     project: Project
@@ -91,6 +95,9 @@ interface OpenState {
     /** Окружения без драйвера (протокол ещё не реализован): причина. */
     unavailable: Map<string, string>
     pendingLinkPatch: PendingLinkPatch | null
+    /** Прежние версии проекта для отмены и отменённые — для возврата. */
+    undo: Project[]
+    redo: Project[]
 }
 
 export interface ScanRuntimeCallbacks {
@@ -118,6 +125,7 @@ class ProjectRuntimeImpl {
     private idleTimer: ReturnType<typeof setTimeout> | null = null
     private idleDisconnected = false
     private lock: Promise<unknown> = Promise.resolve()
+    private autosaveTimer: ReturnType<typeof setInterval> | null = null
 
     // ===========================================================================
     // ОТКРЫТИЕ И ЗАКРЫТИЕ
@@ -146,8 +154,11 @@ class ProjectRuntimeImpl {
                 envs: new Map(),
                 unavailable: new Map(),
                 pendingLinkPatch: null,
+                undo: [],
+                redo: [],
             }
             for (const env of project.environments) this.createEnvRuntime(s, env)
+            this.startAutosave()
 
             this.state = s
             this.idleDisconnected = false
@@ -169,6 +180,8 @@ class ProjectRuntimeImpl {
         if (!s) return
         this.state = null
         this.clearIdle()
+        if (this.autosaveTimer) clearInterval(this.autosaveTimer)
+        this.autosaveTimer = null
         for (const rt of s.envs.values()) {
             await rt.disconnect().catch((e) => log.warn(`Ошибка отключения: ${(e as Error).message}`))
             await rt.dispose().catch((e) => log.warn(`Ошибка освобождения ресурсов: ${(e as Error).message}`))
@@ -216,6 +229,20 @@ class ProjectRuntimeImpl {
     // ===========================================================================
     // СОХРАНЕНИЕ
     // ===========================================================================
+
+    /** Раз в AUTOSAVE_MS: несохранённые изменения пишутся в файл, вкладка получает событие autosaved. */
+    private startAutosave(): void {
+        if (this.autosaveTimer) clearInterval(this.autosaveTimer)
+        this.autosaveTimer = setInterval(() => {
+            if (!this.state?.dirty) return
+            this.save()
+                .then(({ fileName }) => {
+                    log.info(`Автосохранение: ${fileName}`)
+                    this.emit({ type: 'autosaved', fileName })
+                })
+                .catch((e) => log.warn(`Автосохранение не удалось: ${(e as Error).message}`))
+        }, AUTOSAVE_MS)
+    }
 
     /** В файл: значения configuration (прочитанные в сессии или прежние), отличающиеся от default. */
     save(): Promise<{ fileName: string }> {
@@ -443,6 +470,37 @@ class ProjectRuntimeImpl {
                 return { ...d, overrides: { ...d.overrides, modbus: { ...d.overrides?.modbus, byteOrder: order } } }
             })
         })
+    }
+
+    // ===========================================================================
+    // ОТМЕНА И ВОЗВРАТ (вся структура проекта: устройства, провода, протоколы, схема)
+    // ===========================================================================
+
+    undo(): Promise<Project> {
+        return this.exclusive(() => this.travel('undo'))
+    }
+
+    redo(): Promise<Project> {
+        return this.exclusive(() => this.travel('redo'))
+    }
+
+    private async travel(direction: 'undo' | 'redo'): Promise<Project> {
+        const s = this.require()
+        const from = direction === 'undo' ? s.undo : s.redo
+        const to = direction === 'undo' ? s.redo : s.undo
+        const target = from.pop()
+        if (!target) throw new AppError('bad-request', direction === 'undo' ? 'Нечего отменять' : 'Нечего возвращать')
+        const current = s.project
+        try {
+            const project = await this.commit(target, { history: false })
+            to.push(current)
+            this.emitHistory(s)
+            return project
+        } catch (e) {
+            // Версия больше не проходит проверку (например, профиль удалён из каталога) — история не теряется
+            from.push(target)
+            throw e
+        }
     }
 
     // ===========================================================================
@@ -800,7 +858,8 @@ class ProjectRuntimeImpl {
 
         dev.expectedAddress = next
         try {
-            await this.exclusive(() => this.updateDevice(deviceId, (d) => ({ ...d, address: next })))
+            // Адрес уже сменён в устройстве записью — такой шаг не отменяется
+            await this.exclusive(() => this.updateDevice(deviceId, (d) => ({ ...d, address: next }), { history: false }))
             return true
         } catch (e) {
             dev.expectedAddress = null
@@ -822,17 +881,21 @@ class ProjectRuntimeImpl {
         return profile
     }
 
-    private updateDevice(deviceId: string, fn: (d: ProjectDevice) => ProjectDevice): Promise<Project> {
+    private updateDevice(
+        deviceId: string,
+        fn: (d: ProjectDevice) => ProjectDevice,
+        options?: { history: boolean }
+    ): Promise<Project> {
         const s = this.require()
         const index = s.project.devices.findIndex((d) => d.id === deviceId)
         if (index < 0) throw new AppError('device-not-found', 'Устройство не найдено', { deviceId })
         const devices = [...s.project.devices]
         devices[index] = fn(devices[index])
-        return this.commit({ ...s.project, devices })
+        return this.commit({ ...s.project, devices }, options)
     }
 
-    /** Проверка схемой → профили → линии → событие. */
-    private async commit(next: unknown): Promise<Project> {
+    /** Проверка схемой → профили → линии → событие. history: false — шаг не попадает в отмену. */
+    private async commit(next: unknown, { history = true }: { history?: boolean } = {}): Promise<Project> {
         const s = this.require()
         const parsed = ProjectSchema.safeParse(next)
         if (!parsed.success) {
@@ -843,6 +906,12 @@ class ProjectRuntimeImpl {
         const prev = s.project
         s.project = project
         s.dirty = true
+        if (history) {
+            s.undo.push(prev)
+            if (s.undo.length > HISTORY_LIMIT) s.undo.shift()
+            s.redo = []
+            this.emitHistory(s)
+        }
 
         await this.syncProfiles(s, project)
         await this.syncRuntimes(s, prev, project)
@@ -1018,7 +1087,12 @@ class ProjectRuntimeImpl {
             values,
             watch,
             pendingLinkPatch: s.pendingLinkPatch,
+            history: { undo: s.undo.length, redo: s.redo.length },
         }
+    }
+
+    private emitHistory(s: OpenState): void {
+        this.emit({ type: 'history', history: { undo: s.undo.length, redo: s.redo.length } })
     }
 
     private emit(event: RuntimeEvent): void {

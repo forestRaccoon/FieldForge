@@ -51,6 +51,10 @@ export const parameterEn: Translations<typeof parameterRu> = {
     'read.partial_one': '{count} parameter was not read',
     'read.partial_other': '{count} parameters were not read',
 
+    'write.confirm.title_one': 'Write {count} parameter?',
+    'write.confirm.title_other': 'Write {count} parameters?',
+    'write.confirm.running': '⚠ The drive is running — changes apply immediately.',
+    'write.confirm.apply': 'Write',
     'write.done_one': '{count} parameter written',
     'write.done_other': '{count} parameters written',
     'write.failed_one': '{count} parameter was not written',
