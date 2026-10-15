@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertCircle, ChevronRight, Library, Loader2, RefreshCw, Search, Upload } from 'lucide-react'
+import { AlertCircle, ChevronRight, Library, Loader2, RefreshCw, Upload } from 'lucide-react'
 import type { VendorSummary } from '@core/models'
 import { catalogApi, type ProfileLoadError } from '@lib/api'
 import { useErrorToast } from '@lib/hooks'
@@ -9,7 +9,7 @@ import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Card, CardContent } from '@components/ui/card'
-import { Input } from '@components/ui/input'
+import { SearchInput } from '@components/ui/search-input'
 import { ImportProfileDialog } from '@components/catalog/ImportProfileDialog'
 import { VendorCard } from '@components/catalog/VendorCard'
 
@@ -111,11 +111,14 @@ export default function CatalogPage() {
                 </div>
             )}
 
-            {vendors.length > 6 && (
-                <div className="relative mb-4 max-w-sm">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('catalog.search')} className="pl-9" />
-                </div>
+            {vendors.length > 0 && (
+                <SearchInput
+                    value={query}
+                    onChange={setQuery}
+                    placeholder={t('catalog.search')}
+                    counter={t('catalog.found', { shown: filtered.length, total: vendors.length })}
+                    className="mb-4 max-w-sm"
+                />
             )}
 
             {loading && vendors.length === 0 ? (

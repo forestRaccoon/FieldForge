@@ -6,6 +6,7 @@ export const catalogRu = {
     'catalog.empty.title': 'Каталог пуст',
     'catalog.empty.text': 'Импортируйте JSON-профиль устройства (формат 2.0) или архив профилей в разделе «Настройки».',
     'catalog.noMatches': 'Ничего не найдено',
+    'catalog.found': '{shown} из {total}',
     'catalog.loadErrors_one': 'Не загружен {count} файл профиля',
     'catalog.loadErrors_few': 'Не загружены {count} файла профилей',
     'catalog.loadErrors_many': 'Не загружено {count} файлов профилей',
@@ -92,6 +93,11 @@ export const catalogRu = {
 
     'settings.subtitle': 'Язык, резервные копии и перенос данных',
     'settings.language': 'Язык интерфейса',
+    'settings.languageHint': 'Меню, подсказки и сообщения об ошибках',
+    'settings.section.interface': 'Интерфейс',
+    'settings.section.data': 'Данные и резервные копии',
+    'settings.exportShort': 'Экспорт',
+    'settings.importShort': 'Импорт',
     'settings.profiles': 'Каталог профилей',
     'settings.profilesHint':
         'Архив со всеми профилями, логотипами и изображениями. Перед импортом показывается, что будет добавлено и перезаписано.',
@@ -103,7 +109,7 @@ export const catalogRu = {
     'settings.about': 'О программе',
     'settings.version': 'Версия {version}',
     'settings.description':
-        'Конфигуратор промышленных устройств. Поддерживаются Modbus RTU и Modbus TCP; CANopen и BACnet — в разработке.',
+        'Конфигуратор промышленных устройств: схема подключения, опрос и настройка параметров. Поддерживаются Modbus RTU и Modbus TCP; CANopen, BACnet и EtherNet/IP — в разработке.',
 
     'archive.title.profiles': 'Импорт архива профилей',
     'archive.title.projects': 'Импорт архива проектов',

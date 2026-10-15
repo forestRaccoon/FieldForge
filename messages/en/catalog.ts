@@ -8,6 +8,7 @@ export const catalogEn: Translations<typeof catalogRu> = {
     'catalog.import': 'Import profile',
     'catalog.empty.title': 'Catalog is empty',
     'catalog.empty.text': 'Import a device JSON profile (format 2.0) or a profile archive in Settings.',
+    'catalog.found': '{shown} of {total}',
     'catalog.noMatches': 'Nothing found',
     'catalog.loadErrors_one': '{count} profile file failed to load',
     'catalog.loadErrors_other': '{count} profile files failed to load',
@@ -89,6 +90,11 @@ export const catalogEn: Translations<typeof catalogRu> = {
 
     'settings.subtitle': 'Language, backups and data transfer',
     'settings.language': 'Interface language',
+    'settings.languageHint': 'Menus, hints and error messages',
+    'settings.section.interface': 'Interface',
+    'settings.section.data': 'Data and backups',
+    'settings.exportShort': 'Export',
+    'settings.importShort': 'Import',
     'settings.profiles': 'Profile catalog',
     'settings.profilesHint':
         'An archive of all profiles, logos and images. Before importing you see what will be added and overwritten.',
@@ -100,7 +106,7 @@ export const catalogEn: Translations<typeof catalogRu> = {
     'settings.about': 'About',
     'settings.version': 'Version {version}',
     'settings.description':
-        'Industrial device configurator. Modbus RTU and Modbus TCP are supported; CANopen and BACnet are in development.',
+        'Industrial device configurator: wiring diagram, polling and parameter setup. Modbus RTU and Modbus TCP are supported; CANopen, BACnet and EtherNet/IP are in development.',
 
     'archive.title.profiles': 'Import profile archive',
     'archive.title.projects': 'Import project archive',

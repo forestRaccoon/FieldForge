@@ -2,7 +2,7 @@
 
 import { use, useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertTriangle, ArrowLeft, Loader2, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Loader2, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { VendorModelInfo, VendorSummary } from '@core/models'
 import { localize } from '@core/values'
@@ -12,7 +12,7 @@ import { useErrorToast } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
-import { Input } from '@components/ui/input'
+import { SearchInput } from '@components/ui/search-input'
 import { DeviceCard } from '@components/catalog/DeviceCard'
 import { DeviceDetailsDialog } from '@components/catalog/DeviceDetailsDialog'
 import { EditVendorDialog } from '@components/catalog/EditVendorDialog'
@@ -137,11 +137,14 @@ export default function VendorPage({ params }: { params: Promise<{ vendorCode: s
                 </div>
             )}
 
-            {models.length > 6 && (
-                <div className="relative mb-4 max-w-sm">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('catalog.searchModels')} className="pl-9" />
-                </div>
+            {models.length > 0 && (
+                <SearchInput
+                    value={query}
+                    onChange={setQuery}
+                    placeholder={t('catalog.searchModels')}
+                    counter={t('catalog.found', { shown: filtered.length, total: models.length })}
+                    className="mb-4 max-w-sm"
+                />
             )}
 
             {models.length === 0 ? (
