@@ -62,7 +62,7 @@ import {
 import { runtimeApi, systemApi, type ProtocolAvailability } from '@lib/api'
 import { confirmAction, getLines, isDeviceConnected, useProjectStore } from '@lib/stores'
 import { useDeviceActions, useErrorToast, useProfileCatalog, useProjectCommands } from '@lib/hooks'
-import { cn } from '@lib/utils'
+import { cn, uuidV4 } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { AssignProfileDialog } from '@components/project/AssignProfileDialog'
 import { ByteOrderDialog } from '@components/project/ByteOrderDialog'
@@ -277,7 +277,7 @@ function CanvasInner() {
 
     const addNote = useCallback(
         async (position: Point) => {
-            const id = crypto.randomUUID()
+            const id = uuidV4()
             // Новый комментарий встаёт на ближайшее свободное место, как и устройство
             const at = findFreeSpot(flow.getNodes().map(rectOf), position, { w: NOTE_WIDTH, h: noteHeight('') })
             if (await saveNotes([...project.canvas.notes, { id, text: '', position: at }])) setEditingNote(id)
@@ -331,7 +331,7 @@ function CanvasInner() {
     const withWire = useCallback(
         (wire: { kind: Protocol; a: string; b: string }): Project => ({
             ...project,
-            canvas: { ...project.canvas, wires: [...project.canvas.wires, { id: crypto.randomUUID(), ...wire }] },
+            canvas: { ...project.canvas, wires: [...project.canvas.wires, { id: uuidV4(), ...wire }] },
         }),
         [project]
     )
