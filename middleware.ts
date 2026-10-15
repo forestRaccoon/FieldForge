@@ -4,7 +4,9 @@ import { NextResponse, type NextRequest } from 'next/server'
 // ЗАЩИТА API
 // =============================================================================
 //
-// 1. Host — только localhost (защита от DNS rebinding) + FIELDFORGE_ALLOWED_HOSTS.
+// 1. Host — localhost, IPv4 частных сетей (открытие с другой машины в локальной сети)
+//    и FIELDFORGE_ALLOWED_HOSTS. Доменные имена не пропускаются: защита от DNS rebinding —
+//    при подмене DNS в Host приходит имя чужого домена, а не IP-адрес.
 // 2. Origin, если есть, — только свой (запросы с чужих сайтов).
 // 3. Изменяющие запросы — только с заголовком X-FieldForge: его нельзя отправить
 //    с чужого сайта без preflight, а на preflight сервер не отвечает разрешением.
@@ -18,6 +20,20 @@ const ALLOWED_HOSTS = new Set([...LOCAL_HOSTS, ...EXTRA_HOSTS])
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
+/** 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 — адрес, по которому сервер открыт в локальной сети. */
+function isPrivateIpv4(hostname: string): boolean {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname)
+    if (!m) return false
+    const [a, b, c, d] = m.slice(1).map(Number)
+    if ([a, b, c, d].some((n) => n > 255)) return false
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+}
+
+function isAllowedHost(host: string): boolean {
+    const hostname = hostnameOf(host)
+    return ALLOWED_HOSTS.has(hostname) || isPrivateIpv4(hostname)
+}
+
 function hostnameOf(host: string): string {
     const h = host.toLowerCase()
     if (h.startsWith('[')) return h.slice(0, h.indexOf(']') + 1)
@@ -30,7 +46,7 @@ function deny(message: string): NextResponse {
 
 export function middleware(request: NextRequest): NextResponse {
     const host = request.headers.get('host')
-    if (!host || !ALLOWED_HOSTS.has(hostnameOf(host))) return deny('Недопустимый адрес сервера')
+    if (!host || !isAllowedHost(host)) return deny('Недопустимый адрес сервера')
 
     const origin = request.headers.get('origin')
     if (origin) {
