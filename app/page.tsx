@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertTriangle, Download, FolderOpen, Loader2, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import { PROTOCOLS, PROTOCOL_INFO, type EnvironmentKind } from '@core/models'
+import { PROTOCOLS, PROTOCOL_COLORS, PROTOCOL_INFO, type EnvironmentKind } from '@core/models'
 import type { ProjectSummary } from '@core/projects/ProjectLoader'
 import { ProjectCover } from '@components/project/ProjectCover'
 import { api, downloadFile, runtimeApi } from '@lib/api'
@@ -32,8 +32,8 @@ interface ImportPreview {
     canApply: boolean
 }
 
-function isKind(value: string | null): value is EnvironmentKind {
-    return value !== null && (PROTOCOLS as readonly string[]).includes(value)
+function isKind(value: string): value is EnvironmentKind {
+    return (PROTOCOLS as readonly string[]).includes(value)
 }
 
 export default function ProjectsPage() {
@@ -290,11 +290,18 @@ export default function ProjectsPage() {
 
                                     {p.supported ? (
                                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                                            {isKind(p.environmentKind) && (
-                                                <span className="rounded bg-muted px-1.5 py-0.5 font-medium">
-                                                    {PROTOCOL_INFO[p.environmentKind].label}
+                                            {p.protocols.filter(isKind).map((kind) => (
+                                                <span
+                                                    key={kind}
+                                                    className="flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-medium"
+                                                >
+                                                    <span
+                                                        className="h-2 w-2 rounded-full"
+                                                        style={{ background: PROTOCOL_COLORS[kind] }}
+                                                    />
+                                                    {PROTOCOL_INFO[kind].label}
                                                 </span>
-                                            )}
+                                            ))}
                                             <span>{tp('count.devices', p.deviceCount)}</span>
                                         </div>
                                     ) : (

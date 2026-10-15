@@ -37,7 +37,7 @@ export const setupEn: Translations<typeof setupRu> = {
     'import.done': 'Project "{name}" imported',
 
     'setup.newProject': 'New project',
-    'setup.newProject.text': 'Choose a protocol and a connection interface. All settings can be changed later.',
+    'setup.newProject.text': 'Protocols and devices are added later on the diagram: right-click the PC — “Add protocol”.',
     'setup.name': 'Project name',
     'setup.namePlaceholder': 'Pump station, unit 1',
     'setup.protocol': 'Protocol',

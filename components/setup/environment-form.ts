@@ -76,22 +76,6 @@ export function createDraft(kind: EnvironmentKind): EnvironmentDraft {
     return { kind, link: defaultLink(kind), protocol: getDefaults(kind, 'protocol'), scan: getDefaults(kind, 'scan') }
 }
 
-/** Смена протокола: канал того же типа сохраняется (тот же COM-порт, тот же интерфейс). */
-export function changeKind(draft: EnvironmentDraft, kind: EnvironmentKind): EnvironmentDraft {
-    const next = createDraft(kind)
-    if (draft.link.type === next.link.type) {
-        next.link = draft.link
-        if (
-            next.link.type === 'serial' &&
-            kind === 'bacnet-mstp' &&
-            !(BACNET_MSTP_BAUD_RATES as readonly number[]).includes(next.link.baudRate)
-        ) {
-            next.link = { ...next.link, baudRate: 38400 }
-        }
-    }
-    return next
-}
-
 export function draftFromEnvironment(env: ProjectEnvironment): EnvironmentDraft {
     return {
         kind: env.kind,

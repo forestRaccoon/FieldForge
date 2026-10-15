@@ -1,40 +1,23 @@
 import { randomUUID } from 'node:crypto'
 import {
     AppError,
-    EnvironmentSchema,
     PROJECT_FORMAT_VERSION,
-    PROTOCOL_INFO,
-    formatZodIssues,
     getUsedProfileKeys,
     type Profile,
     type Project,
 } from '@core/models'
 import { profileRegistry } from '@core/profiles'
-import { isProtocolAvailable } from '@core/protocols/catalog'
 import { deleteProjectFile, findProjectFileName, readProjectFile, writeProjectFile } from './ProjectLoader'
 import { deleteProjectCover } from './ProjectCover'
 
-/** environment — без id; id присваивается здесь. */
-export async function createProject(
-    name: string,
-    environment: Record<string, unknown>
-): Promise<{ project: Project; fileName: string }> {
-    const env = EnvironmentSchema.safeParse({ ...environment, id: randomUUID() })
-    if (!env.success) {
-        throw new AppError('schema', 'Настройки окружения не прошли проверку', {}, formatZodIssues(env.error, environment))
-    }
-    if (!isProtocolAvailable(env.data.kind)) {
-        throw new AppError('protocol-unsupported', `${PROTOCOL_INFO[env.data.kind].label} пока не поддерживается`, {
-            kind: env.data.kind,
-        })
-    }
-
+/** Пустой проект: протоколы ПК и устройства добавляются на схеме. */
+export async function createProject(name: string): Promise<{ project: Project; fileName: string }> {
     const now = new Date().toISOString()
     return writeProjectFile(
         {
             formatVersion: PROJECT_FORMAT_VERSION,
             meta: { projectId: randomUUID(), name: name.trim(), createdAt: now, modifiedAt: now },
-            environments: [env.data],
+            environments: [],
             devices: [],
         },
         { create: true }

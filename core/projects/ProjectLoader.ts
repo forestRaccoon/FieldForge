@@ -25,7 +25,8 @@ export interface ProjectSummary {
     name: string
     modifiedAt: string | null
     deviceCount: number
-    environmentKind: string | null
+    /** Протоколы ПК в порядке добавления. */
+    protocols: string[]
     /** Обложка проекта; null — показывается рисунок по умолчанию. */
     imageUrl: string | null
     formatVersion: string | null
@@ -68,7 +69,7 @@ export async function listProjectSummaries(): Promise<ProjectSummary[]> {
             name: fileName,
             modifiedAt: null,
             deviceCount: 0,
-            environmentKind: null,
+            protocols: [],
             imageUrl: null,
             formatVersion: null,
             supported: false,
@@ -94,9 +95,11 @@ export async function listProjectSummaries(): Promise<ProjectSummary[]> {
                     if (typeof meta.modifiedAt === 'string') summary.modifiedAt = meta.modifiedAt
                 }
                 if (Array.isArray(json.devices)) summary.deviceCount = json.devices.length
-                const envs = json.environments
-                if (Array.isArray(envs) && isRecord(envs[0]) && typeof envs[0].kind === 'string') {
-                    summary.environmentKind = envs[0].kind
+                if (Array.isArray(json.environments)) {
+                    const kinds = json.environments
+                        .map((e) => (isRecord(e) && typeof e.kind === 'string' ? e.kind : null))
+                        .filter((k): k is string => k !== null)
+                    summary.protocols = [...new Set(kinds)]
                 }
             }
         } catch (e) {

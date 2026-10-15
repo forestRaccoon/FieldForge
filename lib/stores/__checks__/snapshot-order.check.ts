@@ -2,7 +2,7 @@
 // Повторное открытие проекта: события потока пришли раньше ответа на открытие — старый снимок не затирает их.
 import assert from 'node:assert/strict'
 import type { RuntimeSnapshot } from '@core/runtime/types'
-import { useProjectStore } from '../project.store'
+import { useProjectStore } from '@lib/stores/project.store'
 
 const PID = '11111111-1111-4111-8111-111111111111'
 const DEV = '22222222-2222-4222-8222-222222222222'
