@@ -75,7 +75,15 @@ export interface RuntimeSnapshot {
     watch: WatchTarget | null
     pendingLinkPatch: PendingLinkPatch | null
     history: HistoryInfo
+    /**
+     * Номер последнего разосланного события. Снимок из ответа на запрос может прийти
+     * позже событий потока — клиент отбрасывает снимок старше уже полученных событий.
+     */
+    seq: number
 }
+
+/** Событие в потоке: с порядковым номером. */
+export type SequencedEvent = RuntimeEvent & { seq?: number }
 
 /** Сколько шагов можно отменить и вернуть (Ctrl+Z / Ctrl+Shift+Z). */
 export interface HistoryInfo {
@@ -212,6 +220,7 @@ export const MetaPatchSchema = z
     .object({
         name: z.string().trim().min(1).max(200).optional(),
         description: z.string().max(10_000).optional(),
+        autosave: z.boolean().optional(),
     })
     .strict()
 export type MetaPatch = z.infer<typeof MetaPatchSchema>

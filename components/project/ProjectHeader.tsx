@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, Check, CircleDot, Download, Loader2, PencilLine, Power, Redo2, Save, Undo2 } from 'lucide-react'
+import { ArrowLeft, Check, CircleDot, Download, Loader2, PencilLine, Power, Redo2, Save, Timer, TimerOff, Undo2 } from 'lucide-react'
 import { PROTOCOL_COLORS, PROTOCOL_INFO } from '@core/models'
 import { runtimeApi } from '@lib/api'
 import { ask, countEdits, useProjectStore } from '@lib/stores'
 import { useCtrlHotkey, useErrorToast, useProjectCommands } from '@lib/hooks'
+import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 
@@ -20,6 +21,7 @@ export function ProjectHeader() {
     const envs = useProjectStore((s) => s.project?.environments)
     const history = useProjectStore((s) => s.history)
     const autosavedAt = useProjectStore((s) => s.autosavedAt)
+    const autosave = useProjectStore((s) => s.project?.meta.autosave ?? true)
     const { save, saving, exportProject, rename, travel } = useProjectCommands()
     const showError = useErrorToast()
     const [closing, setClosing] = useState(false)
@@ -52,6 +54,15 @@ export function ProjectHeader() {
         const s = useProjectStore.getState()
         if (s.dirty && s.loadState === 'ready') void save()
     })
+
+    async function toggleAutosave() {
+        try {
+            const { project } = await runtimeApi.updateMeta({ autosave: !autosave })
+            useProjectStore.getState().applyProject(project)
+        } catch (e) {
+            showError(e)
+        }
+    }
 
     // Ctrl+Z — отменить, Ctrl+Shift+Z / Ctrl+Y — вернуть. В полях ввода работает обычная отмена текста
     useEffect(() => {
@@ -103,6 +114,19 @@ export function ProjectHeader() {
                                 : t('project.allSaved')}
                         </span>
                     )}
+                    <button
+                        type="button"
+                        onClick={() => void toggleAutosave()}
+                        disabled={!ready}
+                        title={t(autosave ? 'project.autosave.onHint' : 'project.autosave.offHint')}
+                        className={cn(
+                            'flex items-center gap-1 rounded px-1 transition-colors hover:bg-muted hover:text-foreground',
+                            autosave ? 'text-muted-foreground' : 'text-muted-foreground/60'
+                        )}
+                    >
+                        {autosave ? <Timer className="h-3 w-3" /> : <TimerOff className="h-3 w-3" />}
+                        {t(autosave ? 'project.autosave.on' : 'project.autosave.off')}
+                    </button>
                     {editsCount > 0 && (
                         <span className="flex items-center gap-1 text-status-warning">
                             <PencilLine className="h-3 w-3" />

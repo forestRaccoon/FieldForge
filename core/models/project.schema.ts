@@ -122,6 +122,8 @@ const ProjectMetaSchema = z
         description: z.string().max(10_000).optional(),
         createdAt: IsoDateSchema,
         modifiedAt: IsoDateSchema,
+        /** Автосохранение раз в 2 минуты при несохранённых изменениях. */
+        autosave: z.boolean().default(true),
         lastScan: z
             .object({
                 at: IsoDateSchema,

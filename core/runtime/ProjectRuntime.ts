@@ -66,6 +66,7 @@ import {
     type ReadResponse,
     type RuntimeEvent,
     type RuntimeSnapshot,
+    type SequencedEvent,
     type ScanResultItem,
     type WatchTarget,
     type WriteKeyResult,
@@ -120,12 +121,13 @@ function readEnvironmentInput(input: unknown): Record<string, unknown> {
  */
 class ProjectRuntimeImpl {
     private state: OpenState | null = null
-    private readonly listeners = new Listeners<RuntimeEvent>()
+    private readonly listeners = new Listeners<SequencedEvent>()
     private subscribers = 0
     private idleTimer: ReturnType<typeof setTimeout> | null = null
     private idleDisconnected = false
     private lock: Promise<unknown> = Promise.resolve()
     private autosaveTimer: ReturnType<typeof setInterval> | null = null
+    private seq = 0
 
     // ===========================================================================
     // ОТКРЫТИЕ И ЗАКРЫТИЕ
@@ -234,7 +236,8 @@ class ProjectRuntimeImpl {
     private startAutosave(): void {
         if (this.autosaveTimer) clearInterval(this.autosaveTimer)
         this.autosaveTimer = setInterval(() => {
-            if (!this.state?.dirty) return
+            // Автосохранение выключено в настройках проекта — пишет только пользователь
+            if (!this.state?.dirty || !this.state.project.meta.autosave) return
             this.save()
                 .then(({ fileName }) => {
                     log.info(`Автосохранение: ${fileName}`)
@@ -749,7 +752,7 @@ class ProjectRuntimeImpl {
      * Пока есть подписчики (вкладки с потоком событий), связь держится.
      * После ухода последнего — отключение через IDLE_DISCONNECT_MS; вернувшийся подключает снова.
      */
-    subscribe(listener: (event: RuntimeEvent) => void): () => void {
+    subscribe(listener: (event: SequencedEvent) => void): () => void {
         const remove = this.listeners.add(listener)
         this.subscribers++
         this.clearIdle()
@@ -1088,6 +1091,7 @@ class ProjectRuntimeImpl {
             watch,
             pendingLinkPatch: s.pendingLinkPatch,
             history: { undo: s.undo.length, redo: s.redo.length },
+            seq: this.seq,
         }
     }
 
@@ -1096,7 +1100,7 @@ class ProjectRuntimeImpl {
     }
 
     private emit(event: RuntimeEvent): void {
-        this.listeners.emit(event)
+        this.listeners.emit({ ...event, seq: ++this.seq })
     }
 
     private scheduleIdle(): void {

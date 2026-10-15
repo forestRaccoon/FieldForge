@@ -22,6 +22,7 @@ import type {
     PendingLinkPatch,
     RuntimeEvent,
     RuntimeSnapshot,
+    SequencedEvent,
     WatchTarget,
 } from '@core/runtime/types'
 import { getBaseValue, valuesEqual } from '@core/values'
@@ -67,6 +68,8 @@ interface ProjectData {
     history: HistoryInfo
     /** Время последнего автосохранения в этой сессии. */
     autosavedAt: string | null
+    /** Номер последнего применённого события потока (см. RuntimeSnapshot.seq). */
+    seq: number
 
     selectedDeviceId: string | null
     activeSection: SectionName
@@ -80,7 +83,7 @@ interface ProjectActions {
     beginLoad: (projectId: string) => void
     loadFailed: (error: ClientErrorInfo) => void
     applySnapshot: (snapshot: RuntimeSnapshot) => void
-    applyEvent: (event: RuntimeEvent) => void
+    applyEvent: (event: SequencedEvent) => void
     /** Ответ команды с изменённым проектом — применяем сразу, не дожидаясь события. */
     applyProject: (project: Project, dirty?: boolean) => void
     setSaved: (fileName: string) => void
@@ -122,6 +125,7 @@ const INITIAL: ProjectData = {
     pendingLinkPatch: null,
     history: { undo: 0, redo: 0 },
     autosavedAt: null,
+    seq: 0,
     selectedDeviceId: null,
     activeSection: 'configuration',
     edits: {},
@@ -187,6 +191,7 @@ function snapshotPatch(s: ProjectData, snap: RuntimeSnapshot): Partial<ProjectDa
         watch: snap.watch,
         pendingLinkPatch: snap.pendingLinkPatch,
         history: snap.history,
+        seq: snap.seq,
         // Незаписанные правки этого же проекта сохраняются (переход по страницам, переподключение)
         edits: prune(s.edits, ids),
         sent: prune(s.sent, ids),
@@ -220,6 +225,40 @@ function valuesPatch(
     }
 }
 
+function applyRuntimeEvent(s: ProjectData, event: RuntimeEvent): Partial<ProjectData> {
+    // Пока открыт чужой проект, события относятся к нему — игнорируем
+    if (s.loadState === 'replaced' && event.type !== 'snapshot') return {}
+
+    switch (event.type) {
+        case 'snapshot':
+            if (s.projectId && event.snapshot.project.meta.projectId !== s.projectId) {
+                return s.project ? { loadState: 'replaced' } : {}
+            }
+            return snapshotPatch(s, event.snapshot)
+        case 'project':
+            if (!s.project || event.project.meta.projectId !== s.projectId) return {}
+            return projectPatch(s, event.project, event.fileName, event.dirty)
+        case 'profiles':
+            return { profiles: event.profiles, missingProfiles: event.missingProfiles }
+        case 'connection':
+            return { connections: { ...s.connections, [event.environmentId]: event.connection } }
+        case 'device':
+            return { devices: { ...s.devices, [event.deviceId]: event.state } }
+        case 'values':
+            return valuesPatch(s, event.deviceId, event.values, event.errors, event.reset === true)
+        case 'watch':
+            return { watch: event.watch }
+        case 'pendingLinkPatch':
+            return { pendingLinkPatch: event.pending }
+        case 'history':
+            return { history: event.history }
+        case 'autosaved':
+            return { autosavedAt: new Date().toISOString() }
+        case 'closed':
+            return s.loadState === 'ready' ? { loadState: 'closed' } : {}
+    }
+}
+
 // =============================================================================
 // СТОР
 // =============================================================================
@@ -238,41 +277,19 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
     loadFailed: (error) => set({ loadState: 'error', loadError: error }),
 
-    applySnapshot: (snapshot) => set((s) => snapshotPatch(s, snapshot)),
+    // Ответ на открытие пришёл позже событий потока — он устарел, состояние уже актуальное
+    applySnapshot: (snapshot) =>
+        set((s) =>
+            s.projectId === snapshot.project.meta.projectId && s.loadState === 'ready' && snapshot.seq < s.seq
+                ? {}
+                : snapshotPatch(s, snapshot)
+        ),
 
     applyEvent: (event) =>
         set((s): Partial<ProjectData> => {
-            // Пока открыт чужой проект, события относятся к нему — игнорируем
-            if (s.loadState === 'replaced' && event.type !== 'snapshot') return {}
-
-            switch (event.type) {
-                case 'snapshot':
-                    if (s.projectId && event.snapshot.project.meta.projectId !== s.projectId) {
-                        return s.project ? { loadState: 'replaced' } : {}
-                    }
-                    return snapshotPatch(s, event.snapshot)
-                case 'project':
-                    if (!s.project || event.project.meta.projectId !== s.projectId) return {}
-                    return projectPatch(s, event.project, event.fileName, event.dirty)
-                case 'profiles':
-                    return { profiles: event.profiles, missingProfiles: event.missingProfiles }
-                case 'connection':
-                    return { connections: { ...s.connections, [event.environmentId]: event.connection } }
-                case 'device':
-                    return { devices: { ...s.devices, [event.deviceId]: event.state } }
-                case 'values':
-                    return valuesPatch(s, event.deviceId, event.values, event.errors, event.reset === true)
-                case 'watch':
-                    return { watch: event.watch }
-                case 'pendingLinkPatch':
-                    return { pendingLinkPatch: event.pending }
-                case 'history':
-                    return { history: event.history }
-                case 'autosaved':
-                    return { autosavedAt: new Date().toISOString() }
-                case 'closed':
-                    return s.loadState === 'ready' ? { loadState: 'closed' } : {}
-            }
+            const patch = applyRuntimeEvent(s, event)
+            // Снимок задаёт номер сам; после перезапуска сервера номера начинаются заново — берём последний
+            return event.seq !== undefined && event.type !== 'snapshot' ? { ...patch, seq: event.seq } : patch
         }),
 
     applyProject: (project, dirty = true) =>
