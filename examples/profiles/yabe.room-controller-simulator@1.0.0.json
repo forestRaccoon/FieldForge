@@ -1,0 +1,226 @@
+{
+    "schemaVersion": "2.0",
+    "id": "8e3b6a52-1c4f-4d7e-a9b0-62f5c3d1e7a4",
+    "code": "yabe.room-controller-simulator",
+    "version": "1.0.0",
+    "vendor": "YABE",
+    "model": "RoomController Simulator",
+    "type": { "ru": "Симулятор (временно вместо ПЧ)", "en": "Simulator (stand-in for a drive)" },
+    "category": "vfd",
+    "description": {
+        "ru": "Free RoomController Simulator (F. Chaxel, 2015) из комплекта YABE. Объекты по Address Space симулятора.",
+        "en": "Free RoomController Simulator (F. Chaxel, 2015) from the YABE package. Objects as in the simulator address space."
+    },
+    "protocols": ["bacnet-ip"],
+    "defaults": {
+        "bacnet": { "deviceInstance": 4128969, "port": 47808 }
+    },
+    "identification": {
+        "bacnet": {
+            "fingerprint": [
+                {
+                    "address": { "objectType": "device", "property": "objectName" },
+                    "expected": "RoomController.Simulator"
+                },
+                {
+                    "address": { "objectType": "analogInput", "instance": 0, "property": "objectName" },
+                    "expected": "Temperature.Indoor",
+                    "optional": true
+                }
+            ]
+        }
+    },
+
+    "configuration": {
+        "groups": [
+            { "id": "setpoints", "name": { "ru": "Уставки", "en": "Setpoints" } },
+            { "id": "modes", "name": { "ru": "Режимы", "en": "Modes" } }
+        ],
+        "parameters": [
+            {
+                "key": "setpoint_1",
+                "group": "setpoints",
+                "name": { "ru": "Уставка 1", "en": "Setpoint 1" },
+                "description": { "ru": "Setpoint.1 (AV:1)", "en": "Setpoint.1 (AV:1)" },
+                "address": { "bacnet": { "objectType": "analogValue", "instance": 1, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "rw",
+                "valueType": "numeric",
+                "min": 5,
+                "max": 40,
+                "decimals": 1,
+                "unit": { "ru": "°C", "en": "°C" },
+                "default": 25
+            },
+            {
+                "key": "setpoint_2",
+                "group": "setpoints",
+                "name": { "ru": "Уставка 2", "en": "Setpoint 2" },
+                "description": { "ru": "Setpoint.2 (AV:2)", "en": "Setpoint.2 (AV:2)" },
+                "address": { "bacnet": { "objectType": "analogValue", "instance": 2, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "rw",
+                "valueType": "numeric",
+                "min": 5,
+                "max": 40,
+                "decimals": 1,
+                "unit": { "ru": "°C", "en": "°C" },
+                "default": 19
+            },
+            {
+                "key": "setpoint_3",
+                "group": "setpoints",
+                "name": { "ru": "Уставка 3", "en": "Setpoint 3" },
+                "description": { "ru": "Setpoint.3 (AV:3)", "en": "Setpoint.3 (AV:3)" },
+                "address": { "bacnet": { "objectType": "analogValue", "instance": 3, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "rw",
+                "valueType": "numeric",
+                "min": 5,
+                "max": 40,
+                "decimals": 1,
+                "unit": { "ru": "°C", "en": "°C" },
+                "default": 17
+            },
+            {
+                "key": "state",
+                "group": "modes",
+                "name": { "ru": "Режим", "en": "State" },
+                "description": {
+                    "ru": "State (MV:0). Тексты состояний симулятора не известны — показаны номера.",
+                    "en": "State (MV:0). Simulator state texts are unknown — numbers are shown."
+                },
+                "address": { "bacnet": { "objectType": "multiStateValue", "instance": 0, "property": "presentValue" } },
+                "type": { "kind": "int", "size": 2, "signed": false },
+                "access": "rw",
+                "valueType": "enum",
+                "values": {
+                    "1": { "ru": "Состояние 1", "en": "State 1" },
+                    "2": { "ru": "Состояние 2", "en": "State 2" },
+                    "3": { "ru": "Состояние 3", "en": "State 3" },
+                    "4": { "ru": "Состояние 4", "en": "State 4" }
+                }
+            },
+            {
+                "key": "ventilation_level",
+                "group": "modes",
+                "name": { "ru": "Уровень вентиляции", "en": "Ventilation level" },
+                "description": { "ru": "State.VentilationLevel (MV:1)", "en": "State.VentilationLevel (MV:1)" },
+                "address": { "bacnet": { "objectType": "multiStateValue", "instance": 1, "property": "presentValue" } },
+                "type": { "kind": "int", "size": 2, "signed": false },
+                "access": "rw",
+                "valueType": "enum",
+                "values": {
+                    "1": { "ru": "Уровень 1", "en": "Level 1" },
+                    "2": { "ru": "Уровень 2", "en": "Level 2" },
+                    "3": { "ru": "Уровень 3", "en": "Level 3" },
+                    "4": { "ru": "Уровень 4", "en": "Level 4" }
+                }
+            }
+        ]
+    },
+
+    "monitoring": {
+        "groups": [
+            { "id": "temperatures", "name": { "ru": "Температуры", "en": "Temperatures" } },
+            { "id": "states", "name": { "ru": "Состояния", "en": "States" } },
+            { "id": "info", "name": { "ru": "Сведения", "en": "Information" } }
+        ],
+        "parameters": [
+            {
+                "key": "temp_indoor",
+                "group": "temperatures",
+                "name": { "ru": "Температура в помещении", "en": "Indoor temperature" },
+                "description": { "ru": "Temperature.Indoor (AI:0)", "en": "Temperature.Indoor (AI:0)" },
+                "address": { "bacnet": { "objectType": "analogInput", "instance": 0, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "r",
+                "valueType": "numeric",
+                "decimals": 1,
+                "unit": { "ru": "°C", "en": "°C" }
+            },
+            {
+                "key": "temp_water",
+                "group": "temperatures",
+                "name": { "ru": "Температура гликоля", "en": "Glycol water temperature" },
+                "description": { "ru": "Temperature.Water (AI:1)", "en": "Temperature.Water (AI:1)" },
+                "address": { "bacnet": { "objectType": "analogInput", "instance": 1, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "r",
+                "valueType": "numeric",
+                "decimals": 1,
+                "unit": { "ru": "°C", "en": "°C" }
+            },
+            {
+                "key": "temp_outdoor",
+                "group": "temperatures",
+                "name": { "ru": "Наружная температура", "en": "Outdoor temperature" },
+                "description": { "ru": "Temperature.Outdoor (AI:2)", "en": "Temperature.Outdoor (AI:2)" },
+                "address": { "bacnet": { "objectType": "analogInput", "instance": 2, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "r",
+                "valueType": "numeric",
+                "decimals": 1,
+                "unit": { "ru": "°C", "en": "°C" }
+            },
+            {
+                "key": "setpoint_effective",
+                "group": "temperatures",
+                "name": { "ru": "Действующая уставка", "en": "Effective setpoint" },
+                "description": { "ru": "SetPoint.Value (AV:0)", "en": "SetPoint.Value (AV:0)" },
+                "address": { "bacnet": { "objectType": "analogValue", "instance": 0, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "r",
+                "valueType": "numeric",
+                "decimals": 1,
+                "unit": { "ru": "°C", "en": "°C" }
+            },
+            {
+                "key": "heater",
+                "group": "states",
+                "name": { "ru": "Нагреватель", "en": "Heater" },
+                "description": { "ru": "State.Heater (BV:0)", "en": "State.Heater (BV:0)" },
+                "address": { "bacnet": { "objectType": "binaryValue", "instance": 0, "property": "presentValue" } },
+                "type": { "kind": "int", "size": 2, "signed": false },
+                "access": "r",
+                "valueType": "enum",
+                "values": {
+                    "0": { "ru": "Выключен", "en": "Off" },
+                    "1": { "ru": "Включён", "en": "On" }
+                }
+            },
+            {
+                "key": "chiller",
+                "group": "states",
+                "name": { "ru": "Охладитель", "en": "Chiller" },
+                "description": { "ru": "State.Chiller (BV:1)", "en": "State.Chiller (BV:1)" },
+                "address": { "bacnet": { "objectType": "binaryValue", "instance": 1, "property": "presentValue" } },
+                "type": { "kind": "int", "size": 2, "signed": false },
+                "access": "r",
+                "valueType": "enum",
+                "values": {
+                    "0": { "ru": "Выключен", "en": "Off" },
+                    "1": { "ru": "Включён", "en": "On" }
+                }
+            },
+            {
+                "key": "device_name",
+                "group": "info",
+                "name": { "ru": "Имя устройства", "en": "Device name" },
+                "address": { "bacnet": { "objectType": "device", "property": "objectName" } },
+                "type": { "kind": "string", "encoding": "utf8", "maxSize": 64 },
+                "access": "r",
+                "valueType": "text"
+            },
+            {
+                "key": "device_description",
+                "group": "info",
+                "name": { "ru": "Описание", "en": "Description" },
+                "address": { "bacnet": { "objectType": "device", "property": "description" } },
+                "type": { "kind": "string", "encoding": "utf8", "maxSize": 128 },
+                "access": "r",
+                "valueType": "text"
+            }
+        ]
+    }
+}
