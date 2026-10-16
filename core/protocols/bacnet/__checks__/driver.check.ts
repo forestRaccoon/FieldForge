@@ -10,6 +10,7 @@ import { BacnetDriver } from '@core/protocols/bacnet/driver'
 const DEVICE_PORT = 47851
 const CLIENT_PORT = 47852
 const INSTANCE = 2001
+const MUTE_INSTANCE = 3000
 
 // --- имитатор устройства -----------------------------------------------------
 
@@ -52,9 +53,13 @@ sim.on('message', (msg, rinfo) => {
     const apduType = msg[p] >> 4
     const reply = (apdu: number[]) => sim.send(frame(apdu), rinfo.port, rinfo.address)
     if (apduType === 1 && msg[p + 1] === 8) {
-        // Who-Is → I-Am: device 2001, maxAPDU 1476, segmentation none (3), vendor 999
-        const id = 8 * 0x400000 + INSTANCE
-        reply([0x10, 0x00, 0xc4, id >>> 24, (id >> 16) & 0xff, (id >> 8) & 0xff, id & 0xff, 0x22, 0x05, 0xc4, 0x91, 0x03, 0x22, 0x03, 0xe7])
+        // Who-Is → I-Am (maxAPDU 1476, segmentation none, vendor 999) — как широковещательный:
+        // на порт 47808-аналог (CLIENT_PORT), а не на порт, с которого пришёл Who-Is
+        for (const instance of [INSTANCE, MUTE_INSTANCE]) {
+            const id = 8 * 0x400000 + instance
+            const iAm = [0x10, 0x00, 0xc4, id >>> 24, (id >> 16) & 0xff, (id >> 8) & 0xff, id & 0xff, 0x22, 0x05, 0xc4, 0x91, 0x03, 0x22, 0x03, 0xe7]
+            sim.send(frame(iAm), CLIENT_PORT, '127.0.0.1')
+        }
         return
     }
     if (apduType !== 0) return
@@ -69,6 +74,7 @@ sim.on('message', (msg, rinfo) => {
     const property = msg.readUIntBE(p + 1, propLen)
     p += 1 + propLen
     const key = `${Math.floor(objectId / 0x400000)}:${objectId % 0x400000}:${property}`
+    if (objectId === 8 * 0x400000 + MUTE_INSTANCE) return // отвечает на Who-Is, но молчит на чтение
     if (service === 12) {
         const value = objects.get(key)
         if (!value) return reply([0x50, invokeId, 12, 0x91, 1, 0x91, 31]) // object: unknown-object
@@ -108,8 +114,15 @@ async function main() {
     assert.equal(driver.getStatus().state, 'connected')
 
     // Сканирование: Who-Is → I-Am → опознание по объекту device
+    // I-Am пришли на прослушивающий порт, ответы на чтение — на порт отправки запросов
+    const started = Date.now()
     const found = await driver.scan(driver.parseScanRequest({ timeout: 400 }), [profile], new AbortController().signal)
-    assert.equal(found.length, 1)
+    assert.equal(found.length, 2)
+    const mute = found.find((f) => (f.address as BacnetIpAddress).deviceInstance === MUTE_INSTANCE)!
+    assert.equal(mute.identification.method, null, 'молчащее устройство найдено, но не опознано')
+    // Who-Is 400 мс + опознание; молчащее — один таймаут, без перебора всех свойств
+    assert.ok(Date.now() - started < 2000, `сканирование заняло ${Date.now() - started} мс`)
+    found.splice(found.indexOf(mute), 1)
     const address = found[0].address as BacnetIpAddress
     assert.equal(address.deviceInstance, INSTANCE)
     assert.equal(found[0].identification.method, 'identity')

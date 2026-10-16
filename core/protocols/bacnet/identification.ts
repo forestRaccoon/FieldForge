@@ -115,7 +115,8 @@ export async function identifyBacnetDevice(
         const v: BacnetValue = await driver.readProperty(address, 8, address.deviceInstance, 120, options)
         if (v.tag === 'number') vendorId = v.value
     } catch (e) {
-        if (!isMismatchError(e)) throw e
+        // Молчит на первом же запросе — остальные свойства тоже не ответят: не ждём их таймауты
+        if (!isMismatchError(e) || isProtocolError(e, 'timeout')) throw e
     }
     const [modelName, vendorName, firmware, objectName] = await Promise.all([
         prop('modelName'),

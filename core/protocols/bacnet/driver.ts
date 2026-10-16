@@ -96,8 +96,12 @@ function deviceError(service: number, errorClass: number, errorCode: number): De
 }
 
 /**
- * BACnet/IP-клиент: один UDP-сокет (порт protocol.localPort), запросы по одному через очередь
- * с приоритетами — опросы и действия пользователя не перемешиваются.
+ * BACnet/IP-клиент, два UDP-сокета:
+ *  - client — свободный порт: запросы и Who-Is, ответы приходят только сюда. Если бы запросы шли
+ *    с 47808, а на этом же ПК работает другое BACnet-приложение (симулятор, YABE), Windows отдаёт
+ *    адресный ответ одному из сокетов на порту — часто чужому, и опрос висит на таймаутах;
+ *  - listener — protocol.localPort (47808): широковещательные I-Am (устройства часто отвечают так).
+ * Запросы — по одному через очередь с приоритетами: опросы и действия пользователя не перемешиваются.
  * shortcut: регистрация foreign device в BBMD (protocol.bbmd) не выполняется — устройства
  * в другой подсети доступны только через маршрутизатор с адресом в нашей; нужна для сетей за BBMD.
  */
@@ -106,7 +110,8 @@ export class BacnetDriver implements ProtocolDriver {
     readonly family = 'bacnet' as const
 
     private env: BacnetIpEnvironment
-    private readonly link: UdpLink
+    private readonly client: UdpLink
+    private readonly listener: UdpLink
     private readonly queue = new RequestQueue()
     private readonly pending = new Map<number, Pending>()
     private readonly statusListeners = new Listeners<DriverStatus>()
@@ -120,11 +125,13 @@ export class BacnetDriver implements ProtocolDriver {
     constructor(env: ProjectEnvironment) {
         if (env.kind !== 'bacnet-ip') throw new Error(`Окружение ${env.kind} не является BACnet/IP`)
         this.env = env
-        this.link = new UdpLink({ localPort: env.protocol.localPort, broadcast: true })
+        this.client = new UdpLink({ localPort: 0, broadcast: true })
+        this.listener = new UdpLink({ localPort: env.protocol.localPort, broadcast: true })
         this.status = { state: 'stopped', error: null, description: this.describe(), endpoints: [] }
         this.unsubscribe.push(
-            this.link.onMessage((data, from) => this.onMessage(data, from)),
-            this.link.onClose((e) => {
+            this.client.onMessage((data, from) => this.onMessage(data, from)),
+            this.listener.onMessage((data, from) => this.onMessage(data, from)),
+            this.client.onClose((e) => {
                 this.failPending(new ProtocolError('link', e.message))
                 if (this.running) this.setStatus('error', e.message)
             })
@@ -139,19 +146,22 @@ export class BacnetDriver implements ProtocolDriver {
         this.running = true
         this.setStatus('connecting', null)
         try {
-            await this.link.open()
-            this.setStatus('connected', null)
+            await this.client.open()
         } catch (e) {
-            // Порт занят (другое BACnet-приложение) — состояние «ошибка», текст причины в интерфейсе
             this.setStatus('error', toError(e).message)
+            return
         }
+        // Без прослушивающего порта работают чтение и запись; не будут видны только широковещательные I-Am
+        await this.listener.open().catch((e: unknown) => log.warn(`Порт ${this.env.protocol.localPort} не открыт: ${toError(e).message}`))
+        this.setStatus('connected', null)
     }
 
     async stop(): Promise<void> {
         this.running = false
         this.queue.rejectAll(closedError())
         this.failPending(closedError())
-        await this.link.close()
+        await this.client.close()
+        await this.listener.close()
         this.setStatus('stopped', null)
     }
 
@@ -300,7 +310,7 @@ export class BacnetDriver implements ProtocolDriver {
      */
     async scan(raw: unknown, catalog: Profile[], signal: AbortSignal, callbacks: ScanCallbacks = {}): Promise<ScanFound[]> {
         const request = raw as ScanRequest
-        if (!this.link.isOpen()) throw new ProtocolError('closed', 'Связь BACnet/IP не открыта')
+        if (!this.client.isOpen()) throw new ProtocolError('closed', 'Связь BACnet/IP не открыта')
         const range = request.instanceRange ?? this.env.scan.instanceRange
         const seen = new Map<number, BacnetIpAddress>()
 
@@ -311,7 +321,7 @@ export class BacnetDriver implements ProtocolDriver {
             seen.set(deviceInstance, { host: from.host, deviceInstance, ...(port ? { port } : {}) })
         })
         try {
-            await this.link.send(encodeWhoIs(range), { host: this.broadcastAddress(), port: this.env.protocol.port })
+            await this.client.send(encodeWhoIs(range), { host: this.broadcastAddress(), port: this.env.protocol.port })
             // Слушаем ответы; прогресс — первая половина шкалы
             const started = Date.now()
             while (Date.now() - started < request.timeout && !signal.aborted) {
@@ -339,7 +349,8 @@ export class BacnetDriver implements ProtocolDriver {
             })
             let identification: IdentificationResult = { method: null, identity: null, candidates: [] }
             try {
-                identification = await this.identify(address, catalog, { priority: 'scan', signal })
+                // Одна повторная попытка: молчащее устройство не задерживает сканирование надолго
+                identification = await this.identify(address, catalog, { priority: 'scan', signal, retries: Math.min(1, this.env.protocol.retries) })
             } catch (e) {
                 if (signal.aborted) break
                 log.debug(`Опознание #${address.deviceInstance}: ${toError(e).message}`)
@@ -370,7 +381,7 @@ export class BacnetDriver implements ProtocolDriver {
         return this.queue.enqueue(
             options.priority,
             async () => {
-                if (!this.link.isOpen()) throw closedError()
+                if (!this.client.isOpen()) throw closedError()
                 let lastError: Error = timeoutError(timeout)
                 for (let attempt = 0; attempt <= retries; attempt++) {
                     if (options.signal?.aborted) throw abortedError()
@@ -416,7 +427,7 @@ export class BacnetDriver implements ProtocolDriver {
                     reject(e)
                 },
             })
-            this.link.send(frame, to).catch((e: unknown) => {
+            this.client.send(frame, to).catch((e: unknown) => {
                 done()
                 reject(new ProtocolError('link', toError(e).message))
             })
