@@ -142,14 +142,14 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
                                         const have = availability.get(s.id) ?? 0
                                         return (
                                             <SelectItem key={s.id} value={s.id}>
-                                                <span className="flex items-center gap-2">
-                                                    <span className="truncate">{s.name}</span>
-                                                    <span className="font-mono text-xs text-muted-foreground">
+                                                <span className="flex min-w-0 items-center gap-2">
+                                                    <span className="min-w-0 truncate">{s.name}</span>
+                                                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
                                                         {addressOf(s)}
                                                     </span>
                                                     <span
                                                         className={cn(
-                                                            'text-xs',
+                                                            'shrink-0 text-xs',
                                                             have === 0 ? 'text-status-warning' : 'text-muted-foreground'
                                                         )}
                                                     >
