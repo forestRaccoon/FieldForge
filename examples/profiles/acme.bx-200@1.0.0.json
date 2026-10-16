@@ -1,0 +1,224 @@
+{
+    "schemaVersion": "2.0",
+    "id": "5b8f2c1e-7d4a-4f3b-9c2e-1a6d8e0f4b21",
+    "code": "acme.bx-200",
+    "version": "1.0.0",
+    "vendor": "ACME Drives",
+    "model": "BX-200",
+    "type": { "ru": "Преобразователь частоты", "en": "Variable frequency drive" },
+    "category": "vfd",
+    "description": {
+        "ru": "Пример профиля ПЧ с BACnet/IP: параметры — объекты BACnet (AV/AI/BI/BO/MSV), свойство presentValue.",
+        "en": "Sample BACnet/IP drive profile: parameters are BACnet objects (AV/AI/BI/BO/MSV), presentValue property."
+    },
+    "protocols": ["bacnet-ip"],
+    "defaults": {
+        "bacnet": { "deviceInstance": 2001, "port": 47808 }
+    },
+    "identification": {
+        "bacnet": {
+            "deviceObject": { "vendorId": 999, "modelName": "BX-200", "firmwareRevision": "1." },
+            "fingerprint": [
+                {
+                    "address": { "objectType": "device", "property": "modelName" },
+                    "expected": "BX-200"
+                },
+                {
+                    "address": { "objectType": "analogValue", "instance": 4, "property": "presentValue" },
+                    "expected": [50, 60],
+                    "optional": true
+                }
+            ]
+        }
+    },
+    "status": { "source": "run_state", "mode": "value", "data": [1] },
+
+    "configuration": {
+        "groups": [
+            { "id": "motor", "name": { "ru": "Двигатель", "en": "Motor" } },
+            { "id": "ramps", "name": { "ru": "Разгон и торможение", "en": "Ramps" } },
+            { "id": "control", "name": { "ru": "Управление", "en": "Control" } }
+        ],
+        "parameters": [
+            {
+                "key": "motor_rated_current",
+                "group": "motor",
+                "name": { "ru": "Номинальный ток двигателя", "en": "Motor rated current" },
+                "address": { "bacnet": { "objectType": "analogValue", "instance": 1, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "rw",
+                "editMode": "stop",
+                "valueType": "numeric",
+                "min": 0.1,
+                "max": 500,
+                "decimals": 1,
+                "unit": { "ru": "А", "en": "A" },
+                "default": 10
+            },
+            {
+                "key": "max_frequency",
+                "group": "motor",
+                "name": { "ru": "Максимальная частота", "en": "Maximum frequency" },
+                "address": { "bacnet": { "objectType": "analogValue", "instance": 4, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "rw",
+                "editMode": "stop",
+                "valueType": "numeric",
+                "min": 10,
+                "max": 400,
+                "decimals": 1,
+                "unit": { "ru": "Гц", "en": "Hz" },
+                "default": 50
+            },
+            {
+                "key": "accel_time",
+                "group": "ramps",
+                "name": { "ru": "Время разгона", "en": "Acceleration time" },
+                "address": { "bacnet": { "objectType": "analogValue", "instance": 2, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "rw",
+                "valueType": "numeric",
+                "min": 0.1,
+                "max": 3600,
+                "decimals": 1,
+                "unit": { "ru": "с", "en": "s" },
+                "default": 10
+            },
+            {
+                "key": "decel_time",
+                "group": "ramps",
+                "name": { "ru": "Время торможения", "en": "Deceleration time" },
+                "address": { "bacnet": { "objectType": "analogValue", "instance": 3, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "rw",
+                "valueType": "numeric",
+                "min": 0.1,
+                "max": 3600,
+                "decimals": 1,
+                "unit": { "ru": "с", "en": "s" },
+                "default": 10
+            },
+            {
+                "key": "control_place",
+                "group": "control",
+                "name": { "ru": "Место управления", "en": "Control place" },
+                "description": {
+                    "ru": "multiStateValue: состояния BACnet нумеруются с 1, здесь значения профиля совпадают с ними.",
+                    "en": "multiStateValue: BACnet states start at 1; profile values match them here."
+                },
+                "address": { "bacnet": { "objectType": "multiStateValue", "instance": 1, "property": "presentValue" } },
+                "type": { "kind": "int", "size": 2, "signed": false },
+                "access": "rw",
+                "editMode": "stop",
+                "valueType": "enum",
+                "values": {
+                    "1": { "ru": "Панель", "en": "Keypad" },
+                    "2": { "ru": "Клеммы", "en": "Terminals" },
+                    "3": { "ru": "BACnet", "en": "BACnet" }
+                },
+                "default": 1
+            },
+            {
+                "key": "run_command",
+                "group": "control",
+                "name": { "ru": "Команда пуск/стоп", "en": "Run/stop command" },
+                "address": { "bacnet": { "objectType": "binaryOutput", "instance": 1, "property": "presentValue" } },
+                "type": { "kind": "int", "size": 2, "signed": false },
+                "access": "rw",
+                "valueType": "enum",
+                "values": {
+                    "0": { "ru": "Стоп", "en": "Stop" },
+                    "1": { "ru": "Пуск", "en": "Run" }
+                }
+            },
+            {
+                "key": "speed_reference",
+                "group": "control",
+                "name": { "ru": "Задание частоты", "en": "Speed reference" },
+                "address": { "bacnet": { "objectType": "analogOutput", "instance": 1, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "rw",
+                "valueType": "numeric",
+                "min": 0,
+                "max": 400,
+                "decimals": 2,
+                "unit": { "ru": "Гц", "en": "Hz" }
+            }
+        ]
+    },
+
+    "monitoring": {
+        "groups": [
+            { "id": "drive", "name": { "ru": "Привод", "en": "Drive" } },
+            { "id": "info", "name": { "ru": "Сведения", "en": "Information" } }
+        ],
+        "parameters": [
+            {
+                "key": "output_frequency",
+                "group": "drive",
+                "name": { "ru": "Выходная частота", "en": "Output frequency" },
+                "address": { "bacnet": { "objectType": "analogInput", "instance": 1, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "r",
+                "valueType": "numeric",
+                "decimals": 2,
+                "unit": { "ru": "Гц", "en": "Hz" }
+            },
+            {
+                "key": "output_current",
+                "group": "drive",
+                "name": { "ru": "Выходной ток", "en": "Output current" },
+                "address": { "bacnet": { "objectType": "analogInput", "instance": 2, "property": "presentValue" } },
+                "type": { "kind": "float", "size": 4 },
+                "access": "r",
+                "valueType": "numeric",
+                "decimals": 1,
+                "unit": { "ru": "А", "en": "A" }
+            },
+            {
+                "key": "run_state",
+                "group": "drive",
+                "name": { "ru": "Состояние", "en": "State" },
+                "address": { "bacnet": { "objectType": "binaryInput", "instance": 1, "property": "presentValue" } },
+                "type": { "kind": "int", "size": 2, "signed": false },
+                "access": "r",
+                "valueType": "enum",
+                "values": {
+                    "0": { "ru": "Остановлен", "en": "Stopped" },
+                    "1": { "ru": "Работает", "en": "Running" }
+                }
+            },
+            {
+                "key": "fault",
+                "group": "drive",
+                "name": { "ru": "Авария", "en": "Fault" },
+                "address": { "bacnet": { "objectType": "binaryInput", "instance": 2, "property": "presentValue" } },
+                "type": { "kind": "int", "size": 2, "signed": false },
+                "access": "r",
+                "valueType": "enum",
+                "values": {
+                    "0": { "ru": "Нет", "en": "None" },
+                    "1": { "ru": "Авария", "en": "Fault" }
+                }
+            },
+            {
+                "key": "device_model",
+                "group": "info",
+                "name": { "ru": "Модель", "en": "Model" },
+                "address": { "bacnet": { "objectType": "device", "property": "modelName" } },
+                "type": { "kind": "string", "encoding": "utf8", "maxSize": 64 },
+                "access": "r",
+                "valueType": "text"
+            },
+            {
+                "key": "firmware",
+                "group": "info",
+                "name": { "ru": "Прошивка", "en": "Firmware" },
+                "address": { "bacnet": { "objectType": "device", "property": "firmwareRevision" } },
+                "type": { "kind": "string", "encoding": "utf8", "maxSize": 32 },
+                "access": "r",
+                "valueType": "text"
+            }
+        ]
+    }
+}

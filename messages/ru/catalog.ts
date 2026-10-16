@@ -109,7 +109,7 @@ export const catalogRu = {
     'settings.about': 'О программе',
     'settings.version': 'Версия {version}',
     'settings.description':
-        'Конфигуратор промышленных устройств: схема подключения, опрос и настройка параметров. Поддерживаются Modbus RTU и Modbus TCP; CANopen, BACnet и EtherNet/IP — в разработке.',
+        'Конфигуратор промышленных устройств: схема подключения, опрос и настройка параметров. Поддерживаются Modbus RTU, Modbus TCP и BACnet/IP; CANopen, BACnet MS/TP и EtherNet/IP — в разработке.',
 
     'archive.title.profiles': 'Импорт архива профилей',
     'archive.title.projects': 'Импорт архива проектов',

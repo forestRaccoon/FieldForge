@@ -1,4 +1,5 @@
 import { AppError, PROTOCOL_INFO, PROTOCOLS, type EnvironmentKind, type LinkType, type ProjectEnvironment, type ProtocolFamily } from '@core/models'
+import { BacnetDriver } from './bacnet/driver'
 import { ModbusDriver } from './modbus/driver'
 import { isModbusEnvironment } from './modbus/network'
 import type { ProtocolDriver } from './types'
@@ -20,7 +21,7 @@ const FACTORIES: Partial<Record<EnvironmentKind, DriverFactory>> = {
     'modbus-rtu': modbus,
     'modbus-tcp': modbus,
     // canopen: (env) => new CanopenDriver(env as CanopenEnvironment),
-    // 'bacnet-ip': (env) => new BacnetDriver(env as BacnetIpEnvironment),
+    'bacnet-ip': (env) => new BacnetDriver(env),
     // 'bacnet-mstp': (env) => new BacnetDriver(env as BacnetMstpEnvironment),
 }
 

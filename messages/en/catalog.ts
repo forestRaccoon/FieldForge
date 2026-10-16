@@ -106,7 +106,7 @@ export const catalogEn: Translations<typeof catalogRu> = {
     'settings.about': 'About',
     'settings.version': 'Version {version}',
     'settings.description':
-        'Industrial device configurator: wiring diagram, polling and parameter setup. Modbus RTU and Modbus TCP are supported; CANopen, BACnet and EtherNet/IP are in development.',
+        'Industrial device configurator: wiring diagram, polling and parameter setup. Modbus RTU, Modbus TCP and BACnet/IP are supported; CANopen, BACnet MS/TP and EtherNet/IP are in development.',
 
     'archive.title.profiles': 'Import profile archive',
     'archive.title.projects': 'Import project archive',

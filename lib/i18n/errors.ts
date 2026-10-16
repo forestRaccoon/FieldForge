@@ -59,6 +59,10 @@ export function describeError(e: unknown, t: Translate): string {
                 const key = `modbus.exception.${code}`
                 if (hasTranslation(key)) return t('error.code.device-exception.named', { name: t(key) })
             }
+            // BACnet: класс и код ошибки устройства (unknown-object, write-access-denied…)
+            if (typeof code === 'number' && code > 0xff && typeof params.description === 'string') {
+                return t('error.code.device-exception.named', { name: params.description })
+            }
             break
         }
     }

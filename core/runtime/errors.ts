@@ -10,7 +10,12 @@ export function toErrorPayload(e: unknown): ErrorPayload {
         return {
             code: 'device-exception',
             message: e.message,
-            params: { exceptionCode: e.exceptionCode, functionCode: e.functionCode },
+            params: {
+                exceptionCode: e.exceptionCode,
+                functionCode: e.functionCode,
+                // Текст отказа (у BACnet — класс и код ошибки): интерфейс показывает его, если код не из Modbus
+                ...(typeof e.params.description === 'string' ? { description: e.params.description } : {}),
+            },
         }
     }
 
