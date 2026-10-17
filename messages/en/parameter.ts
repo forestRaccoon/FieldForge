@@ -14,6 +14,8 @@ export const parameterEn: Translations<typeof parameterRu> = {
     'parameter.search': 'Search by name, key or address',
     'parameter.clearSearch': 'Clear search',
     'parameter.found': 'Found: {count}',
+    'parameter.expandAll': 'Expand all',
+    'parameter.collapseAll': 'Collapse all',
     'parameter.searchLimited': 'Showing the first {shown} of {count} — refine the search',
     'parameter.nothingFound': 'Nothing found',
     'parameter.addressFormat': 'Address format: DEC / HEX',

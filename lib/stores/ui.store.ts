@@ -13,6 +13,8 @@ interface UIState {
     collapsedGroups: Record<string, boolean>
     /** defaultCollapsed — состояние группы, пока пользователь её не трогал. */
     toggleGroup: (id: string, defaultCollapsed: boolean) => void
+    /** «Свернуть все» / «Развернуть все» для групп раздела. */
+    setGroups: (ids: string[], collapsed: boolean) => void
 }
 
 /**
@@ -30,6 +32,8 @@ export const useUIStore = create<UIState>()(
             collapsedGroups: {},
             toggleGroup: (id, defaultCollapsed) =>
                 set((s) => ({ collapsedGroups: { ...s.collapsedGroups, [id]: !(s.collapsedGroups[id] ?? defaultCollapsed) } })),
+            setGroups: (ids, collapsed) =>
+                set((s) => ({ collapsedGroups: { ...s.collapsedGroups, ...Object.fromEntries(ids.map((id) => [id, collapsed])) } })),
         }),
         {
             name: 'field-forge-ui',

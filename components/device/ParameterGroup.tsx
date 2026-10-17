@@ -16,7 +16,7 @@ interface ParameterGroupProps {
     section: SectionName
     /** Ключ свёрнутости: профиль|раздел|группа. */
     collapseKey: string
-    /** Свёрнута, пока пользователь её не раскрыл (большие профили). */
+    /** Свёрнута, пока пользователь её не раскрыл. */
     defaultCollapsed: boolean
     cells: DeviceCells
 }

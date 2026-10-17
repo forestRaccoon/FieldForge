@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { Hash, Search, X } from 'lucide-react'
+import { ChevronsDownUp, ChevronsUpDown, Hash, Search, X } from 'lucide-react'
 import {
     PROTOCOL_INFO,
     SECTION_NAMES,
@@ -40,11 +40,7 @@ import { ParameterRow, ROW_GRID } from './ParameterRow'
 import { ParameterToolbar } from './ParameterToolbar'
 import { cellState, matchesQuery, type DeviceCells } from './parameter-model'
 
-/**
- * Больше стольких строк сразу не рисуем: у каждой строки свои подписки на значения, и на профилях
- * в тысячу параметров (ATV600) интерфейс замирает. Группы больших разделов свёрнуты, поиск ограничен.
- */
-const LARGE_SECTION = 150
+/** Найденного сверх этого не рисуем: на профилях в тысячу параметров (ATV600) интерфейс замирает. */
 const MAX_SEARCH_ROWS = 200
 
 const SECTION_LABEL: Record<SectionName, TranslationKey> = {
@@ -205,6 +201,8 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     const stateText = describeIndicator(kind, live, t, tp, now, locale)
     const section = data[activeSection]
     const collapsePrefix = `${device.profileRef}|`
+    const groupKeys = section.groups.map((g) => `${collapsePrefix}${activeSection}|${g.id}`)
+    const setGroups = (collapsed: boolean) => useUIStore.getState().setGroups(groupKeys, collapsed)
 
     return (
         <ParameterContextProvider value={context}>
@@ -272,6 +270,19 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                                 </TabsList>
                             </Tabs>
                         )}
+
+                        {!search && section.groups.length > 0 && (
+                            <div className="ml-auto flex gap-1">
+                                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setGroups(false)}>
+                                    <ChevronsUpDown className="h-3.5 w-3.5" />
+                                    {t('parameter.expandAll')}
+                                </Button>
+                                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setGroups(true)}>
+                                    <ChevronsDownUp className="h-3.5 w-3.5" />
+                                    {t('parameter.collapseAll')}
+                                </Button>
+                            </div>
+                        )}
                     </div>
                 </div>
 
@@ -330,7 +341,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                                 parameters={g.parameters}
                                 section={activeSection}
                                 collapseKey={`${collapsePrefix}${activeSection}|${g.id}`}
-                                defaultCollapsed={section.parameters.length > LARGE_SECTION}
+                                defaultCollapsed
                                 cells={cells}
                             />
                         ))
