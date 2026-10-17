@@ -4,6 +4,8 @@ import {
     getAllParameters,
     getDeviceLines,
     getDeviceWireKind,
+    getVariantSourceKeys,
+    resolveProfile,
     type Protocol,
     type ErrorPayload,
     type ParameterValue,
@@ -347,10 +349,42 @@ export function findDevice(project: Project | null, deviceId: string | null): Pr
     return project.devices.find((d) => d.id === deviceId) ?? null
 }
 
+/**
+ * Профиль устройства с вариантами (масштаб по типоразмеру, шагу рампы…) по значениям источников:
+ * прочитанным с устройства или сохранённым в проекте. Один объект на набор значений — без лишних перерисовок.
+ */
 export function getDeviceProfile(s: ProjectData, deviceId: string | null): Profile | null {
-    const ref = findDevice(s.project, deviceId)?.profileRef
-    return ref ? s.profiles[ref] ?? null : null
+    const device = findDevice(s.project, deviceId)
+    const profile = device?.profileRef ? s.profiles[device.profileRef] ?? null : null
+    if (!device || !profile) return profile
+
+    let keys = sourceKeysCache.get(profile)
+    if (!keys) {
+        keys = getVariantSourceKeys(getAllParameters(profile))
+        sourceKeysCache.set(profile, keys)
+    }
+    if (keys.length === 0) return profile
+
+    const valueOf = (key: string) => {
+        const value = s.values[device.id]?.[key]?.value ?? device.values[key]
+        return typeof value === 'number' ? value : undefined
+    }
+    const signature = keys.map((k) => valueOf(k) ?? '').join('|')
+    let byValues = resolvedCache.get(profile)
+    if (!byValues) {
+        byValues = new Map()
+        resolvedCache.set(profile, byValues)
+    }
+    let resolved = byValues.get(signature)
+    if (!resolved) {
+        resolved = resolveProfile(profile, valueOf)
+        byValues.set(signature, resolved)
+    }
+    return resolved
 }
+
+const sourceKeysCache = new WeakMap<Profile, string[]>()
+const resolvedCache = new WeakMap<Profile, Map<string, Profile>>()
 
 export function getDeviceParameter(s: ProjectData, deviceId: string, key: string): ProfileParameter | null {
     const profile = getDeviceProfile(s, deviceId)

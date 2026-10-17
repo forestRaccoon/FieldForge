@@ -47,6 +47,8 @@ export const parameterRu = {
     'cell.cancelEdit': 'Отменить изменение',
     'cell.range': 'Допустимо: {min} … {max}',
     'cell.step': 'Шаг: {step}',
+    'cell.scaleBy': 'Масштаб выбран по: {sources}',
+    'cell.scaleUnknown': 'Масштаб не подтверждён: нет значения {sources}',
     'cell.enter': 'Enter — применить, Esc — отмена',
 
     'read.partial_one': 'Не прочитан {count} параметр',

@@ -428,6 +428,37 @@ const EnumParameterObject = z
     })
     .strict()
 
+/**
+ * Условие на значение другого параметра того же устройства (каноническое: после scale, без enumOffset):
+ * список допустимых значений или диапазон [min, max].
+ */
+export const VariantConditionSchema = z.union([
+    z.array(z.number().finite()).min(1),
+    z
+        .object({ min: z.number().finite().optional(), max: z.number().finite().optional() })
+        .strict()
+        .refine((r) => r.min !== undefined || r.max !== undefined, { message: 'Укажите min и/или max' }),
+])
+export type VariantCondition = z.infer<typeof VariantConditionSchema>
+
+/**
+ * Масштаб, единица и пределы, зависящие от других параметров (типоразмер привода, шаг рампы, единицы процесса).
+ * Срабатывает первый вариант, все условия которого выполнены; иначе действуют поля самого параметра.
+ */
+const NumericVariantSchema = z
+    .object({
+        when: z
+            .record(z.string().min(1), VariantConditionSchema)
+            .refine((w) => Object.keys(w).length > 0, { message: 'Нужно хотя бы одно условие' }),
+        scale: z.number().positive().finite().optional(),
+        decimals: z.number().int().min(0).max(MAX_DECIMALS).optional(),
+        unit: LocalizedSchema.optional(),
+        min: z.number().finite().optional(),
+        max: z.number().finite().optional(),
+    })
+    .strict()
+export type NumericVariant = z.infer<typeof NumericVariantSchema>
+
 const NumericParameterObject = z
     .object({
         ...ParameterBase,
@@ -441,6 +472,7 @@ const NumericParameterObject = z
         decimals: z.number().int().min(0).max(MAX_DECIMALS).optional(),
         unit: LocalizedSchema.optional(),
         default: z.number().finite().optional(),
+        variants: z.array(NumericVariantSchema).min(1).optional(),
     })
     .strict()
 
@@ -610,6 +642,11 @@ function checkParameter(p: RawParameter, ctx: z.RefinementCtx): void {
             break
         case 'numeric':
             checkNumeric(p, add)
+            p.variants?.forEach((v, i) => {
+                const { when: _when, ...overrides } = v
+                const merged = { ...p, ...overrides, default: undefined }
+                checkNumeric(merged, (path, message) => add(['variants', i, ...path], message))
+            })
             break
         case 'digits':
             checkDigits(p, add)
@@ -915,6 +952,26 @@ function checkProfile(profile: Profile, ctx: z.RefinementCtx): void {
             if (prev) add(at(e, 'address', 'bacnet'), `Этот объект и свойство BACnet уже заняты параметром ${prev}`)
             else bacnetSeen.set(k, e.parameter.key)
         }
+    }
+
+    // --- варианты: условия ссылаются на читаемые числовые параметры без своих вариантов ---
+    for (const e of all) {
+        const p = e.parameter
+        if (p.valueType !== 'numeric' || !p.variants) continue
+        p.variants.forEach((v, i) => {
+            for (const key of Object.keys(v.when)) {
+                const path = at(e, 'variants', i, 'when', key)
+                const source = byKey.get(key)?.parameter
+                if (!source) add(path, `Параметр "${key}" не найден`)
+                else if (key === p.key) add(path, 'Параметр не может зависеть от самого себя')
+                else if (!isReadable(source)) add(path, `Параметр "${key}" не читается`)
+                else if (source.valueType !== 'enum' && source.valueType !== 'numeric' && source.valueType !== 'digits') {
+                    add(path, `Параметр "${key}" должен быть числовым (enum, numeric или digits)`)
+                } else if (source.valueType === 'numeric' && source.variants) {
+                    add(path, `У параметра "${key}" свои варианты: зависимость через него не допускается`)
+                }
+            }
+        })
     }
 
     // --- status ---

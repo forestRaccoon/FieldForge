@@ -46,6 +46,8 @@ export const parameterEn: Translations<typeof parameterRu> = {
     'cell.cancelEdit': 'Cancel change',
     'cell.range': 'Allowed: {min} … {max}',
     'cell.step': 'Step: {step}',
+    'cell.scaleBy': 'Scale chosen by: {sources}',
+    'cell.scaleUnknown': 'Scale not confirmed: no value for {sources}',
     'cell.enter': 'Enter — apply, Esc — cancel',
 
     'read.partial_one': '{count} parameter was not read',

@@ -35,6 +35,7 @@ export const errorsRu = {
     'error.code.write-forbidden': 'Запись запрещена',
     'error.code.write-forbidden.read-only': 'Параметр доступен только для чтения',
     'error.code.write-forbidden.no-address': 'Параметр недоступен по этому протоколу',
+    'error.code.write-forbidden.scale-unknown': 'Масштаб параметра не определён: не удалось прочитать параметр, от которого он зависит',
     'error.code.link-failed': 'Нет связи с оборудованием',
     'error.code.device-exception': 'Устройство отклонило запрос',
     'error.code.device-exception.named': 'Устройство отклонило запрос: {name}',

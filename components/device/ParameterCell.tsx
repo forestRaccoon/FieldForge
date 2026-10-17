@@ -10,6 +10,7 @@ import {
     type ParameterValue,
     type ProfileParameter,
     type SectionName,
+    getVariantResolution,
 } from '@core/models'
 import { formatForInput, formatValue, getNumericRange, getUnit, localize, parseInput, valuesEqual } from '@core/values'
 import { findDevice, useProjectStore } from '@lib/stores'
@@ -216,6 +217,13 @@ function buildTooltip(
             )
         }
         if (p.type.kind === 'int' && (p.scale ?? 1) !== 1) lines.push(t('cell.step', { step: p.scale ?? 1 }))
+        // Масштаб по типоразмеру, шагу рампы и т. п.: откуда он взят или почему не подтверждён
+        const variant = getVariantResolution(p)
+        if (variant?.missing.length) lines.push(t('cell.scaleUnknown', { sources: variant.missing.join(', ') }))
+        else if (variant && Object.keys(variant.sources).length > 0) {
+            const sources = Object.entries(variant.sources).map(([k, v]) => `${k} = ${v}`).join(', ')
+            lines.push(t('cell.scaleBy', { sources }))
+        }
     }
     return lines.join('\n')
 }

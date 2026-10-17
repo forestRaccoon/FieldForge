@@ -688,6 +688,8 @@ class ProjectRuntimeImpl {
         options: { force?: boolean; signal?: AbortSignal } = {}
     ): Promise<WriteResponse> {
         const dev = this.requireActive(deviceId)
+        // Значения проверяются в масштабе устройства: источники вариантов читаются до проверки
+        await dev.readVariantSources(Object.keys(values), { priority: 'user', signal: options.signal })
         const { items, errors } = prepareWrites(dev, values, options.force ?? false)
 
         const results: Record<string, WriteKeyResult> = {}

@@ -35,6 +35,7 @@ export const errorsEn: Translations<typeof errorsRu> = {
     'error.code.write-forbidden': 'Writing is not allowed',
     'error.code.write-forbidden.read-only': 'Parameter is read-only',
     'error.code.write-forbidden.no-address': 'Parameter is not available over this protocol',
+    'error.code.write-forbidden.scale-unknown': 'Parameter scale is unknown: the parameter it depends on could not be read',
     'error.code.link-failed': 'No connection to equipment',
     'error.code.device-exception': 'Device rejected the request',
     'error.code.device-exception.named': 'Device rejected the request: {name}',

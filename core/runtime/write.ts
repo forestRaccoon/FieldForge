@@ -1,6 +1,7 @@
 import {
     AppError,
     CONNECTION_ROLE_TARGET,
+    getVariantResolution,
     hasFamilyAddress,
     isWritable,
     type ErrorPayload,
@@ -54,6 +55,17 @@ export function prepareWrites(
             errors[key] = new AppError('write-forbidden', `У параметра ${key} нет адреса для этого протокола`, {
                 key,
                 reason: 'no-address',
+            }).toPayload()
+            continue
+        }
+
+        // Масштаб зависит от параметра, который не удалось прочитать: запись могла бы ошибиться в 10–100 раз
+        const missing = getVariantResolution(p)?.missing ?? []
+        if (missing.length > 0) {
+            errors[key] = new AppError('write-forbidden', `Масштаб параметра ${key} не определён: не прочитан ${missing.join(', ')}`, {
+                key,
+                reason: 'scale-unknown',
+                sources: missing.join(', '),
             }).toPayload()
             continue
         }

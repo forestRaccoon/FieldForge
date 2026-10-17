@@ -1,10 +1,15 @@
 import {
     AppError,
     buildParameterIndex,
+    decimalsOf,
     getEnvironmentFamily,
+    getParameterScale,
+    getVariantSourceKeys,
     hasFamilyAddress,
     isReadable,
     profileSupportsEnvironment,
+    resolveParameter,
+    roundTo,
     SECTION_NAMES,
     type DeviceAddress,
     type ErrorPayload,
@@ -76,6 +81,8 @@ export class DeviceRuntime {
 
     private env: ProjectEnvironment
     private readonly index: Map<string, ParameterEntry>
+    /** Источник варианта → параметры, масштаб которых от него зависит. */
+    private readonly dependents = new Map<string, string[]>()
     private readonly live = new Map<string, LiveValue>()
     /** Счётчик записей по ключу: чтения, начатые до записи, отбрасываются. */
     private readonly epochs = new Map<string, number>()
@@ -107,6 +114,11 @@ export class DeviceRuntime {
                         ? 'ok'
                         : 'unsupported'
         this.index = profile ? buildParameterIndex(profile) : new Map()
+        for (const { parameter } of this.index.values()) {
+            for (const source of getVariantSourceKeys([parameter])) {
+                this.dependents.set(source, [...(this.dependents.get(source) ?? []), parameter.key])
+            }
+        }
         this.lastSeenAt = device.lastSeenAt ?? null
     }
 
@@ -141,8 +153,28 @@ export class DeviceRuntime {
         this.env = env
     }
 
+    /** Параметр с вариантом по значениям источников, прочитанным с устройства (или сохранённым в проекте). */
     getParameter(key: string): ProfileParameter | null {
-        return this.index.get(key)?.parameter ?? null
+        const p = this.index.get(key)?.parameter
+        return p ? resolveParameter(p, (k) => this.sourceValue(k)) : null
+    }
+
+    private sourceValue(key: string): number | undefined {
+        const value = this.live.get(key)?.value ?? this.device.values[key]
+        return typeof value === 'number' ? value : undefined
+    }
+
+    /** Источники вариантов, ещё не прочитанные с устройства, читаются первыми: от них зависит масштаб. */
+    async readVariantSources(keys: Iterable<string>, options: RequestOptions): Promise<void> {
+        const parameters = [...keys].flatMap((k) => {
+            const p = this.index.get(k)?.parameter
+            return p ? [p] : []
+        })
+        const missing = getVariantSourceKeys(parameters)
+            .filter((k) => !this.live.has(k))
+            .map((k) => this.index.get(k)?.parameter)
+            .filter((p): p is ProfileParameter => !!p && isReadable(p) && hasFamilyAddress(p, this.family))
+        if (missing.length > 0) await this.read(missing, options)
     }
 
     getSection(key: string): SectionName | null {
@@ -155,7 +187,9 @@ export class DeviceRuntime {
         if (!profile) return []
         const sections = section ? [section] : SECTION_NAMES
         return sections.flatMap((s) =>
-            profile[s].parameters.filter((p) => isReadable(p) && hasFamilyAddress(p, this.family))
+            profile[s].parameters
+                .filter((p) => isReadable(p) && hasFamilyAddress(p, this.family))
+                .map((p) => this.getParameter(p.key) ?? p)
         )
     }
 
@@ -257,6 +291,8 @@ export class DeviceRuntime {
     // ===========================================================================
 
     async read(parameters: ProfileParameter[], options: RequestOptions): Promise<ReadResponse> {
+        await this.readVariantSources(parameters.map((p) => p.key), options)
+        parameters = parameters.map((p) => this.getParameter(p.key) ?? p)
         const generation = this.generation
         const epochs = new Map(parameters.map((p) => [p.key, this.epochs.get(p.key) ?? 0]))
         const results = await this.ctx.getDriver().readMany(this.target, parameters, options)
@@ -292,6 +328,7 @@ export class DeviceRuntime {
         let responded = false
         let transportError: Error | null = null
         let configChanged = false
+        const scalesBefore = this.dependentScales(results.keys())
 
         for (const [key, outcome] of results) {
             // Чтение начато до записи этого параметра — значение устарело
@@ -321,6 +358,8 @@ export class DeviceRuntime {
             }
         }
 
+        this.rescaleDependents(scalesBefore, response, at)
+
         if (responded) this.recordSuccess(at)
         else if (transportError) this.recordFailure(transportError)
         this.emitState()
@@ -330,6 +369,35 @@ export class DeviceRuntime {
         }
         if (configChanged) this.ctx.onConfigValueChanged()
         return response
+    }
+
+    /** Масштабы параметров, зависящих от прочитанных источников, — до применения новых значений. */
+    private dependentScales(keys: Iterable<string>): Map<string, number> {
+        const scales = new Map<string, number>()
+        for (const source of keys) {
+            for (const key of this.dependents.get(source) ?? []) {
+                const p = this.getParameter(key)
+                if (p) scales.set(key, getParameterScale(p))
+            }
+        }
+        return scales
+    }
+
+    /**
+     * Источник сменился (другой шаг рампы, другие единицы) — то же сырое значение на устройстве означает другое.
+     * Уже прочитанные значения пересчитываются, чтобы до следующего чтения не показывать неверные числа.
+     */
+    private rescaleDependents(before: Map<string, number>, response: ReadResponse, at: string): void {
+        for (const [key, oldScale] of before) {
+            const p = this.getParameter(key)
+            const lv = this.live.get(key)
+            if (!p || !lv || typeof lv.value !== 'number') continue
+            const scale = getParameterScale(p)
+            if (scale === oldScale) continue
+            const next: LiveValue = { value: roundTo((lv.value / oldScale) * scale, decimalsOf(scale)), at }
+            this.live.set(key, next)
+            response.values[key] = next
+        }
     }
 
     private updateRun(value: number): void {
@@ -348,6 +416,7 @@ export class DeviceRuntime {
 
     /** Ключи помечаются до записи: чтения, начатые раньше, будут отброшены. */
     async write(items: WriteItem[], options: RequestOptions): Promise<Map<string, WriteOutcome>> {
+        items = items.map((item) => ({ ...item, parameter: this.getParameter(item.parameter.key) ?? item.parameter }))
         for (const item of items) {
             const key = item.parameter.key
             this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1)
