@@ -8,3 +8,8 @@ export function compareSemver(a: string, b: string): number {
     }
     return 0
 }
+
+/** Версия в диапазоне [from, to]; незаданная граница не ограничивает. */
+export function versionInRange(version: string, from: string | null, to: string | null): boolean {
+    return (!from || compareSemver(version, from) >= 0) && (!to || compareSemver(version, to) <= 0)
+}

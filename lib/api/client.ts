@@ -162,6 +162,34 @@ export async function postStream<E>(
     }
 }
 
+/**
+ * Отправка файла телом запроса (без multipart) с прогрессом: fetch не сообщает о ходе отправки,
+ * а руководства весят сотни мегабайт.
+ */
+export function sendFile<T>(
+    method: 'POST' | 'PUT',
+    url: string,
+    file: Blob,
+    onProgress?: (fraction: number) => void,
+    signal?: AbortSignal
+): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const xhr = new XMLHttpRequest()
+        xhr.open(method, url)
+        xhr.setRequestHeader(CSRF_HEADER, '1')
+        if (currentProjectId) xhr.setRequestHeader(PROJECT_HEADER, currentProjectId)
+        xhr.setRequestHeader('Content-Type', file.type || 'application/pdf')
+        xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total)
+        xhr.onerror = () => reject(new ApiClientError('network', 'Сервер недоступен', 0))
+        xhr.onabort = () => reject(new DOMException('Отменено', 'AbortError'))
+        xhr.onload = () => {
+            parse<T>(new Response(xhr.responseText, { status: xhr.status })).then(resolve, reject)
+        }
+        signal?.addEventListener('abort', () => xhr.abort(), { once: true })
+        xhr.send(file)
+    })
+}
+
 export function encodeSegment(value: string): string {
     return encodeURIComponent(value)
 }

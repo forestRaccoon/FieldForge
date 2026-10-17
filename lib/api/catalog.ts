@@ -1,10 +1,10 @@
 import type { Localized, Profile, SchemaIssue, VendorDetails, VendorSummary } from '@core/models'
-import type { CatalogEntry, ProfileLoadError } from '@core/profiles'
+import type { CatalogEntry, Manual, ProfileLoadError } from '@core/profiles'
 import type { ArchiveSummary } from '@core/system/archiveImport'
-import { api } from './client'
+import { api, sendFile } from './client'
 import { downloadFile } from './download'
 
-export type { CatalogEntry, ProfileLoadError, ArchiveSummary }
+export type { CatalogEntry, Manual, ProfileLoadError, ArchiveSummary }
 
 export type ArchiveKind = 'profiles' | 'projects'
 
@@ -28,6 +28,21 @@ export interface VendorMetaInput {
 
 const enc = encodeURIComponent
 
+export interface ManualMetaInput {
+    title?: string
+    fromVersion?: string | null
+    toVersion?: string | null
+}
+
+function dropEmpty(meta: ManualMetaInput): Record<string, string> {
+    return Object.fromEntries(Object.entries(meta).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== ''))
+}
+
+/** Тип файла из ОС бывает пустым или octet-stream. */
+function asZip(file: File): Blob {
+    return file.slice(0, file.size, 'application/zip')
+}
+
 function fileForm(file: File, extra: Record<string, string> = {}): FormData {
     const form = new FormData()
     form.append('file', file)
@@ -49,6 +64,25 @@ export const catalogApi = {
         api.upload<{ imageUrl: string }>(`/api/profiles/models/${enc(code)}/image`, fileForm(file)),
     deleteModelImage: (code: string) => api.delete<{ deleted: boolean }>(`/api/profiles/models/${enc(code)}/image`),
 
+    manuals: (code: string) => api.get<{ manuals: Manual[] }>(`/api/profiles/models/${enc(code)}/manuals`),
+    uploadManual: (code: string, file: File, meta: ManualMetaInput, onProgress?: (f: number) => void) => {
+        const q = new URLSearchParams({ fileName: file.name, ...dropEmpty(meta) })
+        return sendFile<{ manual: Manual }>('POST', `/api/profiles/models/${enc(code)}/manuals?${q}`, file, onProgress)
+    },
+    replaceManual: (code: string, id: string, file: File, onProgress?: (f: number) => void) =>
+        sendFile<{ manual: Manual }>(
+            'PUT',
+            `/api/profiles/models/${enc(code)}/manuals/${id}?${new URLSearchParams({ fileName: file.name })}`,
+            file,
+            onProgress
+        ),
+    updateManual: (code: string, id: string, meta: ManualMetaInput) =>
+        api.patch<{ manual: Manual }>(`/api/profiles/models/${enc(code)}/manuals/${id}`, meta),
+    deleteManual: (code: string, id: string) => api.delete<{ deleted: true }>(`/api/profiles/models/${enc(code)}/manuals/${id}`),
+    /** Просмотр в браузере (inline) или скачивание (?download). */
+    manualUrl: (code: string, id: string, download = false) =>
+        `/api/profiles/models/${enc(code)}/manuals/${id}${download ? '?download=1' : ''}`,
+
     profiles: () => api.get<{ entries: CatalogEntry[]; errors: ProfileLoadError[] }>('/api/profiles'),
     profile: (key: string) => api.get<{ profile: Profile; warnings: SchemaIssue[] }>(`/api/profiles/${enc(key)}`),
     /** Документ отправляется строкой: на диск попадает ровно то, что прислал автор. */
@@ -57,11 +91,9 @@ export const catalogApi = {
     deleteProfile: (key: string) => api.delete<{ deleted: true }>(`/api/profiles/${enc(key)}`),
     exportProfile: (key: string) => downloadFile(`/api/profiles/${enc(key)}/export`, `${key}.json`),
 
+    // Архив — телом запроса: с руководствами PDF он весит гигабайты
     previewArchive: (kind: ArchiveKind, file: File) =>
-        api.upload<ArchiveSummary>(`/api/system/import/${kind}`, fileForm(file, { mode: 'preview' })),
+        sendFile<ArchiveSummary>('POST', `/api/system/import/${kind}?mode=preview`, asZip(file)),
     applyArchive: (kind: ArchiveKind, file: File, overwrite: boolean) =>
-        api.upload<ArchiveApplyResult>(
-            `/api/system/import/${kind}`,
-            fileForm(file, { mode: 'apply', overwrite: overwrite ? 'true' : 'false' })
-        ),
+        sendFile<ArchiveApplyResult>('POST', `/api/system/import/${kind}?mode=apply&overwrite=${overwrite}`, asZip(file)),
 }

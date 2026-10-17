@@ -14,6 +14,7 @@ import { Button } from '@components/ui/button'
 import { Label } from '@components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
 import { DeviceImage } from './DeviceImage'
+import { ManualsSection } from './ManualsSection'
 
 interface DeviceDetailsDialogProps {
     open: boolean
@@ -162,6 +163,8 @@ export function DeviceDetailsDialog({ open, onOpenChange, model, onChanged }: De
                             </div>
                         </div>
                     </div>
+
+                    {model && <ManualsSection code={model.code} versions={model.versions.map((v) => v.version)} />}
 
                     <div className="space-y-2">
                         <Label>{t('model.versions')}</Label>

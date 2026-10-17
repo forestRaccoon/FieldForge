@@ -11,6 +11,7 @@ import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Logo } from '@components/ui/logo'
 import { ArchiveImportDialog } from '@components/settings/ArchiveImportDialog'
+import { NetworkAccessCard } from '@components/settings/NetworkAccessCard'
 import pkg from '@/package.json'
 
 const LANGUAGE_NAMES: Record<Locale, string> = { ru: 'Русский', en: 'English' }
@@ -79,6 +80,11 @@ export default function SettingsPage() {
                         ))}
                     </div>
                 </div>
+            </Section>
+
+            {/* --- сетевой доступ --- */}
+            <Section title={t('settings.section.network')}>
+                <NetworkAccessCard />
             </Section>
 
             {/* --- данные --- */}

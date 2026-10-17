@@ -12,11 +12,20 @@ export const canvasRu = {
     'canvas.overlap': 'Здесь уже стоит другой узел — перемещение отменено',
     'canvas.wireRejected': 'Так соединить нельзя',
     'canvas.help':
-        'ПКМ — меню · Shift + ЛКМ — перемещение · тянуть от порта (или щёлкнуть два порта) — провод · Delete — удалить выбранное',
+        'ПКМ — меню · Shift + ЛКМ — перемещение · Shift + рамка — выделение · Ctrl + щелчок — добавить к выделению · Ctrl+C / Ctrl+V · Delete — удалить выделенное',
     'canvas.note.placeholder': 'Комментарий…',
     'canvas.menu.addNote': 'Добавить комментарий',
     'canvas.menu.editNote': 'Редактировать',
     'canvas.menu.removeNote': 'Удалить комментарий',
+    'canvas.menu.copy': 'Копировать',
+    'canvas.menu.copySelected': 'Копировать выделенное ({count})',
+    'canvas.menu.paste': 'Вставить',
+    'canvas.menu.removeSelected': 'Удалить выделенное ({count})',
+    'canvas.copied': 'Скопировано: {count}',
+    'canvas.copySuffix': 'копия',
+    'canvas.removeSelected.title': 'Удалить выделенное',
+    'canvas.removeSelected.text':
+        'Устройств: {devices}, комментариев: {notes}. Линии через удаляемые устройства соединятся напрямую. Отменить — Ctrl+Z.',
 
     'canvas.port.unavailable': 'Протокол пока не поддерживается — линия не опрашивается',
     'canvas.port.busy': '{link} уже занят протоколом {protocol}. Для второго протокола нужен отдельный адаптер (COM-порт).',

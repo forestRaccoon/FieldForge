@@ -20,7 +20,9 @@ import {
 import {
     Binary,
     Cable,
+    ClipboardPaste,
     Copy,
+    CopyPlus as CopyIcon,
     Link as LinkIcon,
     Maximize,
     PackageSearch,
@@ -40,6 +42,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
+    DEVICE_SIZE,
+    GRID,
     HOST_NODE_ID,
     NOTE_WIDTH,
     PROTOCOLS,
@@ -51,8 +55,10 @@ import {
     getDeviceWireKind,
     findFreeSpot,
     getProtocolFamily,
+    isFree,
     noteHeight,
     rectsOverlap,
+    snap,
     type DeviceCategory,
     type EnvironmentKind,
     type Point,
@@ -60,6 +66,7 @@ import {
     type Protocol,
 } from '@core/models'
 import { runtimeApi, systemApi, type ProtocolAvailability } from '@lib/api'
+import type { PasteRequest } from '@core/runtime/types'
 import { confirmAction, getLines, isDeviceConnected, useProjectStore } from '@lib/stores'
 import { useDeviceActions, useErrorToast, useProfileCatalog, useProjectCommands } from '@lib/hooks'
 import { cn, uuidV4 } from '@lib/utils'
@@ -86,6 +93,56 @@ interface MenuState {
     /** Точка схемы под курсором: туда встаёт новое устройство. */
     at: Point
     target: MenuTarget
+}
+
+// =============================================================================
+// БУФЕР ОБМЕНА СХЕМЫ (общий для вкладок и проектов — localStorage)
+// =============================================================================
+
+type ClipDevice = Omit<PasteRequest['devices'] extends (infer D)[] | undefined ? D : never, 'position'> & { position: Point }
+interface Clip {
+    devices: ClipDevice[]
+    wires: { kind: Protocol; a: string; b: string }[]
+    notes: { text: string; position: Point }[]
+}
+
+const CLIP_KEY = 'fieldforge.canvas.clipboard'
+
+function readClipboard(): Clip | null {
+    try {
+        const raw = localStorage.getItem(CLIP_KEY)
+        return raw ? (JSON.parse(raw) as Clip) : null
+    } catch {
+        return null
+    }
+}
+
+function writeClipboard(clip: Clip): void {
+    localStorage.setItem(CLIP_KEY, JSON.stringify(clip))
+}
+
+/** Устройства — с профилем, протоколами, сохранёнными значениями и заметками; без адреса и проводов к ПК. */
+function makeClip(project: Project, ids: Set<string>): Clip | null {
+    const devices = project.devices.filter((d) => ids.has(d.id))
+    const notes = project.canvas.notes.filter((n) => ids.has(n.id))
+    if (devices.length + notes.length === 0) return null
+    const copied = new Set(devices.map((d) => d.id))
+    return {
+        devices: devices.map((d) => ({
+            ref: d.id,
+            name: d.name,
+            profileRef: d.profileRef,
+            protocols: d.protocols,
+            values: d.values,
+            ...(d.overrides ? { overrides: d.overrides } : {}),
+            notes: d.notes,
+            position: d.position,
+        })),
+        wires: project.canvas.wires
+            .filter((w) => copied.has(w.a) && copied.has(w.b))
+            .map((w) => ({ kind: w.kind, a: w.a, b: w.b })),
+        notes: notes.map((n) => ({ text: n.text, position: n.position })),
+    }
 }
 
 // =============================================================================
@@ -176,10 +233,15 @@ function CanvasInner() {
 
     const [nodes, setNodes] = useState<Node[]>(() => buildNodes(project, selectedId))
     const [selectedWire, setSelectedWire] = useState<string | null>(null)
-    const [blockedId, setBlockedId] = useState<string | null>(null)
+    const [blockedIds, setBlockedIds] = useState<Set<string>>(new Set())
+    /** Узлы, которые выделить после следующего обновления проекта (вставленные). */
+    const pendingSelect = useRef<Set<string> | null>(null)
+    /** Где курсор на схеме: туда вставляется скопированное по Ctrl+V. */
+    const pointer = useRef<Point | null>(null)
+    const [hasClip, setHasClip] = useState(false)
     const [menu, setMenu] = useState<MenuState | null>(null)
     const [protocols, setProtocols] = useState<ProtocolAvailability[]>([])
-    const dragging = useRef<string | null>(null)
+    const dragging = useRef<Set<string>>(new Set())
 
     const [envTarget, setEnvTarget] = useState<EnvironmentTarget | null>(null)
     const [scanEnv, setScanEnv] = useState<string | null>(null)
@@ -188,7 +250,9 @@ function CanvasInner() {
     const [configureId, setConfigureId] = useState<string | null>(null)
     const [deviceDialog, setDeviceDialog] = useState<DeviceDialog | null>(null)
     const [editingNote, setEditingNote] = useState<string | null>(null)
-    const [selectedNote, setSelectedNote] = useState<string | null>(null)
+
+    // Буфер общий для вкладок и проектов (localStorage) — читается после монтирования
+    useEffect(() => setHasClip(readClipboard() !== null), [])
 
     useEffect(() => {
         systemApi
@@ -197,33 +261,37 @@ function CanvasInner() {
             .catch(() => setProtocols([]))
     }, [])
 
-    // Новая версия проекта — узлы перестраиваются; перетаскиваемый узел остаётся под курсором
+    // Новая версия проекта — узлы перестраиваются: выделение сохраняется (или выделяются вставленные),
+    // перетаскиваемые узлы остаются под курсором
     useEffect(() => {
         setNodes((prev) => {
-            const next = buildNodes(project, useProjectStore.getState().selectedDeviceId)
-            const id = dragging.current
-            const held = id ? prev.find((n) => n.id === id) : undefined
-            return held ? next.map((n) => (n.id === id ? { ...n, position: held.position } : n)) : next
+            const before = new Map(prev.map((n) => [n.id, n]))
+            const select = pendingSelect.current
+            pendingSelect.current = null
+            return buildNodes(project, null).map((n) => {
+                const old = before.get(n.id)
+                const selected = select ? select.has(n.id) : old?.selected ?? false
+                const position = dragging.current.has(n.id) && old ? old.position : n.position
+                return { ...n, selected, position }
+            })
         })
     }, [project])
 
+    // Устройство выбрано извне (добавлено, «Свойства» в меню) — выделяется только оно
     useEffect(() => {
-        setNodes((prev) => prev.map((n) => (n.type === 'device' ? { ...n, selected: n.id === selectedId } : n)))
+        if (!selectedId) return
+        setNodes((prev) =>
+            prev.some((n) => (n.selected ?? false) !== (n.id === selectedId))
+                ? prev.map((n) => ({ ...n, selected: n.id === selectedId }))
+                : prev
+        )
     }, [selectedId])
 
+    const selectedNodes = useMemo(() => nodes.filter((n) => n.selected && n.id !== HOST_NODE_ID), [nodes])
     const edges = useMemo(() => buildEdges(project, selectedWire), [project, selectedWire])
     const shownNodes = useMemo(
-        () =>
-            blockedId || selectedNote
-                ? nodes.map((n) =>
-                    n.id === blockedId
-                        ? { ...n, className: 'ff-blocked' }
-                        : n.id === selectedNote
-                            ? { ...n, selected: true }
-                            : n
-                )
-                : nodes,
-        [nodes, blockedId, selectedNote]
+        () => (blockedIds.size > 0 ? nodes.map((n) => (blockedIds.has(n.id) ? { ...n, className: 'ff-blocked' } : n)) : nodes),
+        [nodes, blockedIds]
     )
 
     const apply = useCallback(
@@ -245,13 +313,26 @@ function CanvasInner() {
     // ===========================================================================
 
     const onNodesChange = useCallback((changes: NodeChange[]) => {
-        // Выделение ведёт стор, удаление — меню: остальное (положение, размеры) применяется как есть
-        setNodes((nds) => applyNodeChanges(changes.filter((c) => c.type !== 'select' && c.type !== 'remove'), nds))
+        // Удаление — только через меню и Delete (с подтверждением): остальное применяется как есть
+        setNodes((nds) => applyNodeChanges(changes.filter((c) => c.type !== 'remove'), nds))
     }, [])
 
-    /** Наложение — по фактическим размерам узлов на экране (устройства, ПК, комментарии). */
-    const overlaps = useCallback(
-        (node: Node) => flow.getNodes().some((o) => o.id !== node.id && rectsOverlap(rectOf(node), rectOf(o))),
+    /** Боковая панель — когда выделено ровно одно устройство. */
+    const onSelectionChange = useCallback(({ nodes: picked }: { nodes: Node[] }) => {
+        const single = picked.length === 1 && picked[0].type === 'device' ? picked[0].id : null
+        if (useProjectStore.getState().selectedDeviceId !== single) useProjectStore.getState().selectDevice(single)
+    }, [])
+
+    /**
+     * Узлы группы, легшие на неподвижные узлы. Наложение — по фактическим размерам на экране
+     * (устройства, ПК, комментарии); узлы группы между собой не сравниваются — их взаимное положение не меняется.
+     */
+    const overlapping = useCallback(
+        (moved: Node[]) => {
+            const ids = new Set(moved.map((n) => n.id))
+            const fixed = flow.getNodes().filter((o) => !ids.has(o.id))
+            return moved.filter((n) => fixed.some((o) => rectsOverlap(rectOf(n), rectOf(o))))
+        },
         [flow]
     )
 
@@ -285,26 +366,28 @@ function CanvasInner() {
         [project, saveNotes, flow]
     )
 
+    /** Перемещение одного узла или группы: координаты всех — одним запросом (один шаг отмены). */
     const onNodeDragStop = useCallback(
-        async (_: unknown, node: Node) => {
-            dragging.current = null
-            setBlockedId(null)
-            const restore = () => setNodes(buildNodes(project, useProjectStore.getState().selectedDeviceId))
-            if (overlaps(node)) {
+        async (_: unknown, node: Node, moved: Node[]) => {
+            const group = moved.length > 0 ? moved : [node]
+            dragging.current = new Set()
+            setBlockedIds(new Set())
+            const restore = () =>
+                setNodes((prev) => {
+                    const selected = new Set(prev.filter((n) => n.selected).map((n) => n.id))
+                    return buildNodes(project, null).map((n) => ({ ...n, selected: selected.has(n.id) }))
+                })
+            if (overlapping(group).length > 0) {
                 toast.warning(t('canvas.overlap'))
                 restore()
                 return
             }
-            const position = { x: Math.round(node.position.x), y: Math.round(node.position.y) }
-            const ok =
-                node.id === HOST_NODE_ID
-                    ? await apply(() => runtimeApi.updateCanvas({ host: position }))
-                    : node.type === 'note'
-                        ? await saveNotes(project.canvas.notes.map((n) => (n.id === node.id ? { ...n, position } : n)))
-                        : await apply(() => runtimeApi.patchDevice(node.id, { position }))
-            if (!ok) restore()
+            const positions = Object.fromEntries(
+                group.map((n) => [n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) }])
+            )
+            if (!(await apply(() => runtimeApi.updateCanvas({ positions })))) restore()
         },
-        [project, overlaps, apply, saveNotes, t]
+        [project, overlapping, apply, t]
     )
 
     // ===========================================================================
@@ -387,21 +470,93 @@ function CanvasInner() {
         [project, apply, t]
     )
 
-    // Delete: выбранный провод, комментарий или устройство удаляется
+    /** Удаление выделенного одним шагом отмены; с устройствами — с подтверждением. */
+    const removeSelected = useCallback(
+        async (picked: Node[]) => {
+            const deviceIds = picked.filter((n) => n.type === 'device').map((n) => n.id)
+            const noteIds = picked.filter((n) => n.type === 'note').map((n) => n.id)
+            if (deviceIds.length + noteIds.length === 0) return
+            if (deviceIds.length === 1 && noteIds.length === 0) return void removeDevice(deviceIds[0])
+            if (deviceIds.length > 0) {
+                const ok = await confirmAction({
+                    title: t('canvas.removeSelected.title'),
+                    description: t('canvas.removeSelected.text', { devices: deviceIds.length, notes: noteIds.length }),
+                    confirmText: t('common.delete'),
+                    destructive: true,
+                })
+                if (!ok) return
+            }
+            await apply(() => runtimeApi.removeNodes({ deviceIds, noteIds }))
+        },
+        [apply, removeDevice, t]
+    )
+
+    /** Выделенное (или один узел) → буфер: устройства с настройками, провода между ними, комментарии. */
+    const copyNodes = useCallback(
+        (ids: string[]) => {
+            const clip = makeClip(project, new Set(ids))
+            if (!clip) return
+            writeClipboard(clip)
+            setHasClip(true)
+            toast(t('canvas.copied', { count: clip.devices.length + clip.notes.length }), { duration: 1500 })
+        },
+        [project, t]
+    )
+
+    /** Вставка у курсора; занято — группа сдвигается вниз, пока не найдётся свободное место. */
+    const pasteNodes = useCallback(
+        async (at: Point | null) => {
+            const clip = readClipboard()
+            if (!clip) return
+            const items = [
+                ...clip.devices.map((d) => ({ ...d.position, ...DEVICE_SIZE })),
+                ...clip.notes.map((n) => ({ ...n.position, w: NOTE_WIDTH, h: noteHeight(n.text) })),
+            ]
+            const minX = Math.min(...items.map((r) => r.x))
+            const minY = Math.min(...items.map((r) => r.y))
+            const target =
+                at ?? pointer.current ?? flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+            const occupied = flow.getNodes().map(rectOf)
+            const dx = snap(target.x - minX)
+            let dy = snap(target.y - minY)
+            for (let i = 0; i < 60 && items.some((r) => !isFree({ ...r, x: r.x + dx, y: r.y + dy }, occupied)); i++) dy += GRID * 2
+            const shift = (p: Point) => ({ x: p.x + dx, y: p.y + dy })
+            try {
+                const result = await runtimeApi.paste({
+                    devices: clip.devices.map((d) => ({ ...d, name: `${d.name} (${t('canvas.copySuffix')})`, position: shift(d.position) })),
+                    wires: clip.wires,
+                    notes: clip.notes.map((n) => ({ ...n, position: shift(n.position) })),
+                })
+                pendingSelect.current = new Set([...result.deviceIds, ...result.noteIds])
+                useProjectStore.getState().applyProject(result.project)
+            } catch (e) {
+                showError(e)
+            }
+        },
+        [flow, showError, t]
+    )
+
+    // Delete — выделенное; Ctrl+C / Ctrl+V — копирование и вставка (в полях ввода — как обычно)
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if ((e.key !== 'Delete' && e.key !== 'Backspace') || isTyping()) return
-            if (selectedWire) void removeWire(selectedWire)
-            else if (selectedNote) {
-                saveNote(selectedNote, '')
-                setSelectedNote(null)
-            } else if (selectedId && e.key === 'Delete') void removeDevice(selectedId)
+            if (isTyping()) return
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+                if (selectedWire) void removeWire(selectedWire)
+                else void removeSelected(selectedNodes)
+                return
+            }
+            if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return
+            if (e.code === 'KeyC' && selectedNodes.length > 0) {
+                e.preventDefault()
+                copyNodes(selectedNodes.map((n) => n.id))
+            } else if (e.code === 'KeyV' && readClipboard()) {
+                e.preventDefault()
+                void pasteNodes(null)
+            }
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-    }, [selectedWire, selectedNote, selectedId, removeWire, removeDevice, saveNote])
-
-
+    }, [selectedWire, selectedNodes, removeWire, removeSelected, copyNodes, pasteNodes])
 
     // ===========================================================================
     // КОНТЕКСТНЫЕ МЕНЮ
@@ -464,6 +619,36 @@ function CanvasInner() {
         ]
     }, [project.environments.length, setAll, t])
 
+    /** Копировать: узел в выделении — копируется всё выделенное, иначе только он. */
+    const copyItem = useCallback(
+        (id: string): MenuEntry => {
+            const inSelection = selectedNodes.some((n) => n.id === id) && selectedNodes.length > 1
+            return {
+                label: inSelection ? t('canvas.menu.copySelected', { count: selectedNodes.length }) : t('canvas.menu.copy'),
+                icon: CopyIcon,
+                hint: 'Ctrl+C',
+                onSelect: () => copyNodes(inSelection ? selectedNodes.map((n) => n.id) : [id]),
+            }
+        },
+        [selectedNodes, copyNodes, t]
+    )
+
+    /** Узел в выделении из нескольких — удалить всё выделенное. */
+    const groupItems = useCallback(
+        (id: string): MenuEntry[] =>
+            selectedNodes.length > 1 && selectedNodes.some((n) => n.id === id)
+                ? [
+                    {
+                        label: t('canvas.menu.removeSelected', { count: selectedNodes.length }),
+                        icon: Trash2,
+                        danger: true,
+                        onSelect: () => void removeSelected(selectedNodes),
+                    },
+                ]
+                : [],
+        [selectedNodes, removeSelected, t]
+    )
+
     const menuItems = useMemo((): MenuEntry[] => {
         if (!menu) return []
         const target = menu.target
@@ -500,6 +685,7 @@ function CanvasInner() {
                         ],
                     },
                     { label: t('canvas.menu.addNote'), icon: StickyNote, onSelect: () => void addNote(menu.at) },
+                    { label: t('canvas.menu.paste'), icon: ClipboardPaste, hint: 'Ctrl+V', disabled: !hasClip, onSelect: () => void pasteNodes(menu.at) },
                     'separator',
                     { label: t('canvas.menu.fit'), icon: Maximize, onSelect: () => void flow.fitView({ padding: 0.2, duration: 300 }) },
                 ]
@@ -507,6 +693,8 @@ function CanvasInner() {
             case 'note':
                 return [
                     { label: t('canvas.menu.editNote'), icon: PencilLine, onSelect: () => setEditingNote(target.noteId) },
+                    copyItem(target.noteId),
+                    ...groupItems(target.noteId),
                     { label: t('canvas.menu.removeNote'), icon: Trash2, danger: true, onSelect: () => saveNote(target.noteId, '') },
                 ]
             case 'host':
@@ -559,6 +747,8 @@ function CanvasInner() {
                 const modbus = device.protocols.some((p) => getProtocolFamily(p) === 'modbus')
                 return [
                     { label: t('canvas.menu.configure'), icon: SlidersHorizontal, onSelect: () => setConfigureId(id) },
+                    copyItem(id),
+                    ...groupItems(id),
                     { label: t('canvas.menu.properties'), icon: PanelRight, onSelect: () => state.selectDevice(id) },
                     'separator',
                     {
@@ -601,7 +791,7 @@ function CanvasInner() {
                     { label: t('canvas.menu.removeWire'), icon: Trash2, danger: true, onSelect: () => void removeWire(target.wireId) },
                 ]
         }
-    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, flow, t])
+    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, flow, t, hasClip, pasteNodes, copyItem, groupItems])
 
     const menuTitle = useMemo(() => {
         if (!menu) return undefined
@@ -627,7 +817,12 @@ function CanvasInner() {
 
     return (
         <CanvasContext.Provider value={actions}>
-            <div className={cn('ff-canvas relative h-full w-full bg-background', shift && 'ff-canvas-move')}>
+            <div
+                className={cn('ff-canvas relative h-full w-full bg-background', shift && 'ff-canvas-move')}
+                onMouseMove={(e) => {
+                    pointer.current = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+                }}
+            >
                 <ReactFlow
                     nodes={shownNodes}
                     edges={edges}
@@ -636,8 +831,9 @@ function CanvasInner() {
                     nodesDraggable={shift}
                     nodesConnectable
                     elementsSelectable
-                    selectionKeyCode={null}
-                    multiSelectionKeyCode={null}
+                    selectionKeyCode="Shift"
+                    multiSelectionKeyCode={['Control', 'Meta']}
+                    onSelectionChange={onSelectionChange}
                     deleteKeyCode={null}
                     connectionMode={ConnectionMode.Loose}
                     connectionRadius={48}
@@ -652,25 +848,16 @@ function CanvasInner() {
                     fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
                     proOptions={{ hideAttribution: true }}
                     colorMode="dark"
-                    onNodeClick={(_, node) => {
-                        setSelectedWire(null)
-                        setSelectedNote(node.type === 'note' ? node.id : null)
-                        useProjectStore.getState().selectDevice(node.type === 'device' ? node.id : null)
+                    onNodeClick={() => setSelectedWire(null)}
+                    onEdgeClick={(_, edge) => setSelectedWire(edge.id)}
+                    onPaneClick={() => setSelectedWire(null)}
+                    onNodeDragStart={(_, node, moved) => {
+                        dragging.current = new Set((moved.length > 0 ? moved : [node]).map((n) => n.id))
                     }}
-                    onEdgeClick={(_, edge) => {
-                        setSelectedWire(edge.id)
-                        setSelectedNote(null)
-                    }}
-                    onPaneClick={() => {
-                        setSelectedWire(null)
-                        setSelectedNote(null)
-                        useProjectStore.getState().selectDevice(null)
-                    }}
-                    onNodeDragStart={(_, node) => {
-                        dragging.current = node.id
-                    }}
-                    onNodeDrag={(_, node) => setBlockedId(overlaps(node) ? node.id : null)}
-                    onNodeDragStop={(e, node) => void onNodeDragStop(e, node)}
+                    onNodeDrag={(_, node, moved) =>
+                        setBlockedIds(new Set(overlapping(moved.length > 0 ? moved : [node]).map((n) => n.id)))
+                    }
+                    onNodeDragStop={(e, node, moved) => void onNodeDragStop(e, node, moved)}
                     onPaneContextMenu={(e) => openMenu(e, { type: 'pane' })}
                     onNodeContextMenu={(e, node) =>
                         openMenu(

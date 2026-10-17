@@ -3,15 +3,22 @@ import path from 'node:path'
 import { AppError, isAppError, parseProjectDocument, type Project, type SchemaIssue } from '@core/models'
 import { getProfilesDir, sanitizeFileName } from '@core/config/paths'
 import {
+    MANUALS_DIR,
+    MAX_MANUAL_SIZE,
+    ManualIndexSchema,
     PROFILE_FILE_RE,
     VendorMetaSchema,
     analyzeProfileInput,
     commitProfileImport,
+    importManual,
+    isPdfFile,
+    listManuals,
     profileRegistry,
+    type Manual,
     type ProfileImportAnalysis,
 } from '@core/profiles'
 import { listProjectSummaries, readProjectFile, writeProjectFile } from '@core/projects'
-import { readArchive, resolveInside, writeFileAtomic, type ArchiveFile } from './archive'
+import { MAX_ARCHIVE_BYTES, readArchive, resolveInside, writeFileAtomic, type ArchiveFile, type StagedFile } from './archive'
 
 // =============================================================================
 // ОБЩЕЕ
@@ -21,7 +28,7 @@ export type ArchiveItemStatus = 'new' | 'same' | 'different' | 'exists' | 'confl
 
 export interface ArchiveItem {
     path: string
-    kind: 'profile' | 'vendor' | 'asset' | 'project'
+    kind: 'profile' | 'vendor' | 'asset' | 'manual' | 'project'
     /** Ключ профиля или projectId. */
     key: string | null
     name: string | null
@@ -86,16 +93,20 @@ async function compareWithDisk(filePath: string, data: Buffer): Promise<'new' | 
 
 // =============================================================================
 // ПРОФИЛИ: profiles/<vendor>/_vendor.json | _vendor.<ext> | <model>/<model>@<ver>.json | <model>/_device.<ext>
+//          | <model>/_manuals/index.json + <id>.pdf
 // =============================================================================
 
 const SEGMENT_RE = /^[a-z0-9-]+$/
 const VENDOR_ICON_RE = /^_vendor\.(png|jpg|svg|webp|gif)$/
 const DEVICE_IMAGE_RE = /^_device\.(png|jpg|jpeg|svg|webp|gif)$/
 
+const MANUAL_PDF_RE = new RegExp(`^[a-z0-9-]+/[a-z0-9-]+/${MANUALS_DIR}/[0-9a-f-]{36}\\.pdf$`)
+
 interface PlannedProfileItem {
     item: ArchiveItem
-    file: ArchiveFile
+    file?: ArchiveFile
     analysis?: ProfileImportAnalysis
+    manual?: { code: string; entry: Manual; tempPath: string }
 }
 
 export interface ProfilesArchiveAnalysis {
@@ -103,18 +114,29 @@ export interface ProfilesArchiveAnalysis {
     skipped: string[]
 }
 
-export async function analyzeProfilesArchive(buffer: Buffer): Promise<ProfilesArchiveAnalysis> {
+/** PDF руководств распаковываются в stagingDir и при применении переносятся оттуда. */
+export async function analyzeProfilesArchive(archivePath: string, stagingDir: string): Promise<ProfilesArchiveAnalysis> {
     await profileRegistry.ensureLoaded()
-    const { files, skipped } = readArchive(buffer, { root: 'profiles' })
+    const { files, staged, skipped } = await readArchive(archivePath, {
+        root: 'profiles',
+        large: { match: (p) => MANUAL_PDF_RE.test(p), maxFileBytes: MAX_MANUAL_SIZE, maxTotalBytes: MAX_ARCHIVE_BYTES, stagingDir },
+    })
     const root = getProfilesDir()
     const planned: PlannedProfileItem[] = []
     const idByCode = new Map<string, string>()
     const codeById = new Map<string, string>()
+    const manualIndexes: ArchiveFile[] = []
 
     for (const file of files) {
         const shown = `profiles/${file.path}`
         const parts = file.path.split('/')
         const name = parts[parts.length - 1]
+
+        if (parts[2] === MANUALS_DIR) {
+            if (parts.length === 4 && name === 'index.json') manualIndexes.push(file)
+            else skipped.push(shown)
+            continue
+        }
 
         if (!parts.slice(0, -1).every((s) => SEGMENT_RE.test(s))) {
             planned.push({ item: invalid(shown, 'asset', 'Имена папок: только строчные латинские буквы, цифры и дефис'), file })
@@ -195,7 +217,70 @@ export async function analyzeProfilesArchive(buffer: Buffer): Promise<ProfilesAr
         skipped.push(shown)
     }
 
+    planned.push(...(await analyzeManuals(manualIndexes, staged, planned, skipped)))
     return { planned, skipped }
+}
+
+/** Элемент — руководство: index.json даёт метаданные, PDF лежит рядом под своим id. */
+async function analyzeManuals(
+    indexes: ArchiveFile[],
+    staged: StagedFile[],
+    planned: PlannedProfileItem[],
+    skipped: string[]
+): Promise<PlannedProfileItem[]> {
+    const pdfs = new Map(staged.map((f) => [f.path, f]))
+    const used = new Set<string>()
+    const result: PlannedProfileItem[] = []
+    const codesInArchive = new Set(
+        planned.filter((p) => p.analysis && p.item.status !== 'invalid').map((p) => p.analysis!.profile.code)
+    )
+
+    for (const file of indexes) {
+        const shown = `profiles/${file.path}`
+        const [vendor, model] = file.path.split('/')
+        const code = `${vendor}.${model}`
+        if (!codesInArchive.has(code) && profileRegistry.getByCode(code).length === 0) {
+            result.push({ item: invalid(shown, 'manual', `Руководства к модели ${code}, у которой нет профилей`) })
+            continue
+        }
+
+        let manuals: Manual[]
+        try {
+            manuals = ManualIndexSchema.parse(JSON.parse(file.data.toString('utf-8'))).manuals
+        } catch (e) {
+            result.push({ item: invalid(shown, 'manual', `Некорректный index.json: ${(e as Error).message}`, issuesOf(e)) })
+            continue
+        }
+
+        const onDisk = await listManuals(code)
+        for (const manual of manuals) {
+            const pdfPath = `${vendor}/${model}/${MANUALS_DIR}/${manual.id}.pdf`
+            const shownPdf = `profiles/${pdfPath}`
+            const base = { key: code, name: manual.title || manual.fileName }
+            const pdf = pdfs.get(pdfPath)
+            const problem = !pdf
+                ? 'Файла руководства нет в архиве'
+                : used.has(pdfPath)
+                  ? 'Повторяющийся id руководства'
+                  : !(await isPdfFile(pdf.tempPath))
+                    ? 'Файл не является PDF'
+                    : null
+            if (problem || !pdf) {
+                result.push({ item: item(shownPdf, 'manual', 'invalid', { ...base, message: problem }) })
+                continue
+            }
+            used.add(pdfPath)
+
+            const entry: Manual = { ...manual, size: pdf.size }
+            const current = onDisk.find((m) => m.id === manual.id)
+            // shortcut: сравниваются метаданные и размер, а не содержимое (сотни МБ) — замена файла меняет uploadedAt
+            const status: ArchiveItemStatus = !current ? 'new' : JSON.stringify(current) === JSON.stringify(entry) ? 'same' : 'different'
+            result.push({ item: item(shownPdf, 'manual', status, base), manual: { code, entry, tempPath: pdf.tempPath } })
+        }
+    }
+
+    for (const f of staged) if (!used.has(f.path)) skipped.push(`profiles/${f.path}`)
+    return result
 }
 
 export function summarizeProfilesArchive(a: ProfilesArchiveAnalysis): ArchiveSummary {
@@ -205,9 +290,9 @@ export function summarizeProfilesArchive(a: ProfilesArchiveAnalysis): ArchiveSum
     )
 }
 
-const KIND_ORDER: Record<ArchiveItem['kind'], number> = { vendor: 0, asset: 1, profile: 2, project: 3 }
+const KIND_ORDER: Record<ArchiveItem['kind'], number> = { vendor: 0, asset: 1, profile: 2, manual: 3, project: 4 }
 
-/** Метаданные и изображения пишутся до профилей: ensureVendorMeta не создаст пустой _vendor.json. */
+/** Метаданные и изображения пишутся до профилей: ensureVendorMeta не создаст пустой _vendor.json. Руководства — после. */
 export async function applyProfilesArchive(
     a: ProfilesArchiveAnalysis,
     options: { overwrite: boolean }
@@ -230,7 +315,9 @@ export async function applyProfilesArchive(
             const { written } = await commitProfileImport(p.analysis, { allowOverwrite: options.overwrite })
             if (!written) continue
             profiles++
-        } else {
+        } else if (p.manual) {
+            await importManual(p.manual.code, p.manual.entry, p.manual.tempPath)
+        } else if (p.file) {
             const target = resolveInside(root, p.file.path)
             await writeFileAtomic(target, p.file.data)
             // У модели одно изображение: картинки в других форматах удаляются
@@ -266,8 +353,8 @@ export interface ProjectsArchiveAnalysis {
     skipped: string[]
 }
 
-export async function analyzeProjectsArchive(buffer: Buffer, openProjectId: string | null): Promise<ProjectsArchiveAnalysis> {
-    const { files, skipped } = readArchive(buffer, { root: 'projects' })
+export async function analyzeProjectsArchive(archivePath: string, openProjectId: string | null): Promise<ProjectsArchiveAnalysis> {
+    const { files, skipped } = await readArchive(archivePath, { root: 'projects' })
     const summaries = await listProjectSummaries()
     const planned: PlannedProjectItem[] = []
     const seenIds = new Set<string>()

@@ -207,7 +207,7 @@ export async function saveProfileDocument(profile: Pick<Profile, 'code' | 'versi
     log.info(`Сохранён профиль: ${makeProfileKey(profile.code, profile.version)}`)
 }
 
-/** Если в папке модели не осталось версий — папка удаляется вместе с _device.*. */
+/** Если в папке модели не осталось версий — папка удаляется вместе с _device.* и руководствами. */
 export async function deleteProfileFile(code: string, version: string): Promise<boolean> {
     const filePath = getProfileFilePath(code, version)
     try {

@@ -2,6 +2,8 @@ import type { ByteOrder, ParameterValue, Project, SectionName } from '@core/mode
 import type {
     AddDeviceRequest,
     CanvasPatch,
+    PasteRequest,
+    RemoveNodesRequest,
     ConnectionInfo,
     DevicePatch,
     IdentifyResponse,
@@ -53,6 +55,9 @@ export const runtimeApi = {
     addWire: (wire: WireRequest) => api.post<{ project: Project }>(`${R}/wires`, wire),
     removeWire: (wireId: string) => api.delete<{ project: Project }>(`${R}/wires/${wireId}`),
     updateCanvas: (patch: CanvasPatch) => api.patch<{ project: Project }>(`${R}/canvas`, patch),
+    paste: (request: PasteRequest) =>
+        api.post<{ project: Project; deviceIds: string[]; noteIds: string[] }>(`${R}/paste`, request),
+    removeNodes: (request: RemoveNodesRequest) => api.post<{ project: Project }>(`${R}/canvas/remove`, request),
     assignProfile: (deviceId: string, profileRef: string | null) =>
         api.put<{ project: Project }>(`${R}/devices/${deviceId}/profile`, { profileRef }),
     /** null — вернуть порядок байт из профиля. */

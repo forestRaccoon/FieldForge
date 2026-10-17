@@ -8,4 +8,13 @@ export const systemApi = {
     ports: () => api.get<ComPortInfo[]>('/api/system/ports'),
     interfaces: () => api.get<NetworkInterfaceInfo[]>('/api/system/interfaces'),
     protocols: () => api.get<{ protocols: ProtocolAvailability[] }>('/api/runtime/protocols'),
+    settings: () =>
+        api.get<{
+            settings: { networkAccess: boolean }
+            running: { launcher: boolean; networkAccess: boolean }
+            /** Страница открыта на самом сервере (localhost) — только тогда доступ можно менять. */
+            local: boolean
+        }>('/api/system/settings'),
+    setNetworkAccess: (networkAccess: boolean) =>
+        api.put<{ restarting: boolean }>('/api/system/settings', { networkAccess }),
 }

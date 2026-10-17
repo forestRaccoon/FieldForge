@@ -60,6 +60,23 @@ export interface ConnectionInfo extends DriverStatus {
 export interface PendingLinkPatch {
     environmentId: string
     patch: LinkPatch
+    /** Устройства линии, в которые уже записаны эти параметры шины. */
+    deviceIds: string[]
+}
+
+/**
+ * Те же параметры шины записаны в ещё одно устройство той же линии — оно добавляется к списку
+ * переведённых; другие параметры или другая линия — отсчёт начинается заново.
+ */
+export function mergePendingLinkPatch(
+    prev: PendingLinkPatch | null,
+    environmentId: string,
+    patch: LinkPatch,
+    deviceId: string
+): PendingLinkPatch {
+    const same = prev !== null && prev.environmentId === environmentId && JSON.stringify(prev.patch) === JSON.stringify(patch)
+    const deviceIds = same ? [...new Set([...prev.deviceIds, deviceId])] : [deviceId]
+    return { environmentId, patch, deviceIds }
 }
 
 export interface RuntimeSnapshot {
@@ -212,9 +229,51 @@ export const CanvasPatchSchema = z
             .array(z.object({ id: UuidSchema, text: z.string().max(2000), position: PositionSchema }).strict())
             .max(500)
             .optional(),
+        /** Новые координаты нескольких узлов разом (перемещение группы): id устройства, комментария или "host". */
+        positions: z.record(z.string().min(1).max(64), PositionSchema).optional(),
     })
     .strict()
 export type CanvasPatch = z.infer<typeof CanvasPatchSchema>
+
+/** Вставка скопированного: ref — временные ключи, провода только между вставляемыми устройствами. */
+export const PasteRequestSchema = z
+    .object({
+        devices: z
+            .array(
+                z
+                    .object({
+                        ref: z.string().min(1).max(64),
+                        name: z.string().trim().min(1).max(100),
+                        profileRef: z.string().nullable(),
+                        protocols: z.array(z.enum(PROTOCOLS)).min(1),
+                        values: z.record(z.string(), z.union([z.number().finite(), z.string()])).default({}),
+                        overrides: z.unknown().optional(),
+                        notes: z.string().max(10_000).default(''),
+                        position: PositionSchema,
+                    })
+                    .strict()
+            )
+            .max(200)
+            .default([]),
+        wires: z
+            .array(z.object({ kind: z.enum(PROTOCOLS), a: z.string(), b: z.string() }).strict())
+            .max(400)
+            .default([]),
+        notes: z
+            .array(z.object({ text: z.string().max(2000), position: PositionSchema }).strict())
+            .max(200)
+            .default([]),
+    })
+    .strict()
+export type PasteRequest = z.input<typeof PasteRequestSchema>
+
+export const RemoveNodesSchema = z
+    .object({
+        deviceIds: z.array(UuidSchema).max(500).default([]),
+        noteIds: z.array(UuidSchema).max(500).default([]),
+    })
+    .strict()
+export type RemoveNodesRequest = z.input<typeof RemoveNodesSchema>
 
 export const MetaPatchSchema = z
     .object({

@@ -15,11 +15,20 @@ export const canvasEn: Translations<typeof canvasRu> = {
     'canvas.overlap': 'Another node is already here — move cancelled',
     'canvas.wireRejected': 'These ports cannot be connected',
     'canvas.help':
-        'Right-click — menu · Shift + drag — move · drag from a port (or click two ports) — wire · Delete — remove selection',
+        'Right-click — menu · Shift + drag — move · Shift + box — select · Ctrl + click — add to selection · Ctrl+C / Ctrl+V · Delete — remove selection',
     'canvas.note.placeholder': 'Comment…',
     'canvas.menu.addNote': 'Add comment',
     'canvas.menu.editNote': 'Edit',
     'canvas.menu.removeNote': 'Remove comment',
+    'canvas.menu.copy': 'Copy',
+    'canvas.menu.copySelected': 'Copy selection ({count})',
+    'canvas.menu.paste': 'Paste',
+    'canvas.menu.removeSelected': 'Remove selection ({count})',
+    'canvas.copied': 'Copied: {count}',
+    'canvas.copySuffix': 'copy',
+    'canvas.removeSelected.title': 'Remove selection',
+    'canvas.removeSelected.text':
+        'Devices: {devices}, comments: {notes}. Lines through removed devices are joined directly. Undo — Ctrl+Z.',
 
     'canvas.port.unavailable': 'Protocol is not supported yet — the line is not polled',
     'canvas.port.busy': '{link} is already used by {protocol}. A second protocol needs its own adapter (COM port).',

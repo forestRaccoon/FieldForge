@@ -1,25 +1,14 @@
 import fs from 'node:fs/promises'
-import { AppError, CODE_REGEX } from '@core/models'
+import { AppError } from '@core/models'
 import { MIME_BY_IMAGE_EXT, deleteDeviceImage, loadDeviceImageInfo, profileRegistry, saveDeviceImage } from '@core/profiles'
 import { ok, withErrorHandling } from '@/app/api/_lib/respond'
 import { imageResponse } from '@/app/api/_lib/files'
+import { modelCodeOf, type ModelParams } from '@/app/api/_lib/model'
 
 const MAX_UPLOAD = 2 * 1024 * 1024
 
-type Ctx = { params: Promise<{ code: string }> }
-
-async function modelCode(ctx: Ctx): Promise<string> {
-    let value = (await ctx.params).code
-    if (value.includes('%')) {
-        try {
-            value = decodeURIComponent(value)
-        } catch {
-            // оставляем как есть — проверка ниже
-        }
-    }
-    if (!CODE_REGEX.test(value)) throw new AppError('bad-request', `Некорректный код модели: ${value}`)
-    return value
-}
+type Ctx = ModelParams
+const modelCode = modelCodeOf
 
 export async function GET(request: Request, ctx: Ctx) {
     return withErrorHandling(async () => {

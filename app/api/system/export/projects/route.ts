@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic'
 export async function GET() {
     return withErrorHandling(async () => {
         ensureDataDirs()
-        const buffer = packDirectory({ sourceDir: getProjectsDir(), rootFolder: 'projects', archiveName: 'projects' })
-        return attachment(buffer, makeArchiveFileName('projects'), 'application/zip')
+        const stream = packDirectory({ sourceDir: getProjectsDir(), rootFolder: 'projects', archiveName: 'projects' })
+        return attachment(stream, makeArchiveFileName('projects'), 'application/zip')
     })
 }

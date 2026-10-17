@@ -125,9 +125,9 @@ export function profileKeyParam(value: string): string {
 // =============================================================================
 
 /** filename* в UTF-8 — русские имена не превращаются в подчёркивания. */
-export function attachment(body: string | Buffer, fileName: string, contentType: string): Response {
+export function attachment(body: string | Buffer | ReadableStream<Uint8Array>, fileName: string, contentType: string): Response {
     const ascii = fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
-    const payload = typeof body === 'string' ? body : new Uint8Array(body)
+    const payload = Buffer.isBuffer(body) ? new Uint8Array(body) : body
     return new Response(payload, {
         headers: {
             'Content-Type': contentType,

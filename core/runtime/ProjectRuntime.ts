@@ -23,6 +23,7 @@ import {
     isReadable,
     parseDeviceAddress,
     placeInRows,
+    HOST_NODE_ID,
     removeNodeWires,
     DEVICE_SIZE,
     type ConnectionRole,
@@ -52,10 +53,13 @@ import {
     AddDeviceRequestSchema,
     ByteOrderRequestSchema,
     CanvasPatchSchema,
+    PasteRequestSchema,
+    RemoveNodesSchema,
     DevicePatchSchema,
     MetaPatchSchema,
     ReadRequestSchema,
     WireRequestSchema,
+    mergePendingLinkPatch,
     type ConnectionChange,
     type ConnectionInfo,
     type DeviceLiveState,
@@ -553,9 +557,73 @@ class ProjectRuntimeImpl {
 
     updateCanvas(input: unknown): Promise<Project> {
         return this.exclusive(async () => {
-            const patch = CanvasPatchSchema.parse(input)
+            const { positions, ...patch } = CanvasPatchSchema.parse(input)
             const s = this.require()
-            return this.commit({ ...s.project, canvas: { ...s.project.canvas, ...patch } })
+            const at = (id: string, current: { x: number; y: number }) => positions?.[id] ?? current
+            const canvas = { ...s.project.canvas, ...patch }
+            return this.commit({
+                ...s.project,
+                devices: s.project.devices.map((d) => ({ ...d, position: at(d.id, d.position) })),
+                canvas: {
+                    ...canvas,
+                    host: at(HOST_NODE_ID, canvas.host),
+                    notes: canvas.notes.map((n) => ({ ...n, position: at(n.id, n.position) })),
+                },
+            })
+        })
+    }
+
+    /** Вставка скопированных устройств (без адресов — они вне линий), их проводов и комментариев: один шаг отмены. */
+    paste(input: unknown): Promise<{ project: Project; deviceIds: string[]; noteIds: string[] }> {
+        return this.exclusive(async () => {
+            const req = PasteRequestSchema.parse(input)
+            const s = this.require()
+            const now = new Date().toISOString()
+            const ids = new Map(req.devices.map((d) => [d.ref, randomUUID()]))
+            const devices: ProjectDevice[] = req.devices.map((d) => ({
+                id: ids.get(d.ref)!,
+                name: d.name,
+                enabled: true,
+                protocols: d.protocols,
+                address: null,
+                position: d.position,
+                profileRef: d.profileRef,
+                ...(d.overrides ? { overrides: d.overrides as ProjectDevice['overrides'] } : {}),
+                discovery: { method: 'manual', at: now },
+                values: d.values,
+                notes: d.notes,
+            }))
+            const wires = req.wires
+                .filter((w) => ids.has(w.a) && ids.has(w.b))
+                .map((w) => ({ id: randomUUID(), kind: w.kind, a: ids.get(w.a)!, b: ids.get(w.b)! }))
+            const notes = req.notes.map((n) => ({ id: randomUUID(), text: n.text, position: n.position }))
+            const project = await this.commit({
+                ...s.project,
+                devices: [...s.project.devices, ...devices],
+                canvas: {
+                    ...s.project.canvas,
+                    wires: [...s.project.canvas.wires, ...wires],
+                    notes: [...s.project.canvas.notes, ...notes],
+                },
+            })
+            return { project, deviceIds: devices.map((d) => d.id), noteIds: notes.map((n) => n.id) }
+        })
+    }
+
+    /** Удаление группы устройств и комментариев одним шагом; линии через удалённые устройства сшиваются. */
+    removeNodes(input: unknown): Promise<Project> {
+        return this.exclusive(async () => {
+            const { deviceIds, noteIds } = RemoveNodesSchema.parse(input)
+            const s = this.require()
+            let wires = s.project.canvas.wires
+            for (const id of deviceIds) wires = removeNodeWires(wires, id, randomUUID)
+            const gone = new Set(deviceIds)
+            const goneNotes = new Set(noteIds)
+            return this.commit({
+                ...s.project,
+                devices: s.project.devices.filter((d) => !gone.has(d.id)),
+                canvas: { ...s.project.canvas, wires, notes: s.project.canvas.notes.filter((n) => !goneNotes.has(n.id)) },
+            })
         })
     }
 
@@ -659,7 +727,9 @@ class ProjectRuntimeImpl {
                 connectionChanges.push({ role, value, target: 'link', applied: false })
             }
         }
-        if (linkPatch && this.state && rt) this.setPendingLinkPatch(this.state, { environmentId: rt.env.id, patch: linkPatch })
+        if (linkPatch && this.state && rt) {
+            this.setPendingLinkPatch(this.state, mergePendingLinkPatch(this.state.pendingLinkPatch, rt.env.id, linkPatch, deviceId))
+        }
 
         // --- перечитывание (по новому адресу, если он сменился) ---
         const verify = written.filter(isReadable)

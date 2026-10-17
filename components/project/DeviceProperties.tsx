@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Binary, Cable, Copy, Loader2, PackageSearch, ScanSearch, StickyNote, Trash2, type LucideIcon } from 'lucide-react'
+import { Binary, BookOpen, Cable, Copy, Loader2, PackageSearch, ScanSearch, StickyNote, Trash2, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import {
     PROTOCOL_COLORS,
@@ -9,12 +9,13 @@ import {
     describeLink,
     getDeviceByteOrder,
     getProtocolFamily,
+    versionInRange,
     isByteOrderOverridden,
     type DeviceAddress,
     type ProjectDevice,
 } from '@core/models'
 import type { DevicePatch } from '@core/runtime/types'
-import { runtimeApi } from '@lib/api'
+import { catalogApi, runtimeApi, type Manual } from '@lib/api'
 import {
     confirmAction,
     getLines,
@@ -56,6 +57,20 @@ export function DeviceProperties({ deviceId }: { deviceId: string }) {
     const [candidates, setCandidates] = useState<string[] | undefined>(undefined)
     const [byteOrderOpen, setByteOrderOpen] = useState(false)
     const [copyOpen, setCopyOpen] = useState(false)
+
+    // Руководства PDF к версии профиля устройства (если загружены в каталог)
+    const [manuals, setManuals] = useState<Manual[]>([])
+    useEffect(() => {
+        if (!profile) return setManuals([])
+        let alive = true
+        catalogApi
+            .manuals(profile.code)
+            .then((r) => alive && setManuals(r.manuals.filter((m) => versionInRange(profile.version, m.fromVersion, m.toVersion))))
+            .catch(() => alive && setManuals([]))
+        return () => {
+            alive = false
+        }
+    }, [profile])
 
     useEffect(() => setName(device?.name ?? ''), [device?.name])
     useEffect(() => setNotes(device?.notes ?? ''), [device?.notes])
@@ -245,6 +260,20 @@ export function DeviceProperties({ deviceId }: { deviceId: string }) {
                             </span>
                         </button>
                     )}
+
+                    {manuals.map((m) => (
+                        <a
+                            key={m.id}
+                            href={catalogApi.manualUrl(profile!.code, m.id)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-2 flex items-center gap-2 rounded-md border bg-background/40 px-3 py-2 text-sm transition-colors hover:bg-accent"
+                        >
+                            <BookOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            <span className="min-w-0 flex-1 truncate">{m.title || m.fileName}</span>
+                            <span className="shrink-0 text-xs text-muted-foreground">{t('manual.forDevice')}</span>
+                        </a>
+                    ))}
 
                     {device.profileRef && (
                         <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={() => setCopyOpen(true)}>

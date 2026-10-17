@@ -40,6 +40,10 @@ export const projectEn: Translations<typeof projectRu> = {
     'project.linkPatch.text':
         'New communication settings were written to the device ({changes}). Update the project connection settings? Many devices apply them only after a power cycle.',
     'project.linkPatch.apply': 'Update connection',
+    'project.linkPatch.stale':
+        'Still on the old settings on this line: {list}. After updating the connection they will stop responding — write the same bus settings to them first.',
+    'project.linkPatch.allSwitched': 'The new bus settings are written to all devices on the line.',
+    'project.linkPatch.more': 'and {count} more',
     'project.linkPatch.discard': 'Keep as is',
     'project.linkPatch.applied': 'Connection settings updated',
 
