@@ -121,9 +121,11 @@ async function login(req, res, address) {
     })
 }
 
-/** Без входа доступны страница входа и статика сборки. */
+/** Без входа доступны страница входа, её картинки и статика сборки. */
+const PUBLIC_FILES = new Set(['/login', '/icon.svg', '/favicon.ico', '/logo.svg', '/login-bg.svg'])
+
 function isPublic(pathname) {
-    return pathname === '/login' || pathname.startsWith('/_next/') || pathname === '/icon.svg' || pathname === '/favicon.ico'
+    return PUBLIC_FILES.has(pathname) || pathname.startsWith('/_next/')
 }
 
 // --- запуск ---------------------------------------------------------------------------------

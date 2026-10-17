@@ -31,8 +31,13 @@ export default function LoginPage() {
     }
 
     return (
-        <div className="flex min-h-full items-center justify-center p-6">
-            <form onSubmit={submit} className="w-full max-w-sm space-y-5 rounded-xl border bg-card/60 p-6">
+        <div className="relative flex min-h-full items-center justify-center overflow-hidden p-6">
+            {/* Фон чуть размыт и выходит за края: размытие не даёт светлой каймы */}
+            <div aria-hidden className="pointer-events-none fixed -inset-5 bg-[url('/login-bg.svg')] bg-cover bg-center blur-[2px]" />
+            <form
+                onSubmit={submit}
+                className="relative w-full max-w-sm space-y-5 rounded-xl border border-white/10 bg-card/60 p-6 shadow-2xl shadow-black/50 backdrop-blur-md"
+            >
                 <div className="flex flex-col items-center gap-3 text-center">
                     <Logo height={40} alt={t('app.name')} />
                     <h1 className="text-lg font-semibold">{t('login.title')}</h1>
