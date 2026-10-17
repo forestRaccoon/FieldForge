@@ -16,12 +16,14 @@ interface ParameterGroupProps {
     section: SectionName
     /** Ключ свёрнутости: профиль|раздел|группа. */
     collapseKey: string
+    /** Свёрнута, пока пользователь её не раскрыл (большие профили). */
+    defaultCollapsed: boolean
 }
 
-export function ParameterGroup({ id, name, parameters, section, collapseKey }: ParameterGroupProps) {
+export function ParameterGroup({ id, name, parameters, section, collapseKey, defaultCollapsed }: ParameterGroupProps) {
     const { t, tp, locale } = useTranslation()
     const { deviceId } = useParameterContext()
-    const collapsed = useUIStore((s) => s.collapsedGroups[collapseKey] === true)
+    const collapsed = useUIStore((s) => s.collapsedGroups[collapseKey] ?? defaultCollapsed)
     const toggle = useUIStore((s) => s.toggleGroup)
 
     const edited = useProjectStore((s) => {
@@ -36,7 +38,8 @@ export function ParameterGroup({ id, name, parameters, section, collapseKey }: P
         <section className="border-b last:border-b-0">
             <button
                 type="button"
-                onClick={() => toggle(collapseKey)}
+                onClick={() => toggle(collapseKey, defaultCollapsed)}
+                aria-expanded={!collapsed}
                 className="sticky top-8 z-[5] flex w-full items-center gap-2 bg-background/95 px-4 py-2 text-left backdrop-blur hover:bg-accent/40"
             >
                 <ChevronRight

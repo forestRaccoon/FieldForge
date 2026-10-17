@@ -11,6 +11,7 @@ export const parameterRu = {
     'parameter.search': 'Поиск по названию, ключу или адресу',
     'parameter.clearSearch': 'Очистить поиск',
     'parameter.found': 'Найдено: {count}',
+    'parameter.searchLimited': 'Показаны первые {shown} из {count} — уточните запрос',
     'parameter.nothingFound': 'Ничего не найдено',
     'parameter.addressFormat': 'Формат адреса: DEC / HEX',
     'parameter.emptySection': 'В этом разделе нет параметров',

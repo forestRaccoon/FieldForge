@@ -9,9 +9,10 @@ interface UIState {
     setAddressFormat: (format: AddressFormat) => void
     toggleAddressFormat: () => void
 
-    /** Свёрнутые группы параметров: ключ "<profileKey>|<section>|<groupId>". */
-    collapsedGroups: Record<string, true>
-    toggleGroup: (id: string) => void
+    /** Свёрнутость групп параметров, заданная пользователем: ключ "<profileKey>|<section>|<groupId>". */
+    collapsedGroups: Record<string, boolean>
+    /** defaultCollapsed — состояние группы, пока пользователь её не трогал. */
+    toggleGroup: (id: string, defaultCollapsed: boolean) => void
 }
 
 /**
@@ -27,13 +28,8 @@ export const useUIStore = create<UIState>()(
                 set((s) => ({ addressFormat: s.addressFormat === 'dec' ? 'hex' : 'dec' })),
 
             collapsedGroups: {},
-            toggleGroup: (id) =>
-                set((s) => {
-                    const next = { ...s.collapsedGroups }
-                    if (next[id]) delete next[id]
-                    else next[id] = true
-                    return { collapsedGroups: next }
-                }),
+            toggleGroup: (id, defaultCollapsed) =>
+                set((s) => ({ collapsedGroups: { ...s.collapsedGroups, [id]: !(s.collapsedGroups[id] ?? defaultCollapsed) } })),
         }),
         {
             name: 'field-forge-ui',

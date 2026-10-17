@@ -38,6 +38,13 @@ import { ParameterRow, ROW_GRID } from './ParameterRow'
 import { ParameterToolbar } from './ParameterToolbar'
 import { matchesQuery } from './parameter-model'
 
+/**
+ * Больше стольких строк сразу не рисуем: у каждой строки свои подписки на значения, и на профилях
+ * в тысячу параметров (ATV600) интерфейс замирает. Группы больших разделов свёрнуты, поиск ограничен.
+ */
+const LARGE_SECTION = 150
+const MAX_SEARCH_ROWS = 200
+
 const SECTION_LABEL: Record<SectionName, TranslationKey> = {
     configuration: 'section.configuration',
     monitoring: 'section.monitoring',
@@ -108,6 +115,19 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
             parameters: data[section].parameters.filter((p) => matchesQuery(p, q, family, addressFormat)),
         })).filter((r) => r.parameters.length > 0)
     }, [query, data, family, addressFormat])
+
+    // Найденное сверх предела не рисуется: «а» в профиле ATV600 находит почти всё
+    const searchShown = useMemo(() => {
+        if (!search) return null
+        let left = MAX_SEARCH_ROWS
+        return search
+            .map((r) => {
+                const parameters = r.parameters.slice(0, Math.max(0, left))
+                left -= parameters.length
+                return { ...r, parameters }
+            })
+            .filter((r) => r.parameters.length > 0)
+    }, [search])
 
     const context = useMemo<ParameterContextValue | null>(
         () =>
@@ -274,7 +294,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                         search.length === 0 ? (
                             <div className="p-8 text-center text-sm text-muted-foreground">{t('parameter.nothingFound')}</div>
                         ) : (
-                            search.map((r) => (
+                            searchShown!.map((r) => (
                                 <div key={r.section}>
                                     <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-1.5 text-xs font-medium uppercase tracking-wide">
                                         <span>{t(SECTION_LABEL[r.section])}</span>
@@ -297,8 +317,15 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                                 parameters={g.parameters}
                                 section={activeSection}
                                 collapseKey={`${collapsePrefix}${activeSection}|${g.id}`}
+                                defaultCollapsed={section.parameters.length > LARGE_SECTION}
                             />
                         ))
+                    )}
+
+                    {search && shown.length > MAX_SEARCH_ROWS && (
+                        <div className="px-4 py-3 text-xs text-muted-foreground">
+                            {t('parameter.searchLimited', { shown: MAX_SEARCH_ROWS, count: shown.length })}
+                        </div>
                     )}
 
                     {!search && section.hidden > 0 && (
