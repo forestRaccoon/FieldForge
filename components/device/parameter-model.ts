@@ -36,6 +36,31 @@ export interface CellView {
     error?: ErrorPayload
 }
 
+/**
+ * Состояние всех ячеек устройства — один раз на таблицу, а не по подписке на каждую ячейку:
+ * на профилях в тысячу параметров подписки ячеек пересчитывались на каждое пришедшее значение.
+ */
+export interface DeviceCells {
+    edits?: Record<string, ParameterValue>
+    values?: Record<string, LiveValue>
+    sent?: Record<string, SentValue>
+    errors?: Record<string, ErrorPayload>
+    stored?: Record<string, ParameterValue>
+    running: boolean
+}
+
+/** Значения одной ячейки: у неизменившихся строк те же объекты — memo строки их не перерисовывает. */
+export function cellState(cells: DeviceCells, key: string): Omit<CellInputs, 'section'> & { running: boolean } {
+    return {
+        edit: cells.edits?.[key],
+        live: cells.values?.[key],
+        sent: cells.sent?.[key],
+        error: cells.errors?.[key],
+        stored: cells.stored?.[key],
+        running: cells.running,
+    }
+}
+
 export interface CellInputs {
     section: SectionName
     edit: ParameterValue | undefined

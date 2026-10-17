@@ -13,14 +13,14 @@ import {
     getVariantResolution,
 } from '@core/models'
 import { formatForInput, formatValue, getNumericRange, getUnit, localize, parseInput, valuesEqual } from '@core/values'
-import { findDevice, useProjectStore } from '@lib/stores'
+import { useProjectStore } from '@lib/stores'
 import { describeError, describeValueIssue } from '@lib/i18n/errors'
 import { cn } from '@lib/utils'
 import { useTranslation, type Translate } from '@/messages'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@components/ui/select'
 import { DigitsDialog } from './DigitsDialog'
 import { useParameterContext } from './ParameterContext'
-import { resolveCell, type CellView } from './parameter-model'
+import { resolveCell, type CellInputs, type CellView } from './parameter-model'
 
 const SOURCE_STYLE: Record<CellView['source'], string> = {
     edited: 'bg-status-warning/10 ring-1 ring-status-warning/50 font-medium',
@@ -32,21 +32,14 @@ const SOURCE_STYLE: Record<CellView['source'], string> = {
     empty: 'text-muted-foreground',
 }
 
-interface ParameterCellProps {
+interface ParameterCellProps extends CellInputs {
     parameter: ProfileParameter
-    section: SectionName
+    running: boolean
 }
 
-export function ParameterCell({ parameter: p, section }: ParameterCellProps) {
+export function ParameterCell({ parameter: p, section, edit, live, sent, error, stored, running }: ParameterCellProps) {
     const { t, locale } = useTranslation()
     const { deviceId, connected, writing, write } = useParameterContext()
-
-    const edit = useProjectStore((s) => s.edits[deviceId]?.[p.key])
-    const live = useProjectStore((s) => s.values[deviceId]?.[p.key])
-    const sent = useProjectStore((s) => s.sent[deviceId]?.[p.key])
-    const error = useProjectStore((s) => s.valueErrors[deviceId]?.[p.key])
-    const stored = useProjectStore((s) => findDevice(s.project, deviceId)?.values[p.key])
-    const running = useProjectStore((s) => s.devices[deviceId]?.run === 'running')
 
     const [digitsOpen, setDigitsOpen] = useState(false)
 

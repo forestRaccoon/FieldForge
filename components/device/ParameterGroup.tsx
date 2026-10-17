@@ -3,11 +3,11 @@
 import { ChevronRight } from 'lucide-react'
 import type { Localized, ProfileParameter, SectionName } from '@core/models'
 import { localize } from '@core/values'
-import { useProjectStore, useUIStore } from '@lib/stores'
+import { useUIStore } from '@lib/stores'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { ParameterRow } from './ParameterRow'
-import { useParameterContext } from './ParameterContext'
+import { cellState, type DeviceCells } from './parameter-model'
 
 interface ParameterGroupProps {
     id: string
@@ -18,21 +18,16 @@ interface ParameterGroupProps {
     collapseKey: string
     /** Свёрнута, пока пользователь её не раскрыл (большие профили). */
     defaultCollapsed: boolean
+    cells: DeviceCells
 }
 
-export function ParameterGroup({ id, name, parameters, section, collapseKey, defaultCollapsed }: ParameterGroupProps) {
+export function ParameterGroup({ id, name, parameters, section, collapseKey, defaultCollapsed, cells }: ParameterGroupProps) {
     const { t, tp, locale } = useTranslation()
-    const { deviceId } = useParameterContext()
     const collapsed = useUIStore((s) => s.collapsedGroups[collapseKey] ?? defaultCollapsed)
     const toggle = useUIStore((s) => s.toggleGroup)
 
-    const edited = useProjectStore((s) => {
-        const edits = s.edits[deviceId]
-        if (!edits) return 0
-        let n = 0
-        for (const p of parameters) if (p.key in edits) n++
-        return n
-    })
+    let edited = 0
+    if (cells.edits) for (const p of parameters) if (p.key in cells.edits) edited++
 
     return (
         <section className="border-b last:border-b-0">
@@ -54,7 +49,8 @@ export function ParameterGroup({ id, name, parameters, section, collapseKey, def
                     </span>
                 )}
             </button>
-            {!collapsed && parameters.map((p) => <ParameterRow key={p.key} parameter={p} section={section} />)}
+            {!collapsed &&
+                parameters.map((p) => <ParameterRow key={p.key} parameter={p} section={section} {...cellState(cells, p.key)} />)}
         </section>
     )
 }

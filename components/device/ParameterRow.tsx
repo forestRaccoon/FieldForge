@@ -1,23 +1,26 @@
 'use client'
 
-import { formatParameterAddress, type ProfileParameter, type SectionName } from '@core/models'
+import { memo } from 'react'
+import { formatParameterAddress, type ProfileParameter } from '@core/models'
 import { localize, localizeOptional } from '@core/values'
 import { useUIStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
 import { ParameterCell } from './ParameterCell'
 import { useParameterContext } from './ParameterContext'
+import type { CellInputs } from './parameter-model'
 
 /** Строки за пределами экрана браузер не отрисовывает — большие профили не тормозят. */
 const ROW_STYLE = { contentVisibility: 'auto', containIntrinsicSize: 'auto 44px' } as React.CSSProperties
 
 export const ROW_GRID = 'grid grid-cols-[minmax(4.5rem,7rem)_minmax(4.5rem,7rem)_minmax(0,1fr)_16rem] gap-3'
 
-interface ParameterRowProps {
+interface ParameterRowProps extends CellInputs {
     parameter: ProfileParameter
-    section: SectionName
+    running: boolean
 }
 
-export function ParameterRow({ parameter, section }: ParameterRowProps) {
+/** memo: при новом значении одного параметра остальные строки не перерисовываются. */
+export const ParameterRow = memo(function ParameterRow({ parameter, ...cell }: ParameterRowProps) {
     const { locale } = useTranslation()
     const { family } = useParameterContext()
     const format = useUIStore((s) => s.addressFormat)
@@ -38,7 +41,7 @@ export function ParameterRow({ parameter, section }: ParameterRowProps) {
                 <div className="truncate text-sm">{name}</div>
                 {description && <div className="truncate text-xs text-muted-foreground">{description}</div>}
             </div>
-            <ParameterCell parameter={parameter} section={section} />
+            <ParameterCell parameter={parameter} {...cell} />
         </div>
     )
-}
+})

@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Hash, Search, X } from 'lucide-react'
 import {
     PROTOCOL_INFO,
@@ -16,6 +17,7 @@ import {
 } from '@core/models'
 import { runtimeApi } from '@lib/api'
 import {
+    findDevice,
     useDevice,
     useDeviceConnected,
     useDeviceEnvironment,
@@ -36,7 +38,7 @@ import { ParameterContextProvider, type ParameterContextValue } from './Paramete
 import { ParameterGroup } from './ParameterGroup'
 import { ParameterRow, ROW_GRID } from './ParameterRow'
 import { ParameterToolbar } from './ParameterToolbar'
-import { matchesQuery } from './parameter-model'
+import { cellState, matchesQuery, type DeviceCells } from './parameter-model'
 
 /**
  * Больше стольких строк сразу не рисуем: у каждой строки свои подписки на значения, и на профилях
@@ -78,6 +80,17 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     const actions = useDeviceActions(deviceId)
     const now = useNow(5000)
     const [query, setQuery] = useState('')
+    // Одна подписка на всю таблицу: перерисовка, только если сменился какой-то из словарей устройства
+    const cells: DeviceCells = useProjectStore(
+        useShallow((s) => ({
+            edits: s.edits[deviceId],
+            values: s.values[deviceId],
+            sent: s.sent[deviceId],
+            errors: s.valueErrors[deviceId],
+            stored: findDevice(s.project, deviceId)?.values,
+            running: s.devices[deviceId]?.run === 'running',
+        }))
+    )
 
     // Уход со страницы или смена устройства — автообновление этого устройства выключается
     useEffect(() => {
@@ -301,7 +314,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                                         <span className="text-muted-foreground">{r.parameters.length}</span>
                                     </div>
                                     {r.parameters.map((p) => (
-                                        <ParameterRow key={p.key} parameter={p} section={r.section} />
+                                        <ParameterRow key={p.key} parameter={p} section={r.section} {...cellState(cells, p.key)} />
                                     ))}
                                 </div>
                             ))
@@ -318,6 +331,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                                 section={activeSection}
                                 collapseKey={`${collapsePrefix}${activeSection}|${g.id}`}
                                 defaultCollapsed={section.parameters.length > LARGE_SECTION}
+                                cells={cells}
                             />
                         ))
                     )}
