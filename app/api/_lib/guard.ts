@@ -67,3 +67,11 @@ export function rejectReason(request: Request): string | null {
     }
     return null
 }
+
+/**
+ * Запрос с этого компьютера: заголовок выставляет scripts/server.mjs по адресу сокета (присланный клиентом
+ * перезаписывается). Без него (запуск `next` напрямую) запрос считается удалённым.
+ */
+export function isLocalClient(request: Request): boolean {
+    return request.headers.get('x-fieldforge-client') === 'local'
+}

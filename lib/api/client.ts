@@ -98,6 +98,10 @@ async function parse<T>(response: Response): Promise<T> {
     } catch {
         // ниже
     }
+    // Вход из сети истёк или пароль сменили (ответ scripts/server.mjs) — на страницу входа
+    if (response.status === 401 && String(body?.error?.code) === 'unauthorized' && window.location.pathname !== '/login') {
+        window.location.assign('/login')
+    }
     if (body?.ok === true) return body.data as T
     if (body?.ok === false && body.error) {
         const e = body.error

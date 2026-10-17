@@ -20,6 +20,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const unsaved = useProjectStore((s) => s.dirty || countEdits(s.edits) > 0)
     const openHref = openId ? `/projects/${openId}` : null
 
+    // Вход из сети: без меню — остальные страницы до входа недоступны
+    if (pathname === '/login') return <main className="h-screen w-full overflow-auto">{children}</main>
+
     const navItems = [
         { href: '/', icon: FolderKanban, label: t('projects.title'), active: pathname === '/' },
         { href: '/catalog', icon: Library, label: t('catalog.title'), active: pathname.startsWith('/catalog') },
