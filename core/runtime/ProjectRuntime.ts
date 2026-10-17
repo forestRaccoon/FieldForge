@@ -5,7 +5,6 @@ import {
     EnvironmentSchema,
     PROTOCOL_INFO,
     ProjectSchema,
-    SECTION_NAMES,
     applyAddressRole,
     describeLink,
     findFreeSpot,
@@ -60,6 +59,7 @@ import {
     ReadRequestSchema,
     WireRequestSchema,
     mergePendingLinkPatch,
+    PARAMETER_VIEWS,
     type ConnectionChange,
     type ConnectionInfo,
     type DeviceLiveState,
@@ -807,8 +807,8 @@ class ProjectRuntimeImpl {
 
     /** Авто-обновление одно на весь проект: включение на одной линии выключает его на остальных. */
     setWatch(target: WatchTarget | null): void {
-        if (target && !(SECTION_NAMES as readonly string[]).includes(target.section)) {
-            throw new AppError('bad-request', `Неизвестная секция: ${target.section}`)
+        if (target && !(PARAMETER_VIEWS as readonly string[]).includes(target.section)) {
+            throw new AppError('bad-request', `Неизвестная вкладка: ${target.section}`)
         }
         const s = this.require()
         const rt = target ? this.requireDeviceLine(s, target.deviceId) : null

@@ -5,6 +5,7 @@ export const parameterEn: Translations<typeof parameterRu> = {
     'section.configuration': 'Configuration',
     'section.monitoring': 'Monitoring',
     'section.communication': 'Communication',
+    'section.favorites': 'Favorites',
 
     'parameter.col.key': 'Parameter',
     'parameter.col.address': 'Address',
@@ -16,7 +17,9 @@ export const parameterEn: Translations<typeof parameterRu> = {
     'parameter.found': 'Found: {count}',
     'parameter.expandAll': 'Expand all',
     'parameter.collapseAll': 'Collapse all',
-    'parameter.searchLimited': 'Showing the first {shown} of {count} — refine the search',
+    'parameter.favoritesEmpty': 'No favorites yet. Star parameters from any section to collect them here.',
+    'parameter.favoriteAdd': 'Add to favorites',
+    'parameter.favoriteRemove': 'Remove from favorites',
     'parameter.nothingFound': 'Nothing found',
     'parameter.addressFormat': 'Address format: DEC / HEX',
     'parameter.emptySection': 'No parameters in this section',

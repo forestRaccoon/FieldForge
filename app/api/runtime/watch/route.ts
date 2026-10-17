@@ -1,12 +1,15 @@
 import { z } from 'zod'
-import { SECTION_NAMES, UuidSchema } from '@core/models'
-import { projectRuntime } from '@core/runtime'
+import { UuidSchema } from '@core/models'
+import { PARAMETER_VIEWS, projectRuntime } from '@core/runtime'
 import { ok, readJson, withErrorHandling } from '@/app/api/_lib/respond'
 import { checkProject } from '@/app/api/_lib/runtime'
 
-const BodySchema = z.object({ deviceId: UuidSchema, section: z.enum(SECTION_NAMES) }).strict()
+// Видимых строк на экране — десятки; предел защищает шину от запроса «опросить всё»
+const BodySchema = z
+    .object({ deviceId: UuidSchema, section: z.enum(PARAMETER_VIEWS), keys: z.array(z.string().min(1).max(64)).max(300) })
+    .strict()
 
-/** Включить авто-обновление вкладки (одновременно активно одно). */
+/** Включить авто-обновление видимых параметров (одновременно активно одно); повторный вызов меняет ключи. */
 export async function PUT(request: Request) {
     return withErrorHandling(async () => {
         checkProject(request)

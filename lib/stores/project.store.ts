@@ -26,6 +26,7 @@ import type {
     RuntimeSnapshot,
     SequencedEvent,
     WatchTarget,
+    ParameterView,
 } from '@core/runtime/types'
 import { getBaseValue, valuesEqual } from '@core/values'
 import type { ClientErrorInfo } from '@lib/api/client'
@@ -74,7 +75,7 @@ interface ProjectData {
     seq: number
 
     selectedDeviceId: string | null
-    activeSection: SectionName
+    activeSection: ParameterView
     /** Правки, ещё не записанные в устройство. Живут, пока открыта вкладка. */
     edits: DeviceMap<ParameterValue>
     /** Записанные параметры access "w" — прочитать их нельзя, показываем «отправлено». */
@@ -93,7 +94,7 @@ interface ProjectActions {
     reset: () => void
 
     selectDevice: (deviceId: string | null) => void
-    setActiveSection: (section: SectionName) => void
+    setActiveSection: (section: ParameterView) => void
 
     mergeValues: (deviceId: string, values: Record<string, LiveValue>, errors: Record<string, ErrorPayload>) => void
     /** Правка с учётом базового значения: совпала с ним — правка снимается. */

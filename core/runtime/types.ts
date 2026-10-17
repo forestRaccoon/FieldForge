@@ -42,9 +42,16 @@ export interface LiveValue {
     at: string
 }
 
+/** Вкладка таблицы параметров: разделы профиля и избранное. */
+export const PARAMETER_VIEWS = ['configuration', 'monitoring', 'communication', 'favorites'] as const
+export type ParameterView = (typeof PARAMETER_VIEWS)[number]
+
+/** Авто-обновление: опрашиваются только параметры, видимые на экране (keys). */
 export interface WatchTarget {
     deviceId: string
-    section: SectionName
+    /** Вкладка, где оно включено (для индикатора). */
+    section: ParameterView
+    keys: string[]
 }
 
 export interface ConnectionInfo extends DriverStatus {

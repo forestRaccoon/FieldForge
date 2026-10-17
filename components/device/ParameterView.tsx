@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronsDownUp, ChevronsUpDown, Hash, Search, X } from 'lucide-react'
 import {
     PROTOCOL_INFO,
@@ -15,6 +16,7 @@ import {
     type ProfileParameter,
     type SectionName,
 } from '@core/models'
+import type { ParameterView as ViewName } from '@core/runtime/types'
 import { runtimeApi } from '@lib/api'
 import {
     findDevice,
@@ -35,19 +37,23 @@ import { Tabs, TabsList, TabsTrigger } from '@components/ui/tabs'
 import { DeviceStatusLamp, describeIndicator, getIndicator } from '@components/project/DeviceStatusLamp'
 import { DeviceBlocked, type BlockReason } from './DeviceBlocked'
 import { ParameterContextProvider, type ParameterContextValue } from './ParameterContext'
-import { ParameterGroup } from './ParameterGroup'
+import { GroupHeader } from './ParameterGroup'
 import { ParameterRow, ROW_GRID } from './ParameterRow'
 import { ParameterToolbar } from './ParameterToolbar'
 import { cellState, matchesQuery, type DeviceCells } from './parameter-model'
 
-/** Найденного сверх этого не рисуем: на профилях в тысячу параметров (ATV600) интерфейс замирает. */
-const MAX_SEARCH_ROWS = 200
+const VIEWS: ViewName[] = [...SECTION_NAMES, 'favorites']
 
-const SECTION_LABEL: Record<SectionName, TranslationKey> = {
+const VIEW_LABEL: Record<ViewName, TranslationKey> = {
     configuration: 'section.configuration',
     monitoring: 'section.monitoring',
     communication: 'section.communication',
+    favorites: 'section.favorites',
 }
+
+/** Задержка обновления ключей авто-обновления при прокрутке: не дёргать драйвер на каждый кадр. */
+const WATCH_KEYS_DELAY_MS = 300
+const NO_KEYS: string[] = []
 
 interface GroupData {
     id: string
@@ -61,6 +67,15 @@ interface SectionData {
     hidden: number
 }
 
+/**
+ * Таблица — плоский список для виртуальной прокрутки: рисуются только строки на экране,
+ * поэтому профили в тысячу параметров (ATV600) не тормозят даже со всеми раскрытыми группами.
+ */
+type ListItem =
+    | { kind: 'group'; key: string; group: GroupData; collapseKey: string; collapsed: boolean }
+    | { kind: 'title'; key: string; section: SectionName; count: number }
+    | { kind: 'row'; key: string; parameter: ProfileParameter; section: SectionName; groupItem: number | null }
+
 export function ParameterView({ deviceId }: { deviceId: string }) {
     const { t, tp, locale } = useTranslation()
     const device = useDevice(deviceId)
@@ -70,12 +85,17 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     const protocolKind = useDeviceProtocol(deviceId)
     const live = useProjectStore((s) => s.devices[deviceId])
     const connected = useDeviceConnected(deviceId)
-    const activeSection = useProjectStore((s) => s.activeSection)
+    const view = useProjectStore((s) => s.activeSection)
+    const watching = useProjectStore((s) => s.watch?.deviceId === deviceId && s.watch.section === view)
     const addressFormat = useUIStore((s) => s.addressFormat)
     const toggleAddressFormat = useUIStore((s) => s.toggleAddressFormat)
+    const collapsedGroups = useUIStore((s) => s.collapsedGroups)
+    const profileCode = profile?.code ?? ''
+    const favoriteKeys = useUIStore((s) => (profileCode ? s.favorites[profileCode] : undefined)) ?? NO_KEYS
     const actions = useDeviceActions(deviceId)
     const now = useNow(5000)
     const [query, setQuery] = useState('')
+    const scrollRef = useRef<HTMLDivElement>(null)
     // Одна подписка на всю таблицу: перерисовка, только если сменился какой-то из словарей устройства
     const cells: DeviceCells = useProjectStore(
         useShallow((s) => ({
@@ -116,6 +136,15 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
         return sections
     }, [profile, family])
 
+    // Избранное — в порядке добавления; параметры, которых нет в профиле или для протокола, пропускаются
+    const favorites = useMemo(() => {
+        if (!data) return []
+        const index = new Map<string, { parameter: ProfileParameter; section: SectionName }>()
+        for (const s of SECTION_NAMES) for (const p of data[s].parameters) index.set(p.key, { parameter: p, section: s })
+        return favoriteKeys.flatMap((k) => index.get(k) ?? [])
+    }, [data, favoriteKeys])
+    const favoriteSet = useMemo(() => new Set(favoriteKeys), [favoriteKeys])
+
     const search = useMemo(() => {
         const q = query.trim().toLowerCase()
         if (!q || !data || !family) return null
@@ -125,31 +154,79 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
         })).filter((r) => r.parameters.length > 0)
     }, [query, data, family, addressFormat])
 
-    // Найденное сверх предела не рисуется: «а» в профиле ATV600 находит почти всё
-    const searchShown = useMemo(() => {
-        if (!search) return null
-        let left = MAX_SEARCH_ROWS
-        return search
-            .map((r) => {
-                const parameters = r.parameters.slice(0, Math.max(0, left))
-                left -= parameters.length
-                return { ...r, parameters }
-            })
-            .filter((r) => r.parameters.length > 0)
-    }, [search])
+    const collapsePrefix = `${device?.profileRef}|`
+
+    const items = useMemo<ListItem[]>(() => {
+        if (!data) return []
+        const row = (parameter: ProfileParameter, section: SectionName, groupItem: number | null): ListItem => ({
+            kind: 'row',
+            key: `r:${section}:${parameter.key}`,
+            parameter,
+            section,
+            groupItem,
+        })
+        if (search) {
+            return search.flatMap((r) => [
+                { kind: 'title', key: `t:${r.section}`, section: r.section, count: r.parameters.length } as ListItem,
+                ...r.parameters.map((p) => row(p, r.section, null)),
+            ])
+        }
+        if (view === 'favorites') return favorites.map((f) => row(f.parameter, f.section, null))
+        const out: ListItem[] = []
+        for (const group of data[view].groups) {
+            const collapseKey = `${collapsePrefix}${view}|${group.id}`
+            const collapsed = collapsedGroups[collapseKey] ?? true
+            const at = out.length
+            out.push({ kind: 'group', key: `g:${group.id}`, group, collapseKey, collapsed })
+            if (!collapsed) for (const p of group.parameters) out.push(row(p, view, at))
+        }
+        return out
+    }, [data, search, view, favorites, collapsedGroups, collapsePrefix])
+
+    const virtualizer = useVirtualizer({
+        count: items.length,
+        getScrollElement: () => scrollRef.current,
+        estimateSize: (i) => (items[i]?.kind === 'row' ? 45 : 37),
+        getItemKey: (i) => items[i]?.key ?? i,
+        overscan: 6,
+    })
+    const virtualItems = virtualizer.getVirtualItems()
+
+    // Авто-обновление опрашивает только читаемые параметры на экране
+    const onScreenKeys = useMemo(
+        () =>
+            virtualItems.flatMap((v) => {
+                const it = items[v.index]
+                return it?.kind === 'row' && isReadable(it.parameter) ? [it.parameter.key] : []
+            }),
+        [virtualItems, items]
+    )
+    const onScreenSignature = JSON.stringify(onScreenKeys)
+    useEffect(() => {
+        if (!watching) return
+        const keys = JSON.parse(onScreenSignature) as string[]
+        const timer = setTimeout(() => {
+            runtimeApi
+                .setWatch({ deviceId, section: view, keys })
+                .then(({ watch }) => useProjectStore.getState().applyEvent({ type: 'watch', watch }))
+                .catch(() => undefined)
+        }, WATCH_KEYS_DELAY_MS)
+        return () => clearTimeout(timer)
+    }, [watching, onScreenSignature, deviceId, view])
 
     const context = useMemo<ParameterContextValue | null>(
         () =>
             family
-                ? { deviceId, family, connected, writing: actions.writing, write: actions.write }
+                ? { deviceId, profileCode, family, connected, writing: actions.writing, write: actions.write }
                 : null,
-        [deviceId, family, connected, actions.writing, actions.write]
+        [deviceId, profileCode, family, connected, actions.writing, actions.write]
     )
 
     const shown: ProfileParameter[] = useMemo(() => {
         if (search) return search.flatMap((r) => r.parameters)
-        return data ? data[activeSection].parameters : []
-    }, [search, data, activeSection])
+        if (!data) return []
+        return view === 'favorites' ? favorites.map((f) => f.parameter) : data[view].parameters
+    }, [search, data, view, favorites])
     const visibleKeys = useMemo(() => shown.map((p) => p.key), [shown])
     const readableKeys = useMemo(() => shown.filter(isReadable).map((p) => p.key), [shown])
     const hasWritable = useMemo(() => shown.some(isWritable), [shown])
@@ -185,24 +262,54 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     }
 
     // ===========================================================================
-    // РАЗДЕЛЫ
+    // ВКЛАДКИ И ГРУППЫ
     // ===========================================================================
 
-    function changeSection(section: SectionName) {
+    function changeView(next: ViewName) {
         const w = useProjectStore.getState().watch
-        if (w?.deviceId === deviceId && w.section !== section) {
+        if (w?.deviceId === deviceId && w.section !== next) {
             useProjectStore.getState().applyEvent({ type: 'watch', watch: null })
             void runtimeApi.clearWatch().catch(() => undefined)
         }
-        useProjectStore.getState().setActiveSection(section)
+        useProjectStore.getState().setActiveSection(next)
     }
 
     const kind = getIndicator(device, live, connected, env !== null)
     const stateText = describeIndicator(kind, live, t, tp, now, locale)
-    const section = data[activeSection]
-    const collapsePrefix = `${device.profileRef}|`
-    const groupKeys = section.groups.map((g) => `${collapsePrefix}${activeSection}|${g.id}`)
-    const setGroups = (collapsed: boolean) => useUIStore.getState().setGroups(groupKeys, collapsed)
+    const section = view === 'favorites' ? null : data[view]
+    const setGroups = (collapsed: boolean) =>
+        section &&
+        useUIStore.getState().setGroups(
+            section.groups.map((g) => `${collapsePrefix}${view}|${g.id}`),
+            collapsed
+        )
+    const editedIn = (parameters: ProfileParameter[]) => {
+        if (!cells.edits) return 0
+        let n = 0
+        for (const p of parameters) if (p.key in cells.edits) n++
+        return n
+    }
+    const groupHeader = (it: Extract<ListItem, { kind: 'group' }>) => (
+        <GroupHeader
+            id={it.group.id}
+            name={it.group.name}
+            count={it.group.parameters.length}
+            edited={editedIn(it.group.parameters)}
+            collapsed={it.collapsed}
+            onToggle={() => useUIStore.getState().toggleGroup(it.collapseKey, true)}
+        />
+    )
+
+    // Заголовок группы, ушедший за верх экрана, закреплён поверх списка
+    const startIndex = virtualizer.range?.startIndex ?? 0
+    const startItem = items[startIndex]
+    const pinned = startItem?.kind === 'row' && startItem.groupItem !== null ? items[startItem.groupItem] : null
+
+    const emptyText = search
+        ? t('parameter.nothingFound')
+        : view === 'favorites'
+            ? t('parameter.favoritesEmpty')
+            : t('parameter.emptySection')
 
     return (
         <ParameterContextProvider value={context}>
@@ -256,22 +363,22 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                                 {t('parameter.searchScope')} · {t('parameter.found', { count: shown.length })}
                             </span>
                         ) : (
-                            <Tabs value={activeSection} onValueChange={(v) => changeSection(v as SectionName)}>
+                            <Tabs value={view} onValueChange={(v) => changeView(v as ViewName)}>
                                 <TabsList>
-                                    {SECTION_NAMES.map((s) => (
-                                        <SectionTab
-                                            key={s}
+                                    {VIEWS.map((v) => (
+                                        <ViewTab
+                                            key={v}
                                             deviceId={deviceId}
-                                            section={s}
-                                            label={t(SECTION_LABEL[s])}
-                                            parameters={data[s].parameters}
+                                            view={v}
+                                            label={t(VIEW_LABEL[v])}
+                                            parameters={v === 'favorites' ? favorites.map((f) => f.parameter) : data[v].parameters}
                                         />
                                     ))}
                                 </TabsList>
                             </Tabs>
                         )}
 
-                        {!search && section.groups.length > 0 && (
+                        {!search && section && section.groups.length > 0 && (
                             <div className="ml-auto flex gap-1">
                                 <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setGroups(false)}>
                                     <ChevronsUpDown className="h-3.5 w-3.5" />
@@ -288,8 +395,9 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
 
                 <ParameterToolbar
                     deviceId={deviceId}
-                    section={activeSection}
+                    view={view}
                     searching={search !== null}
+                    watchKeys={onScreenKeys}
                     readableKeys={readableKeys}
                     visibleKeys={visibleKeys}
                     hasWritable={hasWritable}
@@ -300,60 +408,60 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                     onWrite={(keys) => actions.write(keys)}
                 />
 
-                {/* --- таблица --- */}
-                <div className="min-h-0 flex-1 overflow-auto">
-                    <div
-                        className={cn(
-                            ROW_GRID,
-                            'sticky top-0 z-10 h-8 items-center border-b bg-muted/80 px-4 text-[11px] font-medium uppercase tracking-wide text-muted-foreground backdrop-blur'
-                        )}
-                    >
-                        <span>{t('parameter.col.key')}</span>
-                        <span>{t('parameter.col.address')}</span>
-                        <span>{t('parameter.col.name')}</span>
-                        <span>{t('parameter.col.value')}</span>
-                    </div>
+                {/* --- таблица: шапка вне прокрутки, место под полосу прокрутки зарезервировано с обеих сторон --- */}
+                <div
+                    className={cn(
+                        ROW_GRID,
+                        'h-8 shrink-0 items-center overflow-y-hidden border-b bg-muted/80 px-4 text-[11px] font-medium uppercase tracking-wide text-muted-foreground [scrollbar-gutter:stable]'
+                    )}
+                >
+                    <span>{t('parameter.col.key')}</span>
+                    <span>{t('parameter.col.address')}</span>
+                    <span>{t('parameter.col.name')}</span>
+                    <span>{t('parameter.col.value')}</span>
+                </div>
 
-                    {search ? (
-                        search.length === 0 ? (
-                            <div className="p-8 text-center text-sm text-muted-foreground">{t('parameter.nothingFound')}</div>
-                        ) : (
-                            searchShown!.map((r) => (
-                                <div key={r.section}>
-                                    <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-1.5 text-xs font-medium uppercase tracking-wide">
-                                        <span>{t(SECTION_LABEL[r.section])}</span>
-                                        <span className="text-muted-foreground">{r.parameters.length}</span>
-                                    </div>
-                                    {r.parameters.map((p) => (
-                                        <ParameterRow key={p.key} parameter={p} section={r.section} {...cellState(cells, p.key)} />
-                                    ))}
-                                </div>
-                            ))
-                        )
-                    ) : section.groups.length === 0 ? (
-                        <div className="p-8 text-center text-sm text-muted-foreground">{t('parameter.emptySection')}</div>
-                    ) : (
-                        section.groups.map((g) => (
-                            <ParameterGroup
-                                key={g.id}
-                                id={g.id}
-                                name={g.name}
-                                parameters={g.parameters}
-                                section={activeSection}
-                                collapseKey={`${collapsePrefix}${activeSection}|${g.id}`}
-                                defaultCollapsed
-                                cells={cells}
-                            />
-                        ))
+                <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
+                    {pinned?.kind === 'group' && (
+                        <div className="sticky top-0 z-10 h-0 overflow-visible">{groupHeader(pinned)}</div>
                     )}
 
-                    {search && shown.length > MAX_SEARCH_ROWS && (
-                        <div className="px-4 py-3 text-xs text-muted-foreground">
-                            {t('parameter.searchLimited', { shown: MAX_SEARCH_ROWS, count: shown.length })}
+                    {items.length === 0 ? (
+                        <div className="p-8 text-center text-sm text-muted-foreground">{emptyText}</div>
+                    ) : (
+                        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+                            {virtualItems.map((v) => {
+                                const it = items[v.index]
+                                return (
+                                    <div
+                                        key={v.key}
+                                        data-index={v.index}
+                                        ref={virtualizer.measureElement}
+                                        className="absolute left-0 top-0 w-full"
+                                        style={{ transform: `translateY(${v.start}px)` }}
+                                    >
+                                        {it.kind === 'group' ? (
+                                            groupHeader(it)
+                                        ) : it.kind === 'title' ? (
+                                            <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-1.5 text-xs font-medium uppercase tracking-wide">
+                                                <span>{t(VIEW_LABEL[it.section])}</span>
+                                                <span className="text-muted-foreground">{it.count}</span>
+                                            </div>
+                                        ) : (
+                                            <ParameterRow
+                                                parameter={it.parameter}
+                                                section={it.section}
+                                                favorite={favoriteSet.has(it.parameter.key)}
+                                                {...cellState(cells, it.parameter.key)}
+                                            />
+                                        )}
+                                    </div>
+                                )
+                            })}
                         </div>
                     )}
 
-                    {!search && section.hidden > 0 && (
+                    {!search && section && section.hidden > 0 && (
                         <div className="px-4 py-3 text-xs text-muted-foreground">
                             {tp('parameter.unavailable', section.hidden, { protocol })}
                         </div>
@@ -365,17 +473,17 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
 }
 
 // =============================================================================
-// ВКЛАДКА РАЗДЕЛА (число параметров и правок)
+// ВКЛАДКА (число параметров и правок)
 // =============================================================================
 
-interface SectionTabProps {
+interface ViewTabProps {
     deviceId: string
-    section: SectionName
+    view: ViewName
     label: string
     parameters: ProfileParameter[]
 }
 
-function SectionTab({ deviceId, section, label, parameters }: SectionTabProps) {
+function ViewTab({ deviceId, view, label, parameters }: ViewTabProps) {
     const edited = useProjectStore((s) => {
         const edits = s.edits[deviceId]
         if (!edits) return 0
@@ -383,10 +491,11 @@ function SectionTab({ deviceId, section, label, parameters }: SectionTabProps) {
         for (const p of parameters) if (p.key in edits) n++
         return n
     })
-    const watching = useProjectStore((s) => s.watch?.deviceId === deviceId && s.watch.section === section)
+    const watching = useProjectStore((s) => s.watch?.deviceId === deviceId && s.watch.section === view)
 
     return (
-        <TabsTrigger value={section} className="gap-1.5" disabled={parameters.length === 0}>
+        // Избранное доступно и пустым: на нём подсказка, как добавить параметры
+        <TabsTrigger value={view} className="gap-1.5" disabled={parameters.length === 0 && view !== 'favorites'}>
             {watching && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-status-online" />}
             {label}
             <span className="text-[10px] text-muted-foreground">{parameters.length}</span>

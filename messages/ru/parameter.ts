@@ -2,6 +2,7 @@ export const parameterRu = {
     'section.configuration': 'Конфигурация',
     'section.monitoring': 'Мониторинг',
     'section.communication': 'Связь',
+    'section.favorites': 'Избранное',
 
     'parameter.col.key': 'Параметр',
     'parameter.col.address': 'Адрес',
@@ -13,7 +14,9 @@ export const parameterRu = {
     'parameter.found': 'Найдено: {count}',
     'parameter.expandAll': 'Развернуть все',
     'parameter.collapseAll': 'Свернуть все',
-    'parameter.searchLimited': 'Показаны первые {shown} из {count} — уточните запрос',
+    'parameter.favoritesEmpty': 'Избранного пока нет. Отметьте звёздочкой параметры из любых разделов — они соберутся здесь.',
+    'parameter.favoriteAdd': 'Добавить в избранное',
+    'parameter.favoriteRemove': 'Убрать из избранного',
     'parameter.nothingFound': 'Ничего не найдено',
     'parameter.addressFormat': 'Формат адреса: DEC / HEX',
     'parameter.emptySection': 'В этом разделе нет параметров',

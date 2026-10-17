@@ -1,7 +1,10 @@
 import {
     AppError,
     getDeviceAddressKey,
+    hasFamilyAddress,
+    isReadable,
     type DeviceAddress,
+    type ProfileParameter,
     type AttachedDevice,
     type Profile,
     type ProjectEnvironment,
@@ -202,9 +205,12 @@ export class EnvironmentRuntime {
             if (!this.enabled) throw notConnectedError()
         }
         const changed = JSON.stringify(this.watch) !== JSON.stringify(target)
+        const sameDevice = this.watch?.deviceId === target?.deviceId
         this.watch = target
-        if (target && this.enabled) this.watchLoop.restart()
-        else this.watchLoop.stop()
+        // Сменились только видимые ключи (прокрутка) — опрос не перезапускается, следующий цикл возьмёт новые
+        if (target && this.enabled) {
+            if (!sameDevice || !this.watchLoop.running) this.watchLoop.restart()
+        } else this.watchLoop.stop()
         if (changed) this.ctx.emit({ type: 'watch', watch: target })
     }
 
@@ -251,7 +257,7 @@ export class EnvironmentRuntime {
         const w = this.watch
         if (!w || w.deviceId !== dev.id || !this.watchLoop.running) return false
         const p = dev.getStatusParameter()
-        return p !== null && dev.getSection(p.key) === w.section
+        return p !== null && w.keys.includes(p.key)
     }
 
     private async pollWatch(signal: AbortSignal): Promise<void> {
@@ -259,7 +265,9 @@ export class EnvironmentRuntime {
         if (!w) return
         const dev = this.devices.get(w.deviceId)
         if (!dev?.isActive) return
-        const parameters = dev.getReadableParameters(w.section)
+        const parameters = w.keys
+            .map((key) => dev.getParameter(key))
+            .filter((p): p is ProfileParameter => p !== null && isReadable(p) && hasFamilyAddress(p, dev.family))
         if (parameters.length === 0) return
         await dev.read(parameters, { priority: 'watch', signal })
     }

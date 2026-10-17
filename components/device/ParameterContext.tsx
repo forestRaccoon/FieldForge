@@ -5,6 +5,8 @@ import type { ProtocolFamily } from '@core/models'
 
 export interface ParameterContextValue {
     deviceId: string
+    /** Код профиля (vendor.model): по нему хранится избранное. */
+    profileCode: string
     family: ProtocolFamily
     /** Связь с оборудованием включена. */
     connected: boolean

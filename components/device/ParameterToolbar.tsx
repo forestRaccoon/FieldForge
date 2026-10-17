@@ -1,7 +1,7 @@
 'use client'
 
 import { Download, Loader2, Radio, Upload, X } from 'lucide-react'
-import type { SectionName } from '@core/models'
+import type { ParameterView } from '@core/runtime/types'
 import { runtimeApi, type ReadTarget } from '@lib/api'
 import { confirmAction, useDeviceEnvironment, useProjectStore } from '@lib/stores'
 import { useErrorToast } from '@lib/hooks'
@@ -11,9 +11,11 @@ import { Button } from '@components/ui/button'
 
 interface ParameterToolbarProps {
     deviceId: string
-    section: SectionName
+    view: ParameterView
     /** Режим поиска: действия относятся к найденным параметрам. */
     searching: boolean
+    /** Читаемые параметры на экране — их опрашивает авто-обновление. */
+    watchKeys: string[]
     /** Ключи на экране, которые можно прочитать. */
     readableKeys: string[]
     /** Все ключи на экране (для записи и отмены правок). */
@@ -28,8 +30,9 @@ interface ParameterToolbarProps {
 
 export function ParameterToolbar({
                                      deviceId,
-                                     section,
+                                     view,
                                      searching,
+                                     watchKeys,
                                      readableKeys,
                                      visibleKeys,
                                      hasWritable,
@@ -42,7 +45,7 @@ export function ParameterToolbar({
     const { t, tp } = useTranslation()
     const showError = useErrorToast()
     const env = useDeviceEnvironment(deviceId)
-    const watching = useProjectStore((s) => s.watch?.deviceId === deviceId && s.watch.section === section)
+    const watching = useProjectStore((s) => s.watch?.deviceId === deviceId && s.watch.section === view)
 
     // Число — примитив: селектор не вызывает лишних перерисовок
     const editCount = useProjectStore((s) => {
@@ -64,7 +67,7 @@ export function ParameterToolbar({
                 await runtimeApi.clearWatch()
                 useProjectStore.getState().applyEvent({ type: 'watch', watch: null })
             } else {
-                const { watch } = await runtimeApi.setWatch({ deviceId, section })
+                const { watch } = await runtimeApi.setWatch({ deviceId, section: view, keys: watchKeys })
                 useProjectStore.getState().applyEvent({ type: 'watch', watch })
             }
         } catch (e) {
@@ -93,7 +96,7 @@ export function ParameterToolbar({
                 size="sm"
                 disabled={!connected || reading || readableKeys.length === 0}
                 title={offHint}
-                onClick={() => void onRead(searching ? { keys: readableKeys } : { section })}
+                onClick={() => void onRead(searching || view === 'favorites' ? { keys: readableKeys } : { section: view })}
             >
                 {reading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                 {reading ? t('parameter.reading') : searching ? t('parameter.readFound') : t('parameter.read')}
