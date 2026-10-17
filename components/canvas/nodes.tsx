@@ -75,7 +75,10 @@ const portClass =
     '!text-[10px] !font-semibold !leading-none !text-white cursor-crosshair shadow-md shadow-black/40 ' +
     'transition-[box-shadow,opacity] hover:!ring-2 hover:!ring-white/50'
 
-const nodeClass = 'relative flex flex-col rounded-lg border bg-card text-card-foreground shadow-lg shadow-black/30'
+// nokey: с зажатым Shift нажатие на узел двигает его, а не начинает выделение рамкой (React Flow
+// перехватывает нажатие при клавише выделения везде, кроме .nokey). Класс на содержимом, а не на обёртке
+// узла: на обёртке он отключил бы и клавиши, пока узел в фокусе.
+const nodeClass = 'nokey relative flex flex-col rounded-lg border bg-card text-card-foreground shadow-lg shadow-black/30'
 
 // =============================================================================
 // ПК
@@ -251,7 +254,7 @@ export const NoteNode = memo(function NoteNode({ id, selected }: NodeProps) {
         <div
             style={{ width: NOTE_WIDTH }}
             className={cn(
-                'rounded-md border border-l-4 bg-card/90 px-3 py-2 text-sm text-card-foreground shadow-md shadow-black/30',
+                'nokey rounded-md border border-l-4 bg-card/90 px-3 py-2 text-sm text-card-foreground shadow-md shadow-black/30',
                 selected || editing ? 'border-status-warning/70' : 'border-status-warning/30'
             )}
         >

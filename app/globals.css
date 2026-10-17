@@ -103,6 +103,11 @@
     cursor: move;
 }
 
+/* Рамка выделенной группы не перехватывает мышь: Shift + перетаскивание любого выделенного узла двигает группу */
+.ff-canvas .react-flow__nodesselection-rect {
+    pointer-events: none;
+}
+
 /* Узел, который при перемещении наложился на другой: место будет отклонено */
 .ff-canvas .react-flow__node.ff-blocked > div {
     outline: 2px solid rgb(239 68 68 / 0.8);
