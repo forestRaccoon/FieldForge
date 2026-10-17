@@ -1,6 +1,6 @@
-import { useCallback } from 'react'
+import { useCallback, useContext } from 'react'
 import type { Locale } from '@core/models'
-import { useLocaleStore } from '@lib/stores/locale.store'
+import { LocaleContext, useLocaleStore } from '@lib/stores/locale.store'
 import { ru } from './ru'
 import { en } from './en'
 
@@ -65,7 +65,8 @@ export function translatePlural(locale: Locale, base: PluralKey, count: number, 
 
 /** t и tp стабильны, пока не сменился язык. */
 export function useTranslation() {
-    const locale = useLocaleStore((s) => s.locale)
+    const fromCookie = useContext(LocaleContext)
+    const locale = useLocaleStore((s) => s.locale) ?? fromCookie
     const t = useCallback<Translate>((key, params) => translate(locale, key, params), [locale])
     const tp = useCallback<TranslatePlural>((base, count, params) => translatePlural(locale, base, count, params), [locale])
     return { t, tp, locale }
