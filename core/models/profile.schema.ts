@@ -120,6 +120,11 @@ const ModbusDefaultsSchema = z
         byteOrder: ByteOrderSchema.default(() => ({ ...DEFAULT_BYTE_ORDER })),
         /** Предел устройства. Фактический предел = min(окружение, профиль). */
         maxReadRegisters: z.number().int().min(1).max(MODBUS_MAX_READ_REGISTERS).optional(),
+        /**
+         * Устройство поддерживает запись нескольких регистров (0x10): значения из 2+ регистров пишутся целиком.
+         * Без этого — по одному регистру (0x06): её поддерживают все, но значение записывается частями.
+         */
+        writeMultipleRegisters: z.boolean().default(false),
     })
     .strict()
 
@@ -1074,17 +1079,19 @@ export function collectProfileWarnings(profile: Profile): SchemaIssue[] {
         }
     }
 
-    // 3. Modbus: неатомарная запись значений из нескольких регистров
-    for (const e of all) {
-        const p = e.parameter
-        const mb = p.address.modbus
-        if (!mb || mb.area !== 'holding' || p.access === 'r') continue
-        const span = getModbusSpan(mb.area, p.type)
-        if (span !== null && span > 1) {
-            warnings.push({
-                path: at(e, 'address', 'modbus'),
-                message: `Значение занимает ${span} регистра; запись идёт по одному (FC 0x06), устройство может применить промежуточное значение`,
-            })
+    // 3. Modbus: запись значений из нескольких регистров частями — если устройство не поддерживает 0x10
+    if (!profile.defaults.modbus?.writeMultipleRegisters) {
+        for (const e of all) {
+            const p = e.parameter
+            const mb = p.address.modbus
+            if (!mb || mb.area !== 'holding' || p.access === 'r') continue
+            const span = getModbusSpan(mb.area, p.type)
+            if (span !== null && span > 1) {
+                warnings.push({
+                    path: at(e, 'address', 'modbus'),
+                    message: `Значение занимает ${span} регистра и пишется по одному (0x06): устройство может применить промежуточное значение. Если оно поддерживает 0x10, укажите defaults.modbus.writeMultipleRegisters`,
+                })
+            }
         }
     }
 

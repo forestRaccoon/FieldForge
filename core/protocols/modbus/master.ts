@@ -15,9 +15,13 @@ import {
     readRequest,
     writeCoilRequest,
     writeRegisterRequest,
+    writeRegistersRequest,
 } from './pdu'
 
 const log = createLogger('ModbusMaster')
+
+/** Предел спецификации для 0x10. */
+const MODBUS_MAX_WRITE_REGISTERS = 123
 
 export interface ModbusMasterOptions {
     timeout: number
@@ -30,6 +34,8 @@ export interface ModbusSession {
     readRegisters(unit: number, area: ModbusArea, start: number, count: number): Promise<number[]>
     writeCoil(unit: number, address: number, on: boolean): Promise<void>
     writeRegister(unit: number, address: number, value: number): Promise<void>
+    /** 0x10: значение из нескольких регистров записывается целиком, без промежуточного состояния. */
+    writeRegisters(unit: number, address: number, values: number[]): Promise<void>
     /** Object ID → строка; дочитывает, пока устройство отвечает MoreFollows. */
     readDeviceIdentification(unit: number): Promise<Map<number, string>>
 }
@@ -113,6 +119,12 @@ export class ModbusMaster {
             writeRegister: async (unit, address, value) => {
                 checkRange(address, 1, 1)
                 const pdu = writeRegisterRequest(address, value)
+                checkEcho(pdu, await request(unit, pdu))
+            },
+
+            writeRegisters: async (unit, address, values) => {
+                checkRange(address, values.length, MODBUS_MAX_WRITE_REGISTERS)
+                const pdu = writeRegistersRequest(address, values)
                 checkEcho(pdu, await request(unit, pdu))
             },
 

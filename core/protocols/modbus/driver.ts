@@ -214,6 +214,7 @@ export class ModbusDriver implements ProtocolDriver {
         if (items.length === 0) return results
 
         const byteOrder = getDeviceByteOrder(target, target.profile)
+        const writeMultiple = target.profile.defaults.modbus?.writeMultipleRegisters ?? false
         const unit = getModbusUnit(target.address)
         const handle = this.network.acquire(target.address, true)
         try {
@@ -226,15 +227,12 @@ export class ModbusDriver implements ProtocolDriver {
                 }
                 try {
                     const op = prepareWrite(item, byteOrder)
-                    // Значение из нескольких регистров — одной задачей очереди: чужие запросы не вклиниваются
+                    // Несколько регистров — 0x10, если профиль её разрешает: значение записывается целиком.
+                    // Иначе по одному (0x06) одной задачей очереди: хотя бы чужие запросы не вклиниваются
                     await handle.master.run(options, async (s) => {
-                        if (op.kind === 'coil') {
-                            await s.writeCoil(unit, op.address, op.on)
-                        } else {
-                            for (let i = 0; i < op.registers.length; i++) {
-                                await s.writeRegister(unit, op.address + i, op.registers[i])
-                            }
-                        }
+                        if (op.kind === 'coil') await s.writeCoil(unit, op.address, op.on)
+                        else if (op.registers.length > 1 && writeMultiple) await s.writeRegisters(unit, op.address, op.registers)
+                        else for (let i = 0; i < op.registers.length; i++) await s.writeRegister(unit, op.address + i, op.registers[i])
                     })
                     results.set(key, { ok: true })
                 } catch (e) {

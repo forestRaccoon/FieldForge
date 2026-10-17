@@ -18,6 +18,14 @@ export function writeRegisterRequest(address: number, value: number): Uint8Array
     return new Uint8Array([FC.WRITE_SINGLE_REGISTER, address >>> 8, address & 0xff, v >>> 8, v & 0xff])
 }
 
+/** 0x10: адрес, количество, число байт, значения. */
+export function writeRegistersRequest(address: number, values: number[]): Uint8Array {
+    const pdu = new Uint8Array(6 + values.length * 2)
+    pdu.set([FC.WRITE_MULTIPLE_REGISTERS, address >>> 8, address & 0xff, values.length >>> 8, values.length & 0xff, values.length * 2])
+    values.forEach((v, i) => pdu.set([(v >>> 8) & 0xff, v & 0xff], 6 + i * 2))
+    return pdu
+}
+
 /** Запрос из 4 байт: FC, MEI, ReadDevIdCode, ObjectId. */
 export function readDeviceIdRequest(objectId: number): Uint8Array {
     return new Uint8Array([FC.ENCAPSULATED_INTERFACE, MEI_READ_DEVICE_ID, READ_DEVICE_ID_BASIC, objectId])
@@ -69,7 +77,7 @@ export function parseRegistersResponse(pdu: Uint8Array, count: number): number[]
     return out
 }
 
-/** Ответ на 0x05/0x06 повторяет запрос. */
+/** Ответ на 0x05/0x06 повторяет запрос; на 0x10 — адрес и количество. */
 export function checkEcho(request: Uint8Array, pdu: Uint8Array): void {
     if (pdu.length < 5) throw frameError('Слишком короткий ответ на запись')
     for (let i = 1; i < 5; i++) {

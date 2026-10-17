@@ -24,7 +24,8 @@
                 "parity": "none",
                 "stopBits": 1
             },
-            "maxReadRegisters": 12
+            "maxReadRegisters": 12,
+            "writeMultipleRegisters": false
         }
     },
     "status": {
