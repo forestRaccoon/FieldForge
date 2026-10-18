@@ -485,6 +485,8 @@ const DigitsParameterObject = z
     .object({
         ...ParameterBase,
         valueType: z.literal('digits'),
+        /** Основание разрядов: 10 — «Единицы/Десятки» десятичного числа, 16 — полубайты (0x11). */
+        radix: z.union([z.literal(10), z.literal(16)]).default(10),
         digits: z.array(DigitSpecSchema).min(1),
         default: z.number().int().nonnegative().optional(),
     })
@@ -723,7 +725,8 @@ function checkNumeric(p: Extract<RawParameter, { valueType: 'numeric' }>, add: A
 function checkDigits(p: Extract<RawParameter, { valueType: 'digits' }>, add: Add): void {
     if (p.type.kind !== 'int') return
     const rawMax = getIntRange(p.type).max
-    const maxPosition = String(rawMax).length - 1
+    const radix = p.radix ?? 10
+    const maxPosition = rawMax.toString(radix).length - 1
     const positions = new Set<number>()
     let composedMax = 0
 
@@ -740,10 +743,11 @@ function checkDigits(p: Extract<RawParameter, { valueType: 'digits' }>, add: Add
 
         let digitMax = 0
         for (const k of keys) {
-            if (!/^[0-9]$/.test(k)) add(['digits', i, 'values', k], `Значение разряда — одна цифра 0–9, получено "${k}"`)
-            else digitMax = Math.max(digitMax, Number(k))
+            if (!/^\d{1,2}$/.test(k) || Number(k) >= radix) {
+                add(['digits', i, 'values', k], `Значение разряда — число 0–${radix - 1}, получено "${k}"`)
+            } else digitMax = Math.max(digitMax, Number(k))
         }
-        composedMax += digitMax * 10 ** d.position
+        composedMax += digitMax * radix ** d.position
     })
 
     if (composedMax > rawMax) {
@@ -1202,14 +1206,15 @@ export function getEnumLabel(p: EnumParameter, value: number): Localized | undef
 
 /** Проверка значения digits: каждый описанный разряд — из values, неописанные — 0. */
 export function findInvalidDigit(
-    p: Pick<DigitsParameter, 'digits'>,
+    p: Pick<DigitsParameter, 'digits'> & { radix?: number },
     value: number
 ): { position: number; digit: number } | null {
+    const radix = p.radix ?? 10
     const declared = new Map(p.digits.map((d) => [d.position, d]))
-    const length = String(Math.trunc(Math.abs(value))).length
+    const length = Math.trunc(Math.abs(value)).toString(radix).length
     const maxPos = Math.max(length - 1, ...p.digits.map((d) => d.position))
     for (let pos = 0; pos <= maxPos; pos++) {
-        const digit = Math.floor(value / 10 ** pos) % 10
+        const digit = Math.floor(value / radix ** pos) % radix
         const spec = declared.get(pos)
         if (spec ? !hasOwn(spec.values, String(digit)) : digit !== 0) return { position: pos, digit }
     }

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { DigitsParameter } from '@core/models'
-import { getDigit, getDigitsWidth, localize, setDigit, validateValue } from '@core/values'
+import { formatDigits, getDigit, localize, setDigit, validateValue } from '@core/values'
 import { describeValueIssue } from '@lib/i18n/errors'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
@@ -31,7 +31,6 @@ export function DigitsDialog({ open, onOpenChange, parameter, value, onApply }: 
 
     const digits = [...parameter.digits].sort((a, b) => b.position - a.position)
     const issue = validateValue(parameter, current)
-    const width = getDigitsWidth(parameter)
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -43,7 +42,7 @@ export function DigitsDialog({ open, onOpenChange, parameter, value, onApply }: 
 
                 <div className="-mx-6 flex-1 space-y-4 overflow-y-auto px-6">
                     {digits.map((d) => {
-                        const digit = getDigit(current, d.position)
+                        const digit = getDigit(current, d.position, parameter.radix)
                         const described = Object.prototype.hasOwnProperty.call(d.values, String(digit))
                         const options = Object.entries(d.values).sort((a, b) => Number(a[0]) - Number(b[0]))
                         return (
@@ -56,7 +55,7 @@ export function DigitsDialog({ open, onOpenChange, parameter, value, onApply }: 
                                 </div>
                                 <Select
                                     value={String(digit)}
-                                    onValueChange={(v) => setCurrent((c) => setDigit(c, d.position, Number(v)))}
+                                    onValueChange={(v) => setCurrent((c) => setDigit(c, d.position, Number(v), parameter.radix))}
                                 >
                                     <SelectTrigger>
                                         <SelectValue />
@@ -79,7 +78,7 @@ export function DigitsDialog({ open, onOpenChange, parameter, value, onApply }: 
 
                 <div className="flex items-center justify-between rounded-md bg-muted px-3 py-2 text-sm">
                     <span className="text-muted-foreground">{t('digits.result')}</span>
-                    <span className="font-mono font-medium">{String(current).padStart(width, '0')}</span>
+                    <span className="font-mono font-medium">{formatDigits(parameter, current)}</span>
                 </div>
                 {issue && <p className="text-xs text-destructive">{describeValueIssue(issue, t)}</p>}
 

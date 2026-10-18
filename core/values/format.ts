@@ -1,7 +1,7 @@
 import { getEnumLabel, type Locale, type ProfileParameter, type ParameterValue } from '@core/models'
 import { localize, localizeOptional } from './localize'
 import { getDisplayDecimals, canonicalizeNumber } from './precision'
-import { getDigitsWidth } from './digits'
+import { formatDigits } from './digits'
 
 export interface FormattedValue {
     text: string
@@ -26,7 +26,7 @@ export function formatValue(p: ProfileParameter, value: ParameterValue, locale: 
 
         case 'digits':
             return {
-                text: typeof value === 'number' ? String(value).padStart(getDigitsWidth(p), '0') : String(value),
+                text: typeof value === 'number' ? formatDigits(p, value) : String(value),
                 known: true,
             }
 
@@ -43,7 +43,7 @@ export function formatForInput(p: ProfileParameter, value: ParameterValue): stri
         return d !== null ? value.toFixed(d) : String(value)
     }
     if (p.valueType === 'digits' && typeof value === 'number') {
-        return String(value).padStart(getDigitsWidth(p), '0')
+        return formatDigits(p, value)
     }
     return String(value)
 }

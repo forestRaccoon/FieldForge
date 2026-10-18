@@ -6,6 +6,7 @@ import { validateValue, type ValueIssue } from './validate'
 export type ParseResult = { ok: true; value: ParameterValue } | { ok: false; issue: ValueIssue }
 
 const INT_RE = /^[+-]?\d+$/
+const HEX_RE = /^0x[0-9a-f]+$/i
 const NUMBER_RE = /^[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?$/
 
 /**
@@ -18,9 +19,15 @@ export function parseInput(p: ProfileParameter, input: string): ParseResult {
 
     switch (p.valueType) {
         case 'enum':
-        case 'digits':
             if (!INT_RE.test(text)) return { ok: false, issue: { code: 'not-integer' } }
             value = Number(text)
+            break
+
+        case 'digits':
+            // Полубайтовые разряды вводятся как 0x12 (так их показывает ПЧ)
+            if (p.radix === 16 && HEX_RE.test(text)) value = parseInt(text.slice(2), 16)
+            else if (INT_RE.test(text)) value = Number(text)
+            else return { ok: false, issue: { code: 'not-integer' } }
             break
 
         case 'numeric': {
