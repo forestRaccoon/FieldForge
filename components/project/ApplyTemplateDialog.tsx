@@ -3,18 +3,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, FileInput, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { getParameterDefault, type ParameterValue, type ProfileParameter } from '@core/models'
-import { formatValue, localize, validateValue, valuesEqual } from '@core/values'
+import { getParameterDefault } from '@core/models'
+import { validateValue, valuesEqual } from '@core/values'
 import { catalogApi, type ConfigTemplate } from '@lib/api'
 import { useDevice, useDeviceProfile, useProjectStore } from '@lib/stores'
 import { useErrorToast } from '@lib/hooks'
-import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
 import { FormField } from '@components/setup/FormField'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@components/ui/select'
 import { effectiveValue } from './device-values'
+import { ValuesDiffTable, type DiffRow, type DiffStatus } from './ValuesDiffTable'
 
 interface ApplyTemplateDialogProps {
     open: boolean
@@ -22,22 +22,12 @@ interface ApplyTemplateDialogProps {
     deviceId: string
 }
 
-type RowStatus = 'change' | 'same' | 'missing' | 'invalid'
-
-interface Row {
-    key: string
-    parameter: ProfileParameter | null
-    value: ParameterValue
-    current: ParameterValue | undefined
-    status: RowStatus
-}
-
 /**
  * Шаблон модели → правки устройства (жёлтые ячейки). На привод ничего не пишется: запись — только
  * кнопкой «Записать». Шаблон другой версии профиля применяется по совпадающим параметрам.
  */
 export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTemplateDialogProps) {
-    const { t, locale } = useTranslation()
+    const { t } = useTranslation()
     const showError = useErrorToast()
     const device = useDevice(deviceId)
     const profile = useDeviceProfile(deviceId)
@@ -59,14 +49,14 @@ export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTempl
 
     const template = templates?.find((x) => x.id === selectedId) ?? null
 
-    const rows = useMemo<Row[]>(() => {
+    const rows = useMemo<DiffRow[]>(() => {
         if (!template || !profile || !device) return []
         const byKey = new Map(profile.configuration.parameters.map((p) => [p.key, p]))
         return Object.entries(template.values).map(([key, value]) => {
             const parameter = byKey.get(key) ?? null
             if (!parameter) return { key, parameter, value, current: undefined, status: 'missing' }
             const current = effectiveValue(deviceId, device, key) ?? getParameterDefault(parameter)
-            const status: RowStatus = validateValue(parameter, value)
+            const status: DiffStatus = validateValue(parameter, value)
                 ? 'invalid'
                 : current !== undefined && valuesEqual(parameter, value, current)
                   ? 'same'
@@ -76,7 +66,7 @@ export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTempl
     }, [template, profile, device, deviceId])
 
     const counts = useMemo(() => {
-        const c: Record<RowStatus, number> = { change: 0, same: 0, missing: 0, invalid: 0 }
+        const c: Record<DiffStatus, number> = { change: 0, same: 0, missing: 0, invalid: 0 }
         for (const r of rows) c[r.status]++
         return c
     }, [rows])
@@ -95,9 +85,6 @@ export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTempl
         })
         onOpenChange(false)
     }
-
-    const show = (p: ProfileParameter | null, v: ParameterValue | undefined) =>
-        p && v !== undefined ? formatValue(p, v, locale).text : v === undefined ? '—' : String(v)
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -156,46 +143,7 @@ export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTempl
                                         skipped: counts.missing + counts.invalid,
                                     })}
                                 </p>
-                                <div className="min-h-0 overflow-auto rounded-md border">
-                                    <table className="w-full text-sm">
-                                        <thead className="sticky top-0 bg-muted/90 text-left text-[11px] uppercase tracking-wide text-muted-foreground backdrop-blur">
-                                            <tr>
-                                                <th className="px-3 py-1.5 font-medium">{t('template.col.parameter')}</th>
-                                                <th className="px-3 py-1.5 font-medium">{t('template.col.default')}</th>
-                                                <th className="px-3 py-1.5 font-medium">{t('template.col.current')}</th>
-                                                <th className="px-3 py-1.5 font-medium">{t('template.col.template')}</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {rows.map((r) => {
-                                                const d = r.parameter ? getParameterDefault(r.parameter) : undefined
-                                                return (
-                                                    <tr
-                                                        key={r.key}
-                                                        className={cn(
-                                                            'border-t border-border/40 align-top',
-                                                            r.status === 'change' && 'bg-status-warning/10',
-                                                            r.status === 'same' && 'text-muted-foreground',
-                                                            (r.status === 'missing' || r.status === 'invalid') && 'text-destructive'
-                                                        )}
-                                                    >
-                                                        <td className="px-3 py-1.5">
-                                                            <div className="truncate">
-                                                                {r.parameter ? localize(r.parameter.name, locale) : r.key}
-                                                            </div>
-                                                            {(r.status === 'missing' || r.status === 'invalid') && (
-                                                                <div className="text-xs">{t(`template.status.${r.status}`)}</div>
-                                                            )}
-                                                        </td>
-                                                        <td className="px-3 py-1.5 font-mono text-xs">{show(r.parameter, d)}</td>
-                                                        <td className="px-3 py-1.5 font-mono text-xs">{show(r.parameter, r.current)}</td>
-                                                        <td className="px-3 py-1.5 font-mono text-xs font-medium">{show(r.parameter, r.value)}</td>
-                                                    </tr>
-                                                )
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
+                                <ValuesDiffTable rows={rows} valueLabel={t('template.col.template')} />
                             </>
                         )}
                     </div>

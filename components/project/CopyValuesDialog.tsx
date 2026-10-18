@@ -1,16 +1,17 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, Loader2 } from 'lucide-react'
+import { Copy } from 'lucide-react'
 import { toast } from 'sonner'
-import { formatDeviceAddress, isWritable, type ProfileParameter, type ProjectDevice } from '@core/models'
+import { formatDeviceAddress, getParameterDefault, isWritable, type ProfileParameter, type ProjectDevice } from '@core/models'
+import { valuesEqual } from '@core/values'
 import { getLines, useDevice, useDeviceProfile, useProjectStore } from '@lib/stores'
-import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
 import { FormField } from '@components/setup/FormField'
 import { effectiveValue } from './device-values'
+import { ValuesDiffTable, type DiffRow } from './ValuesDiffTable'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@components/ui/select'
 
 interface CopyValuesDialogProps {
@@ -23,6 +24,9 @@ function copyableParameters(profileParameters: ProfileParameter[]): ProfileParam
     return profileParameters.filter(isWritable)
 }
 
+// Непрочитанное значение — значение по умолчанию профиля (в проекте хранятся только отличия)
+const valueOf = (d: ProjectDevice, p: ProfileParameter) => effectiveValue(d.id, d, p.key) ?? getParameterDefault(p)
+
 export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDialogProps) {
     const { t } = useTranslation()
     const device = useDevice(deviceId)
@@ -31,7 +35,6 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
     const devices = project?.devices ?? NO_DEVICES
 
     const [sourceId, setSourceId] = useState<string | null>(null)
-    const [busy, setBusy] = useState(false)
 
     const parameters = useMemo(
         () => (profile ? copyableParameters(profile.configuration.parameters) : []),
@@ -51,15 +54,18 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
         wasOpen.current = open
     }, [open, sources])
 
-    const availability = useMemo(() => {
-        const map = new Map<string, number>()
-        for (const s of sources) {
-            let have = 0
-            for (const p of parameters) if (effectiveValue(s.id, s, p.key) !== undefined) have++
-            map.set(s.id, have)
+    const rows = useMemo<DiffRow[]>(() => {
+        const source = sources.find((s) => s.id === sourceId)
+        if (!source || !device) return []
+        const out: DiffRow[] = []
+        for (const p of parameters) {
+            const value = valueOf(source, p)
+            const current = valueOf(device, p)
+            if (value === undefined || (current !== undefined && valuesEqual(p, value, current))) continue
+            out.push({ key: p.key, parameter: p, value, current, status: 'change' })
         }
-        return map
-    }, [sources, parameters])
+        return out
+    }, [sources, sourceId, device, parameters])
 
     if (!device || !project) return null
     const addressOf = (d: ProjectDevice) => {
@@ -67,53 +73,22 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
         return env && d.address ? formatDeviceAddress(d.address, env) : ''
     }
 
-    async function apply() {
-        const source = sources.find((s) => s.id === sourceId)
-        if (!source) return
-
-        setBusy(true)
-        try {
-            const store = useProjectStore.getState()
-            const before = new Set(Object.keys(store.edits[deviceId] ?? {}))
-            let missing = 0
-            const touched: string[] = []
-
-            for (const p of parameters) {
-                const value = effectiveValue(source.id, source, p.key)
-                if (value === undefined) {
-                    missing++
-                    continue
-                }
-                store.commitEdit(deviceId, p, value)
-                touched.push(p.key)
-            }
-
-            const after = useProjectStore.getState().edits[deviceId] ?? {}
-            const transferred = touched.filter((k) => k in after && !before.has(k)).length
-            const same = touched.length - transferred
-
-            if (transferred === 0 && same === 0) {
-                toast.info(t('copy.nothing'))
-            } else {
-                toast.success(t('copy.done', { transferred }), {
-                    description: t('copy.result', { transferred, same, missing }),
-                })
-            }
-            onOpenChange(false)
-        } finally {
-            setBusy(false)
-        }
+    function apply() {
+        const store = useProjectStore.getState()
+        for (const r of rows) store.commitEdit(deviceId, r.parameter!, r.value)
+        toast.success(t('copy.done', { count: rows.length }))
+        onOpenChange(false)
     }
 
     return (
-        <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
-            <DialogContent className="sm:max-w-md">
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-3xl">
                 <DialogHeader>
                     <DialogTitle>{t('copy.title')}</DialogTitle>
                     <DialogDescription>{t('copy.text')}</DialogDescription>
                 </DialogHeader>
 
-                <div className="space-y-4">
+                <div className="flex min-h-0 flex-col gap-4">
                     <FormField label={t('copy.profile')}>
                         <div className="rounded-md bg-muted/50 px-3 py-1.5 text-sm">
                             {profile ? `${profile.vendor} ${profile.model} · v${profile.version}` : t('device.profileNotAssigned')}
@@ -129,40 +104,37 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    {sources.map((s) => {
-                                        const have = availability.get(s.id) ?? 0
-                                        return (
-                                            <SelectItem key={s.id} value={s.id}>
-                                                <span className="flex min-w-0 items-center gap-2">
-                                                    <span className="min-w-0 truncate">{s.name}</span>
-                                                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                                                        {addressOf(s)}
-                                                    </span>
-                                                    <span
-                                                        className={cn(
-                                                            'shrink-0 text-xs',
-                                                            have === 0 ? 'text-status-warning' : 'text-muted-foreground'
-                                                        )}
-                                                    >
-                                                        {t('copy.values', { have, total: parameters.length })}
-                                                    </span>
-                                                </span>
-                                            </SelectItem>
-                                        )
-                                    })}
+                                    {sources.map((s) => (
+                                        <SelectItem key={s.id} value={s.id}>
+                                            <span className="flex min-w-0 items-center gap-2">
+                                                <span className="min-w-0 truncate">{s.name}</span>
+                                                <span className="shrink-0 font-mono text-xs text-muted-foreground">{addressOf(s)}</span>
+                                            </span>
+                                        </SelectItem>
+                                    ))}
                                 </SelectContent>
                             </Select>
                         </FormField>
                     )}
+
+                    {sourceId &&
+                        (rows.length === 0 ? (
+                            <p className="text-sm text-muted-foreground">{t('copy.nothing')}</p>
+                        ) : (
+                            <>
+                                <p className="text-xs text-muted-foreground">{t('copy.summary', { count: rows.length })}</p>
+                                <ValuesDiffTable rows={rows} valueLabel={t('copy.col.source')} />
+                            </>
+                        ))}
                 </div>
 
                 <DialogFooter>
-                    <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+                    <Button variant="outline" onClick={() => onOpenChange(false)}>
                         {t('common.cancel')}
                     </Button>
-                    <Button onClick={() => void apply()} disabled={busy || !sourceId}>
-                        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />}
-                        {t('copy.apply')}
+                    <Button onClick={apply} disabled={rows.length === 0}>
+                        <Copy className="h-4 w-4" />
+                        {t('copy.apply', { count: rows.length })}
                     </Button>
                 </DialogFooter>
             </DialogContent>
