@@ -1,4 +1,4 @@
-// Самопроверка вариантов масштаба (по типоразмеру, шагу рампы): npx tsx core/models/__checks__/variants.check.ts
+// Самопроверка вариантов масштаба и заводских значений (по типоразмеру, шагу рампы): npx tsx core/models/__checks__/variants.check.ts
 import assert from 'node:assert/strict'
 import {
     getVariantResolution,
@@ -78,6 +78,16 @@ async function main() {
     assert.equal((resolveParameter(ranged, known({ kw: 22 })) as { scale?: number }).scale, 0.1)
     assert.equal((resolveParameter(ranged, known({ kw: 15 })) as { scale?: number }).scale, 0.01)
 
+    // Заводское значение по модели: свой default у варианта, без совпадения — default параметра (или его нет)
+    const byModel = parseProfileDocument(profileWith({ scale: 0.1, variants: [{ when: { kw: { max: 11 } }, default: 8 }, { when: { kw: { min: 15 } }, default: 4 }] }))
+    assert.ok(byModel.ok)
+    const carrier = byModel.profile.configuration.parameters[2]
+    assert.equal((resolveParameter(carrier, known({ kw: 5.5 })) as { default?: number }).default, 8)
+    assert.equal((resolveParameter(carrier, known({ kw: 30 })) as { default?: number }).default, 4)
+    assert.equal((resolveParameter(carrier, known({})) as { default?: number }).default, undefined, 'мощность не прочитана — заводского нет')
+    const badDefault = parseProfileDocument(profileWith({ scale: 0.1, max: 10, variants: [{ when: { kw: { min: 1 } }, default: 20 }] }))
+    assert.ok(!badDefault.ok && badDefault.issues.some((i) => i.path.includes('variants')), 'default варианта — в его пределах')
+
     // --- рантайм: источник читается первым, смена источника пересчитывает значения ---
     const raw = new Map<number, number>([[1, 1], [2, 220], [3, 100]]) // INR = 0.1 с, ACC = 100 «сырых»
     const requests: string[][] = []
@@ -124,6 +134,12 @@ async function main() {
     const refused = prepareWrites(blind, { acc: 2.5 }, false)
     assert.equal(refused.items.length, 0)
     assert.equal(refused.errors.acc.params?.reason, 'scale-unknown')
+
+    // Вариант только с заводским значением: масштаб не меняется — запись без прочитанного источника разрешена
+    const dflt = parseProfileDocument(profileWith({ scale: 0.1, variants: [{ when: { kw: { min: 15 } }, default: 4 }] }))
+    assert.ok(dflt.ok)
+    const plain = new DeviceRuntime(device, dflt.profile, env, { emit() {}, onConfigValueChanged() {}, getDriver: () => driver })
+    assert.deepEqual(prepareWrites(plain, { acc: 2.5 }, false).errors, {})
 
     console.log('variants: ok')
 }

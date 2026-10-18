@@ -447,7 +447,8 @@ export const VariantConditionSchema = z.union([
 export type VariantCondition = z.infer<typeof VariantConditionSchema>
 
 /**
- * Масштаб, единица и пределы, зависящие от других параметров (типоразмер привода, шаг рампы, единицы процесса).
+ * Масштаб, единица, пределы и заводское значение, зависящие от других параметров (типоразмер привода, шаг рампы,
+ * единицы процесса).
  * Срабатывает первый вариант, все условия которого выполнены; иначе действуют поля самого параметра.
  */
 const NumericVariantSchema = z
@@ -460,6 +461,8 @@ const NumericVariantSchema = z
         unit: LocalizedSchema.optional(),
         min: z.number().finite().optional(),
         max: z.number().finite().optional(),
+        /** Заводское значение, если оно зависит от модели (мощность ПЧ, тип нагрузки G/P). */
+        default: z.number().finite().optional(),
     })
     .strict()
 export type NumericVariant = z.infer<typeof NumericVariantSchema>
@@ -651,7 +654,7 @@ function checkParameter(p: RawParameter, ctx: z.RefinementCtx): void {
             checkNumeric(p, add)
             p.variants?.forEach((v, i) => {
                 const { when: _when, ...overrides } = v
-                const merged = { ...p, ...overrides, default: undefined }
+                const merged = { ...p, ...overrides, default: v.default }
                 checkNumeric(merged, (path, message) => add(['variants', i, ...path], message))
             })
             break

@@ -60,8 +60,10 @@ export function prepareWrites(
         }
 
         // Масштаб зависит от параметра, который не удалось прочитать: запись могла бы ошибиться в 10–100 раз
+        // (варианты только с заводским значением или единицей запись не блокируют)
         const missing = getVariantResolution(p)?.missing ?? []
-        if (missing.length > 0) {
+        const scaleVaries = p.valueType === 'numeric' && p.variants?.some((v) => v.scale !== undefined)
+        if (missing.length > 0 && scaleVaries) {
             errors[key] = new AppError('write-forbidden', `Масштаб параметра ${key} не определён: не прочитан ${missing.join(', ')}`, {
                 key,
                 reason: 'scale-unknown',
