@@ -35,7 +35,8 @@ export function ConfirmHost() {
 
     return (
         <Dialog open={request !== null} onOpenChange={(open) => !open && finish('cancel')}>
-            <DialogContent className="sm:max-w-md">
+            {/* Три кнопки с длинными подписями не помещаются в узкий диалог */}
+            <DialogContent className={shown?.secondaryText ? 'sm:max-w-lg' : 'sm:max-w-md'}>
                 <DialogHeader>
                     <DialogTitle>{shown?.title ?? t('confirm.title')}</DialogTitle>
                     {shown?.description && (
@@ -43,7 +44,7 @@ export function ConfirmHost() {
                     )}
                 </DialogHeader>
 
-                <DialogFooter className="gap-2 sm:gap-0">
+                <DialogFooter className="gap-2 sm:flex-wrap sm:space-x-0">
                     <Button variant="outline" onClick={() => finish('cancel')}>
                         {shown?.cancelText ?? t('common.cancel')}
                     </Button>
