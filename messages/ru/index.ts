@@ -11,6 +11,7 @@ import { catalogRu } from './catalog'
 import { toolsRu } from './tools'
 import { deviceToolsRu } from './deviceTools'
 import { canvasRu } from './canvas'
+import { templateRu } from './template'
 
 export const ru = {
     ...commonRu,
@@ -26,4 +27,5 @@ export const ru = {
     ...toolsRu,
     ...deviceToolsRu,
     ...canvasRu,
+    ...templateRu,
 }

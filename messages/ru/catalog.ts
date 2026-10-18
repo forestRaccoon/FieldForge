@@ -190,6 +190,7 @@ export const catalogRu = {
     'archive.kind.vendor': 'Производитель',
     'archive.kind.asset': 'Изображение',
     'archive.kind.manual': 'Руководство',
+    'archive.kind.template': 'Шаблон',
     'archive.kind.project': 'Проект',
     'archive.skipped': 'Пропущено служебных файлов: {count}',
     'archive.import': 'Импортировать',

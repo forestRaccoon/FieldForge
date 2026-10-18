@@ -20,6 +20,7 @@ export const errorsRu = {
     'error.code.conflict.disabled': 'Устройство отключено в проекте',
     'error.code.conflict.open': 'Проект сейчас открыт — закройте его перед импортом',
     'error.code.conflict.needs-overwrite': 'Нужно подтвердить перезапись',
+    'error.code.conflict.template-exists': 'Шаблон с таким названием уже есть',
     'error.code.project-exists': 'Проект с таким именем уже существует',
     'error.code.profile-exists': 'Такой профиль уже есть в каталоге',
     'error.code.profile-conflict': 'Профиль конфликтует с уже установленным',

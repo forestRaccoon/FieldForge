@@ -1,10 +1,18 @@
 import type { Localized, Profile, SchemaIssue, VendorDetails, VendorSummary } from '@core/models'
-import type { CatalogEntry, Manual, ProfileLoadError } from '@core/profiles'
+import type { CatalogEntry, ConfigTemplate, Manual, ProfileLoadError } from '@core/profiles'
 import type { ArchiveSummary } from '@core/system/archiveImport'
 import { api, sendFile } from './client'
 import { downloadFile } from './download'
 
-export type { CatalogEntry, Manual, ProfileLoadError, ArchiveSummary }
+export type { CatalogEntry, ConfigTemplate, Manual, ProfileLoadError, ArchiveSummary }
+
+export interface TemplateInput {
+    name: string
+    description?: string
+    profileVersion: string
+    values: Record<string, number | string>
+    overwrite?: boolean
+}
 
 export type ArchiveKind = 'profiles' | 'projects'
 
@@ -63,6 +71,16 @@ export const catalogApi = {
     uploadModelImage: (code: string, file: File) =>
         api.upload<{ imageUrl: string }>(`/api/profiles/models/${enc(code)}/image`, fileForm(file)),
     deleteModelImage: (code: string) => api.delete<{ deleted: boolean }>(`/api/profiles/models/${enc(code)}/image`),
+
+    templates: (code: string) => api.get<{ templates: ConfigTemplate[] }>(`/api/profiles/models/${enc(code)}/templates`),
+    saveTemplate: (code: string, input: TemplateInput) =>
+        api.post<{ template: ConfigTemplate }>(`/api/profiles/models/${enc(code)}/templates`, input),
+    updateTemplate: (code: string, id: string, meta: { name?: string; description?: string }) =>
+        api.patch<{ template: ConfigTemplate }>(`/api/profiles/models/${enc(code)}/templates/${id}`, meta),
+    deleteTemplate: (code: string, id: string) => api.delete<{ deleted: true }>(`/api/profiles/models/${enc(code)}/templates/${id}`),
+    importTemplate: (code: string, file: unknown, overwrite: boolean) =>
+        api.post<{ template: ConfigTemplate }>(`/api/profiles/models/${enc(code)}/templates/import`, { file, overwrite }),
+    templateDownloadUrl: (code: string, id: string) => `/api/profiles/models/${enc(code)}/templates/${id}?download`,
 
     manuals: (code: string) => api.get<{ manuals: Manual[] }>(`/api/profiles/models/${enc(code)}/manuals`),
     uploadManual: (code: string, file: File, meta: ManualMetaInput, onProgress?: (f: number) => void) => {

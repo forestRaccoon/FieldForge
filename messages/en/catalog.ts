@@ -187,6 +187,7 @@ export const catalogEn: Translations<typeof catalogRu> = {
     'archive.kind.vendor': 'Vendor',
     'archive.kind.asset': 'Image',
     'archive.kind.manual': 'Manual',
+    'archive.kind.template': 'Template',
     'archive.kind.project': 'Project',
     'archive.skipped': 'Service files skipped: {count}',
     'archive.import': 'Import',

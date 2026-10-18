@@ -6,6 +6,11 @@ import {
     MANUALS_DIR,
     MAX_MANUAL_SIZE,
     ManualIndexSchema,
+    TEMPLATES_DIR,
+    TemplateSchema,
+    listTemplates,
+    storeTemplate,
+    type ConfigTemplate,
     PROFILE_FILE_RE,
     VendorMetaSchema,
     analyzeProfileInput,
@@ -28,7 +33,7 @@ export type ArchiveItemStatus = 'new' | 'same' | 'different' | 'exists' | 'confl
 
 export interface ArchiveItem {
     path: string
-    kind: 'profile' | 'vendor' | 'asset' | 'manual' | 'project'
+    kind: 'profile' | 'vendor' | 'asset' | 'manual' | 'template' | 'project'
     /** Ключ профиля или projectId. */
     key: string | null
     name: string | null
@@ -93,7 +98,7 @@ async function compareWithDisk(filePath: string, data: Buffer): Promise<'new' | 
 
 // =============================================================================
 // ПРОФИЛИ: profiles/<vendor>/_vendor.json | _vendor.<ext> | <model>/<model>@<ver>.json | <model>/_device.<ext>
-//          | <model>/_manuals/index.json + <id>.pdf
+//          | <model>/_manuals/index.json + <id>.pdf | <model>/_templates/<id>.json
 // =============================================================================
 
 const SEGMENT_RE = /^[a-z0-9-]+$/
@@ -107,6 +112,7 @@ interface PlannedProfileItem {
     file?: ArchiveFile
     analysis?: ProfileImportAnalysis
     manual?: { code: string; entry: Manual; tempPath: string }
+    template?: { code: string; template: ConfigTemplate; replaceId: string | null }
 }
 
 export interface ProfilesArchiveAnalysis {
@@ -126,11 +132,18 @@ export async function analyzeProfilesArchive(archivePath: string, stagingDir: st
     const idByCode = new Map<string, string>()
     const codeById = new Map<string, string>()
     const manualIndexes: ArchiveFile[] = []
+    const templateFiles: ArchiveFile[] = []
 
     for (const file of files) {
         const shown = `profiles/${file.path}`
         const parts = file.path.split('/')
         const name = parts[parts.length - 1]
+
+        if (parts[2] === TEMPLATES_DIR) {
+            if (parts.length === 4 && name.endsWith('.json')) templateFiles.push(file)
+            else skipped.push(shown)
+            continue
+        }
 
         if (parts[2] === MANUALS_DIR) {
             if (parts.length === 4 && name === 'index.json') manualIndexes.push(file)
@@ -218,7 +231,52 @@ export async function analyzeProfilesArchive(archivePath: string, stagingDir: st
     }
 
     planned.push(...(await analyzeManuals(manualIndexes, staged, planned, skipped)))
+    planned.push(...(await analyzeTemplates(templateFiles, planned)))
     return { planned, skipped }
+}
+
+/** Шаблон конфигурации: тот же id — перезапись; другой id с тем же именем — заменяет одноимённый (нужно подтверждение). */
+async function analyzeTemplates(files: ArchiveFile[], planned: PlannedProfileItem[]): Promise<PlannedProfileItem[]> {
+    const result: PlannedProfileItem[] = []
+    const codesInArchive = new Set(
+        planned.filter((p) => p.analysis && p.item.status !== 'invalid').map((p) => p.analysis!.profile.code)
+    )
+    const onDisk = new Map<string, ConfigTemplate[]>()
+    for (const file of files) {
+        const shown = `profiles/${file.path}`
+        const [vendor, model, , name] = file.path.split('/')
+        const code = `${vendor}.${model}`
+        let template: ConfigTemplate
+        try {
+            template = TemplateSchema.parse(JSON.parse(file.data.toString('utf-8')))
+        } catch (e) {
+            result.push({ item: invalid(shown, 'template', `Некорректный шаблон: ${(e as Error).message}`, issuesOf(e)) })
+            continue
+        }
+        const base = { key: code, name: template.name }
+        if (name !== `${template.id}.json`) {
+            result.push({ item: item(shown, 'template', 'invalid', { ...base, message: 'Имя файла должно совпадать с id шаблона' }) })
+            continue
+        }
+        if (!codesInArchive.has(code) && profileRegistry.getByCode(code).length === 0) {
+            result.push({ item: item(shown, 'template', 'invalid', { ...base, message: `Шаблон к модели ${code}, у которой нет профилей` }) })
+            continue
+        }
+        if (!onDisk.has(code)) onDisk.set(code, await listTemplates(code))
+        const existing = onDisk.get(code)!
+        const sameId = existing.find((t) => t.id === template.id)
+        const sameName = existing.find((t) => t.id !== template.id && t.name.trim().toLocaleLowerCase() === template.name.trim().toLocaleLowerCase())
+        const status: ArchiveItemStatus = sameName
+            ? 'exists'
+            : !sameId
+              ? 'new'
+              : JSON.stringify(sameId) === JSON.stringify(template)
+                ? 'same'
+                : 'different'
+        const message = sameName ? `Заменит шаблон с тем же именем «${sameName.name}»` : null
+        result.push({ item: item(shown, 'template', status, { ...base, message }), template: { code, template, replaceId: sameName?.id ?? null } })
+    }
+    return result
 }
 
 /** Элемент — руководство: index.json даёт метаданные, PDF лежит рядом под своим id. */
@@ -290,7 +348,7 @@ export function summarizeProfilesArchive(a: ProfilesArchiveAnalysis): ArchiveSum
     )
 }
 
-const KIND_ORDER: Record<ArchiveItem['kind'], number> = { vendor: 0, asset: 1, profile: 2, manual: 3, project: 4 }
+const KIND_ORDER: Record<ArchiveItem['kind'], number> = { vendor: 0, asset: 1, profile: 2, manual: 3, template: 4, project: 5 }
 
 /** Метаданные и изображения пишутся до профилей: ensureVendorMeta не создаст пустой _vendor.json. Руководства — после. */
 export async function applyProfilesArchive(
@@ -317,6 +375,8 @@ export async function applyProfilesArchive(
             profiles++
         } else if (p.manual) {
             await importManual(p.manual.code, p.manual.entry, p.manual.tempPath)
+        } else if (p.template) {
+            await storeTemplate(p.template.code, p.template.template, p.template.replaceId)
         } else if (p.file) {
             const target = resolveInside(root, p.file.path)
             await writeFileAtomic(target, p.file.data)

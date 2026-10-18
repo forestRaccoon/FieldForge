@@ -19,6 +19,8 @@ import {
 } from '@xyflow/react'
 import {
     Binary,
+    BookmarkPlus,
+    FileInput,
     Cable,
     ClipboardPaste,
     Copy,
@@ -74,6 +76,8 @@ import { useTranslation } from '@/messages'
 import { AssignProfileDialog } from '@components/project/AssignProfileDialog'
 import { ByteOrderDialog } from '@components/project/ByteOrderDialog'
 import { CopyValuesDialog } from '@components/project/CopyValuesDialog'
+import { ApplyTemplateDialog } from '@components/project/ApplyTemplateDialog'
+import { SaveTemplateDialog } from '@components/project/SaveTemplateDialog'
 import { EnvironmentDialog, type EnvironmentTarget } from '@components/project/EnvironmentDialog'
 import { ScanDialog } from '@components/project/ScanDialog'
 import { AttachDialog, type AttachRequest } from './AttachDialog'
@@ -85,7 +89,11 @@ import { CanvasContext, DeviceNode, HostNode, NoteNode, type CanvasActions, type
 
 const nodeTypes = { host: HostNode, device: DeviceNode, note: NoteNode }
 
-type DeviceDialog = { type: 'assign' | 'byteOrder' | 'copy'; deviceId: string; candidates?: string[] }
+type DeviceDialog = {
+    type: 'assign' | 'byteOrder' | 'copy' | 'saveTemplate' | 'applyTemplate'
+    deviceId: string
+    candidates?: string[]
+}
 
 interface MenuState {
     x: number
@@ -775,6 +783,21 @@ function CanvasInner() {
                     ...(device.profileRef
                         ? [{ label: t('copy.button'), icon: Copy, onSelect: () => setDeviceDialog({ type: 'copy', deviceId: id }) }]
                         : []),
+                    // Шаблоны конфигурации — по модели профиля, независимо от проекта
+                    ...(profile
+                        ? [
+                              {
+                                  label: t('template.menuSave'),
+                                  icon: BookmarkPlus,
+                                  onSelect: () => setDeviceDialog({ type: 'saveTemplate', deviceId: id }),
+                              },
+                              {
+                                  label: t('template.menuApply'),
+                                  icon: FileInput,
+                                  onSelect: () => setDeviceDialog({ type: 'applyTemplate', deviceId: id }),
+                              },
+                          ]
+                        : []),
                     'separator',
                     {
                         label: device.enabled ? t('canvas.menu.excludePolling') : t('canvas.menu.includePolling'),
@@ -910,6 +933,16 @@ function CanvasInner() {
                     />
                     <CopyValuesDialog
                         open={deviceDialog.type === 'copy'}
+                        onOpenChange={(v) => !v && setDeviceDialog(null)}
+                        deviceId={deviceDialog.deviceId}
+                    />
+                    <SaveTemplateDialog
+                        open={deviceDialog.type === 'saveTemplate'}
+                        onOpenChange={(v) => !v && setDeviceDialog(null)}
+                        deviceId={deviceDialog.deviceId}
+                    />
+                    <ApplyTemplateDialog
+                        open={deviceDialog.type === 'applyTemplate'}
                         onOpenChange={(v) => !v && setDeviceDialog(null)}
                         deviceId={deviceDialog.deviceId}
                     />

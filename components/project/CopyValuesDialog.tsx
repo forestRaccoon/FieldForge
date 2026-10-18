@@ -3,29 +3,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { formatDeviceAddress, isWritable, type ParameterValue, type ProfileParameter, type ProjectDevice } from '@core/models'
+import { formatDeviceAddress, isWritable, type ProfileParameter, type ProjectDevice } from '@core/models'
 import { getLines, useDevice, useDeviceProfile, useProjectStore } from '@lib/stores'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
 import { FormField } from '@components/setup/FormField'
+import { effectiveValue } from './device-values'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@components/ui/select'
 
 interface CopyValuesDialogProps {
     open: boolean
     onOpenChange: (open: boolean) => void
     deviceId: string
-}
-
-/** Текущее значение устройства так, как его видит пользователь: правка → прочитанное → сохранённое. */
-function effectiveValue(deviceId: string, device: ProjectDevice, key: string): ParameterValue | undefined {
-    const s = useProjectStore.getState()
-    const edit = s.edits[deviceId]?.[key]
-    if (edit !== undefined) return edit
-    const live = s.values[deviceId]?.[key]?.value
-    if (live !== undefined) return live
-    return device.values[key]
 }
 
 function copyableParameters(profileParameters: ProfileParameter[]): ProfileParameter[] {

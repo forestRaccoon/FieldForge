@@ -13,6 +13,7 @@ import { catalogEn } from './catalog'
 import { toolsEn } from './tools'
 import { deviceToolsEn } from './deviceTools'
 import { canvasEn } from './canvas'
+import { templateEn } from './template'
 
 export const en: Translations<typeof ru> = {
     ...commonEn,
@@ -28,4 +29,5 @@ export const en: Translations<typeof ru> = {
     ...toolsEn,
     ...deviceToolsEn,
     ...canvasEn,
+    ...templateEn,
 }
