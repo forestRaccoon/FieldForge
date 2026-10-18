@@ -66,6 +66,8 @@ export const ProjectDeviceSchema = z
         /** Только configuration и только отличающиеся от default. */
         values: z.record(z.string(), ParameterValueSchema).default({}),
         notes: z.string().max(10_000).default(''),
+        /** Избранные параметры (ключи профиля) — вкладка «Избранное», в порядке добавления. */
+        favorites: z.array(z.string().min(1).max(64)).max(500).default([]),
     })
     .strict()
 

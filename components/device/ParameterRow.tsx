@@ -22,7 +22,7 @@ interface ParameterRowProps extends CellInputs {
 /** memo: при новом значении одного параметра остальные строки не перерисовываются. */
 export const ParameterRow = memo(function ParameterRow({ parameter, favorite, ...cell }: ParameterRowProps) {
     const { t, locale } = useTranslation()
-    const { family, profileCode } = useParameterContext()
+    const { family, toggleFavorite } = useParameterContext()
     const format = useUIStore((s) => s.addressFormat)
 
     const address = formatParameterAddress(parameter.address, family, format) ?? '—'
@@ -35,7 +35,7 @@ export const ParameterRow = memo(function ParameterRow({ parameter, favorite, ..
             <span className="flex min-w-0 items-center gap-1 pt-1">
                 <button
                     type="button"
-                    onClick={() => useUIStore.getState().toggleFavorite(profileCode, parameter.key)}
+                    onClick={() => toggleFavorite(parameter.key)}
                     title={starTitle}
                     aria-label={starTitle}
                     aria-pressed={favorite}

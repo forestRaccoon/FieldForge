@@ -5,8 +5,8 @@ import type { ProtocolFamily } from '@core/models'
 
 export interface ParameterContextValue {
     deviceId: string
-    /** Код профиля (vendor.model): по нему хранится избранное. */
-    profileCode: string
+    /** Добавить параметр в избранное устройства или убрать из него (хранится в проекте). */
+    toggleFavorite: (key: string) => void
     family: ProtocolFamily
     /** Связь с оборудованием включена. */
     connected: boolean

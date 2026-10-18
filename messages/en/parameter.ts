@@ -19,6 +19,8 @@ export const parameterEn: Translations<typeof parameterRu> = {
     'parameter.collapseAll': 'Collapse all',
     'parameter.favoritesEmpty': 'No favorites yet. Star parameters from any section to collect them here.',
     'parameter.favoriteAdd': 'Add to favorites',
+    'parameter.favoritesClear': 'Clear favorites',
+    'parameter.favoritesClearConfirm': 'Remove all parameters from this device’s favorites?',
     'parameter.favoriteRemove': 'Remove from favorites',
     'parameter.nothingFound': 'Nothing found',
     'parameter.addressFormat': 'Address format: DEC / HEX',

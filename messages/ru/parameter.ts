@@ -16,6 +16,8 @@ export const parameterRu = {
     'parameter.collapseAll': 'Свернуть все',
     'parameter.favoritesEmpty': 'Избранного пока нет. Отметьте звёздочкой параметры из любых разделов — они соберутся здесь.',
     'parameter.favoriteAdd': 'Добавить в избранное',
+    'parameter.favoritesClear': 'Очистить избранное',
+    'parameter.favoritesClearConfirm': 'Убрать все параметры из избранного этого устройства?',
     'parameter.favoriteRemove': 'Убрать из избранного',
     'parameter.nothingFound': 'Ничего не найдено',
     'parameter.addressFormat': 'Формат адреса: DEC / HEX',

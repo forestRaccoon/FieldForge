@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ChevronsDownUp, ChevronsUpDown, Hash, Search, X } from 'lucide-react'
+import { ChevronsDownUp, ChevronsUpDown, Hash, Search, StarOff, X } from 'lucide-react'
 import {
     PROTOCOL_INFO,
     SECTION_NAMES,
@@ -19,6 +19,7 @@ import {
 import type { ParameterView as ViewName } from '@core/runtime/types'
 import { runtimeApi } from '@lib/api'
 import {
+    confirmAction,
     findDevice,
     useDevice,
     useDeviceConnected,
@@ -28,7 +29,7 @@ import {
     useProjectStore,
     useUIStore,
 } from '@lib/stores'
-import { useDeviceActions, useNow } from '@lib/hooks'
+import { useDeviceActions, useErrorToast, useNow } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation, type TranslationKey } from '@/messages'
 import { Input } from '@components/ui/input'
@@ -90,9 +91,9 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     const addressFormat = useUIStore((s) => s.addressFormat)
     const toggleAddressFormat = useUIStore((s) => s.toggleAddressFormat)
     const collapsedGroups = useUIStore((s) => s.collapsedGroups)
-    const profileCode = profile?.code ?? ''
-    const favoriteKeys = useUIStore((s) => (profileCode ? s.favorites[profileCode] : undefined)) ?? NO_KEYS
+    const favoriteKeys = device?.favorites ?? NO_KEYS
     const actions = useDeviceActions(deviceId)
+    const showError = useErrorToast()
     const now = useNow(5000)
     const [query, setQuery] = useState('')
     const scrollRef = useRef<HTMLDivElement>(null)
@@ -214,12 +215,41 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
         return () => clearTimeout(timer)
     }, [watching, onScreenSignature, deviceId, view])
 
+    // Избранное хранится в устройстве проекта: переносится вместе с файлом проекта и отменяется через «Отменить»
+    const toggleFavorite = useCallback(
+        (key: string) => {
+            const current = findDevice(useProjectStore.getState().project, deviceId)?.favorites ?? []
+            const favorites = current.includes(key) ? current.filter((k) => k !== key) : [...current, key]
+            runtimeApi
+                .patchDevice(deviceId, { favorites })
+                .then(({ project }) => useProjectStore.getState().applyProject(project))
+                .catch(showError)
+        },
+        [deviceId, showError]
+    )
+
+    async function clearFavorites() {
+        const ok = await confirmAction({
+            title: t('parameter.favoritesClear'),
+            description: t('parameter.favoritesClearConfirm'),
+            confirmText: t('parameter.favoritesClear'),
+            destructive: true,
+        })
+        if (!ok) return
+        try {
+            const { project } = await runtimeApi.patchDevice(deviceId, { favorites: [] })
+            useProjectStore.getState().applyProject(project)
+        } catch (e) {
+            showError(e)
+        }
+    }
+
     const context = useMemo<ParameterContextValue | null>(
         () =>
             family
-                ? { deviceId, profileCode, family, connected, writing: actions.writing, write: actions.write }
+                ? { deviceId, toggleFavorite, family, connected, writing: actions.writing, write: actions.write }
                 : null,
-        [deviceId, profileCode, family, connected, actions.writing, actions.write]
+        [deviceId, toggleFavorite, family, connected, actions.writing, actions.write]
     )
 
     const shown: ProfileParameter[] = useMemo(() => {
@@ -376,6 +406,13 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                                     ))}
                                 </TabsList>
                             </Tabs>
+                        )}
+
+                        {!search && view === 'favorites' && favoriteKeys.length > 0 && (
+                            <Button variant="ghost" size="sm" className="ml-auto h-8 px-2 text-xs" onClick={() => void clearFavorites()}>
+                                <StarOff className="h-3.5 w-3.5" />
+                                {t('parameter.favoritesClear')}
+                            </Button>
                         )}
 
                         {!search && section && section.groups.length > 0 && (

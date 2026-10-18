@@ -213,6 +213,7 @@ export const DevicePatchSchema = z
         address: DeviceAddressSchema.optional(),
         notes: z.string().max(10_000).optional(),
         position: PositionSchema.optional(),
+        favorites: z.array(z.string().min(1).max(64)).max(500).optional(),
     })
     .strict()
 export type DevicePatch = z.infer<typeof DevicePatchSchema>
@@ -256,6 +257,7 @@ export const PasteRequestSchema = z
                         values: z.record(z.string(), z.union([z.number().finite(), z.string()])).default({}),
                         overrides: z.unknown().optional(),
                         notes: z.string().max(10_000).default(''),
+                        favorites: z.array(z.string().min(1).max(64)).max(500).default([]),
                         position: PositionSchema,
                     })
                     .strict()

@@ -136,6 +136,7 @@ function makeClip(project: Project, ids: Set<string>): Clip | null {
             values: d.values,
             ...(d.overrides ? { overrides: d.overrides } : {}),
             notes: d.notes,
+            favorites: d.favorites,
             position: d.position,
         })),
         wires: project.canvas.wires

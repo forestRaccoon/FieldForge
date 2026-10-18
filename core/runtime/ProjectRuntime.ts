@@ -402,6 +402,7 @@ class ProjectRuntimeImpl {
                     discovery: { method: req.method, at: now },
                     values: {},
                     notes: '',
+                    favorites: [],
                 })
             }
 
@@ -592,6 +593,7 @@ class ProjectRuntimeImpl {
                 discovery: { method: 'manual', at: now },
                 values: d.values,
                 notes: d.notes,
+                favorites: d.favorites,
             }))
             const wires = req.wires
                 .filter((w) => ids.has(w.a) && ids.has(w.b))
