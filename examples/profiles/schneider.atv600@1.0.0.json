@@ -39,6 +39,29 @@
         "mode": "bit",
         "data": [2]
     },
+    "identification": {
+        "modbus": {
+            "deviceId": {
+                "vendorName": "Schneider Electric",
+                "productName": "ATV600"
+            },
+            "fingerprint": [
+                {
+                    "address": {
+                        "area": "holding",
+                        "register": 3302
+                    },
+                    "type": {
+                        "kind": "int",
+                        "size": 2,
+                        "signed": false
+                    },
+                    "expected": 1234,
+                    "optional": false
+                }
+            ]
+        }
+    },
     "configuration": {
         "groups": [
             {
