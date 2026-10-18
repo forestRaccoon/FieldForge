@@ -20,6 +20,7 @@ export function effectiveValue(deviceId: string, device: ProjectDevice, key: str
 export function templateValues(device: ProjectDevice, profile: Profile): Record<string, ParameterValue> {
     const out: Record<string, ParameterValue> = {}
     for (const p of profile.configuration.parameters) {
+        if (p.connectionRole) continue // адрес связи у каждого устройства свой
         const value = effectiveValue(device.id, device, p.key)
         if (value !== undefined && !isDefaultValue(p, value)) out[p.key] = value
     }

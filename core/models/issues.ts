@@ -6,7 +6,7 @@ export interface SchemaIssue {
     message: string
 }
 
-const SECTIONS = new Set(['configuration', 'monitoring', 'communication'])
+const SECTIONS = new Set(['configuration', 'monitoring', 'control'])
 
 export function formatZodIssues(error: ZodError, input?: unknown): SchemaIssue[] {
     return error.issues.map((issue) => ({

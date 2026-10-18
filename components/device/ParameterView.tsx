@@ -48,7 +48,7 @@ const VIEWS: ViewName[] = [...SECTION_NAMES, 'favorites']
 const VIEW_LABEL: Record<ViewName, TranslationKey> = {
     configuration: 'section.configuration',
     monitoring: 'section.monitoring',
-    communication: 'section.communication',
+    control: 'section.control',
     favorites: 'section.favorites',
 }
 
@@ -442,7 +442,21 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                     reading={actions.reading}
                     writing={actions.writing}
                     onRead={actions.read}
-                    onWrite={(keys) => actions.write(keys)}
+                    onWrite={async (keys) => {
+                        // Регистры управления — команды пуска, задания частоты: запись может запустить двигатель
+                        const control = new Set(data?.control.parameters.map((p) => p.key))
+                        const commands = keys.filter((k) => control.has(k)).length
+                        if (commands > 0) {
+                            const ok = await confirmAction({
+                                title: t('parameter.controlWriteTitle'),
+                                description: t('parameter.controlWriteText', { count: commands }),
+                                confirmText: t('parameter.write'),
+                                destructive: true,
+                            })
+                            if (!ok) return false
+                        }
+                        return actions.write(keys)
+                    }}
                 />
 
                 {/* --- таблица: шапка вне прокрутки, место под полосу прокрутки зарезервировано с обеих сторон --- */}

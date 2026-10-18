@@ -56,7 +56,8 @@ export const PROFILE_SCHEMA_VERSION = '2.0'
 /** vendor.model: строчные латинские буквы, цифры, дефис; ровно одна точка. */
 export const CODE_REGEX = /^[a-z0-9-]+\.[a-z0-9-]+$/
 
-export const SECTION_NAMES = ['configuration', 'monitoring', 'communication'] as const
+/** Конфигурация — настройки (и связи тоже), мониторинг — только чтение, управление — регистры команд и заданий. */
+export const SECTION_NAMES = ['configuration', 'monitoring', 'control'] as const
 export type SectionName = (typeof SECTION_NAMES)[number]
 
 export const ACCESS_LEVELS = ['r', 'w', 'rw'] as const
@@ -589,11 +590,31 @@ const ProfileObjectSchema = z
         status: StatusSchema.optional(),
         configuration: SectionSchema.default({}),
         monitoring: SectionSchema.default({}),
-        communication: SectionSchema.default({}),
+        control: SectionSchema.default({}),
     })
     .strict()
 
-export const ProfileSchema = ProfileObjectSchema.superRefine(checkProfile)
+/**
+ * Профили до появления «Управления» держали параметры связи в разделе communication. Это настройки —
+ * они переходят в configuration (группы с тем же id объединяются).
+ */
+function migrateLegacySections(input: unknown): unknown {
+    if (!input || typeof input !== 'object' || !('communication' in input)) return input
+    const { communication, ...rest } = input as Record<string, unknown>
+    const legacy = (communication ?? {}) as { groups?: { id?: unknown }[]; parameters?: unknown[] }
+    const config = (rest.configuration ?? {}) as { groups?: { id?: unknown }[]; parameters?: unknown[] }
+    const ids = new Set((config.groups ?? []).map((g) => g?.id))
+    return {
+        ...rest,
+        configuration: {
+            ...config,
+            groups: [...(config.groups ?? []), ...(legacy.groups ?? []).filter((g) => !ids.has(g?.id))],
+            parameters: [...(config.parameters ?? []), ...(legacy.parameters ?? [])],
+        },
+    }
+}
+
+export const ProfileSchema = z.preprocess(migrateLegacySections, ProfileObjectSchema.superRefine(checkProfile))
 
 /** Тип выводится из объекта без superRefine — так нет циклической ссылки. */
 export type Profile = z.infer<typeof ProfileObjectSchema>
@@ -922,6 +943,9 @@ function checkProfile(profile: Profile, ctx: z.RefinementCtx): void {
         }
         if (e.section === 'monitoring' && e.parameter.access !== 'r') {
             add(at(e, 'access'), 'Параметры monitoring только для чтения: access должен быть "r"')
+        }
+        if (e.section === 'control' && e.parameter.access === 'r') {
+            add(at(e, 'access'), 'Параметры control записываются: access должен быть "w" или "rw"')
         }
     }
 

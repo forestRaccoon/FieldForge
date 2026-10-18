@@ -43,7 +43,7 @@ export interface LiveValue {
 }
 
 /** Вкладка таблицы параметров: разделы профиля и избранное. */
-export const PARAMETER_VIEWS = ['configuration', 'monitoring', 'communication', 'favorites'] as const
+export const PARAMETER_VIEWS = ['configuration', 'monitoring', 'control', 'favorites'] as const
 export type ParameterView = (typeof PARAMETER_VIEWS)[number]
 
 /** Авто-обновление: опрашиваются только параметры, видимые на экране (keys). */

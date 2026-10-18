@@ -1,7 +1,10 @@
 export const parameterRu = {
     'section.configuration': 'Конфигурация',
     'section.monitoring': 'Мониторинг',
-    'section.communication': 'Связь',
+    'section.control': 'Управление',
+    'parameter.controlWriteTitle': 'Запись в регистры управления',
+    'parameter.controlWriteText':
+        'Будет записано регистров управления: {count}. Это команды и задания для работающего ПЧ — запись может запустить или остановить двигатель. Продолжить?',
     'section.favorites': 'Избранное',
 
     'parameter.col.key': 'Параметр',

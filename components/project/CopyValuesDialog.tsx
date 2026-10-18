@@ -21,7 +21,8 @@ interface CopyValuesDialogProps {
 }
 
 function copyableParameters(profileParameters: ProfileParameter[]): ProfileParameter[] {
-    return profileParameters.filter(isWritable)
+    // Адрес связи у каждого устройства свой — его не копируем
+    return profileParameters.filter((p) => isWritable(p) && !p.connectionRole)
 }
 
 // Непрочитанное значение — значение по умолчанию профиля (в проекте хранятся только отличия)

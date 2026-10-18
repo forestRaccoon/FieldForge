@@ -4,7 +4,10 @@ import type { parameterRu } from '../ru/parameter'
 export const parameterEn: Translations<typeof parameterRu> = {
     'section.configuration': 'Configuration',
     'section.monitoring': 'Monitoring',
-    'section.communication': 'Communication',
+    'section.control': 'Control',
+    'parameter.controlWriteTitle': 'Write to control registers',
+    'parameter.controlWriteText':
+        'Control registers to write: {count}. These are commands and references for the running drive — writing may start or stop the motor. Continue?',
     'section.favorites': 'Favorites',
 
     'parameter.col.key': 'Parameter',
