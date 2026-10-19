@@ -47,6 +47,8 @@ export const projectEn: Translations<typeof projectRu> = {
     'project.linkPatch.apply': 'Update connection',
     'project.linkPatch.stale':
         'Still on the old settings on this line: {list}. After updating the connection they will stop responding — write the same bus settings to them first.',
+    'project.linkPatch.unconfirmed':
+        'The device did not answer the write — usually it switched to the new settings right away. Read the parameters after updating the connection to make sure.',
     'project.linkPatch.allSwitched': 'The new bus settings are written to all devices on the line.',
     'project.linkPatch.more': 'and {count} more',
     'project.linkPatch.discard': 'Keep as is',

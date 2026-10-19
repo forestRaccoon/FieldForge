@@ -25,7 +25,7 @@ export type RunState = 'unknown' | 'running' | 'stopped'
 export type ProfileState = 'none' | 'ok' | 'missing' | 'unsupported'
 
 /** Предлагаемое изменение настроек канала: { baudRate: 38400 }, { bitrate: 500000 }. */
-export type LinkPatch = Record<string, number>
+export type LinkPatch = Record<string, number | string>
 
 export interface DeviceLiveState {
     link: LinkState
@@ -69,6 +69,8 @@ export interface PendingLinkPatch {
     patch: LinkPatch
     /** Устройства линии, в которые уже записаны эти параметры шины. */
     deviceIds: string[]
+    /** Устройство не ответило на запись: скорее всего, уже перешло на новые настройки. */
+    unconfirmed?: boolean
 }
 
 /**
@@ -79,11 +81,12 @@ export function mergePendingLinkPatch(
     prev: PendingLinkPatch | null,
     environmentId: string,
     patch: LinkPatch,
-    deviceId: string
+    deviceId: string,
+    unconfirmed = false
 ): PendingLinkPatch {
     const same = prev !== null && prev.environmentId === environmentId && JSON.stringify(prev.patch) === JSON.stringify(patch)
     const deviceIds = same ? [...new Set([...prev.deviceIds, deviceId])] : [deviceId]
-    return { environmentId, patch, deviceIds }
+    return { environmentId, patch, deviceIds, ...(unconfirmed || (same && prev.unconfirmed) ? { unconfirmed: true } : {}) }
 }
 
 export interface RuntimeSnapshot {

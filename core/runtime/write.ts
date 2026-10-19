@@ -20,6 +20,7 @@ export interface PreparedWrites {
 
 /** 0 — обычные; 1 — настройки шины; 2 — адрес устройства (после него старый адрес не ответит). */
 function writeRank(p: ProfileParameter): number {
+    if (p.linkValues) return 1
     if (!p.connectionRole) return 0
     return CONNECTION_ROLE_TARGET[p.connectionRole] === 'link' ? 1 : 2
 }

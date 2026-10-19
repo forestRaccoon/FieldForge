@@ -402,6 +402,12 @@ export type ProfileGroup = z.infer<typeof GroupSchema>
 // ПАРАМЕТРЫ
 // =============================================================================
 
+/** Настройки последовательной линии, на которые переходит устройство после записи значения (код 6 → 19200). */
+const LinkValueSchema = SerialFormatSchema.partial()
+    .strict()
+    .refine((v) => Object.keys(v).length > 0, { message: 'Укажите хотя бы одну настройку линии' })
+export type LinkValue = z.infer<typeof LinkValueSchema>
+
 const ParameterBase = {
     /** Уникален на весь профиль. */
     key: z.string().min(1).max(64),
@@ -417,6 +423,11 @@ const ParameterBase = {
     /** Параметр связи (адрес, скорость, формат, IP, маска, шлюз, сеть): у каждого устройства свой — не входит в шаблоны,
      *  копирование настроек и пакетную запись. Параметры с connectionRole — параметры связи и без этого флага. */
     connection: z.boolean().optional(),
+    /**
+     * Параметр меняет настройки линии (скорость, формат): значение → новые настройки. После записи приложение
+     * предлагает перевести порт на них. Параметр с linkValues — параметр связи.
+     */
+    linkValues: z.record(z.string(), LinkValueSchema).optional(),
     /** Значение записывает автонастройка двигателя (сопротивления, индуктивности): при сверке с проектом — отдельно. */
     autotune: z.boolean().optional(),
 }
@@ -1229,7 +1240,7 @@ export function isWritable(p: ProfileParameter): boolean {
 
 /** Адрес, скорость, сеть: перезапись из шаблона или с другого устройства оборвала бы связь. */
 export function isConnectionParameter(p: ProfileParameter): boolean {
-    return p.connectionRole !== undefined || p.connection === true
+    return p.connectionRole !== undefined || p.connection === true || p.linkValues !== undefined
 }
 
 export function getParameterDefault(p: ProfileParameter): ParameterValue | undefined {

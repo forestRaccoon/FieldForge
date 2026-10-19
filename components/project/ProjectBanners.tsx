@@ -42,7 +42,8 @@ export function ProjectBanners({ onReopen }: ProjectBannersProps) {
         ? Object.entries(patch)
             .map(([field, value]) => {
                 const key = `link.field.${field}`
-                return `${hasTranslation(key) ? t(key) : field}: ${value}`
+                const valueKey = `setup.${field}.${value}`
+                return `${hasTranslation(key) ? t(key) : field}: ${hasTranslation(valueKey) ? t(valueKey) : value}`
             })
             .join(', ')
         : ''
@@ -99,6 +100,7 @@ export function ProjectBanners({ onReopen }: ProjectBannersProps) {
                     }
                 >
                     {t('project.linkPatch.text', { changes: patchText })}
+                    {pending?.unconfirmed && <span className="mt-1 block">{t('project.linkPatch.unconfirmed')}</span>}
                     <span className="mt-1 block">
                         {stale.length > 0
                             ? t('project.linkPatch.stale', { list: staleList })

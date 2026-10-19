@@ -41,6 +41,7 @@ import { pickAutoAssign } from '@core/identification'
 import { profileRegistry } from '@core/profiles'
 import { loadProjectById, resolveProjectProfiles, writeProjectFile } from '@core/projects'
 import { isProtocolAvailable } from '@core/protocols/catalog'
+import { isProtocolError } from '@core/protocols/errors'
 import type { ScanFound, ScanProgress } from '@core/protocols'
 import { buildConfigurationSnapshot } from '@core/values'
 import { Listeners } from '@core/utils/listeners'
@@ -701,6 +702,8 @@ class ProjectRuntimeImpl {
         const outcomes = await dev.write(items, { priority: 'user', signal: options.signal })
 
         const written: ProfileParameter[] = []
+        /** Скорость или формат линии: привод перешёл на них раньше, чем ответил, — ответа нет, но запись прошла. */
+        const unconfirmed: ProfileParameter[] = []
         for (const item of items) {
             const key = item.parameter.key
             const outcome = outcomes.get(key)
@@ -709,7 +712,12 @@ class ProjectRuntimeImpl {
                 written.push(item.parameter)
             } else {
                 const error = outcome && !outcome.ok ? outcome.error : new Error('Нет результата записи')
-                results[key] = { ok: false, error: toErrorPayload(error) }
+                if (item.parameter.linkValues && (isProtocolError(error, 'timeout') || isProtocolError(error, 'frame'))) {
+                    results[key] = { ok: true, verifyError: toErrorPayload(error) }
+                    unconfirmed.push(item.parameter)
+                } else {
+                    results[key] = { ok: false, error: toErrorPayload(error) }
+                }
             }
         }
 
@@ -731,12 +739,23 @@ class ProjectRuntimeImpl {
                 connectionChanges.push({ role, value, target: 'link', applied: false })
             }
         }
+        // Значение параметра → настройки линии (профиль: linkValues), только последовательная линия Modbus
+        if (rt?.env.kind === 'modbus-rtu') {
+            for (const p of [...written, ...unconfirmed]) {
+                const patch = p.linkValues?.[String(values[p.key])]
+                if (patch) linkPatch = { ...(linkPatch ?? {}), ...patch }
+            }
+        }
         if (linkPatch && this.state && rt) {
-            this.setPendingLinkPatch(this.state, mergePendingLinkPatch(this.state.pendingLinkPatch, rt.env.id, linkPatch, deviceId))
+            this.setPendingLinkPatch(
+                this.state,
+                mergePendingLinkPatch(this.state.pendingLinkPatch, rt.env.id, linkPatch, deviceId, unconfirmed.length > 0)
+            )
         }
 
         // --- перечитывание (по новому адресу, если он сменился) ---
-        const verify = written.filter(isReadable)
+        // Линия устройства сменилась — на старых настройках оно уже не ответит, перечитывать нечем
+        const verify = linkPatch ? [] : written.filter(isReadable)
         const current = this.state ? this.findDeviceRuntime(this.state, deviceId) : null
         if (current && verify.length > 0) {
             try {

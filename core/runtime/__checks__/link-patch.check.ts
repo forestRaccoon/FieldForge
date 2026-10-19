@@ -20,4 +20,10 @@ assert.deepEqual(p, { environmentId: LINE, patch: { baudRate: 57600 }, deviceIds
 p = mergePendingLinkPatch(p, 'line-2', { baudRate: 57600 }, 'D')
 assert.deepEqual(p.deviceIds, ['D'])
 
+// Устройство не ответило (перешло на новые настройки сразу) — отметка сохраняется при добавлении других устройств
+p = mergePendingLinkPatch(null, LINE, { baudRate: 19200, parity: 'even' }, 'A', true)
+assert.equal(p.unconfirmed, true)
+p = mergePendingLinkPatch(p, LINE, { baudRate: 19200, parity: 'even' }, 'B')
+assert.deepEqual(p, { environmentId: LINE, patch: { baudRate: 19200, parity: 'even' }, deviceIds: ['A', 'B'], unconfirmed: true })
+
 console.log('link patch: ok')
