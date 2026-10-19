@@ -1,7 +1,8 @@
 import type { Localized, Profile, SchemaIssue, VendorDetails, VendorSummary } from '@core/models'
 import type { CatalogEntry, ConfigTemplate, Manual, ProfileLoadError } from '@core/profiles'
 import type { ArchiveSummary } from '@core/system/archiveImport'
-import { api, sendFile } from './client'
+import type { ProfileCheckStreamEvent } from '@core/runtime/profileCheck'
+import { api, postStream, sendFile } from './client'
 import { downloadFile } from './download'
 
 export type { CatalogEntry, ConfigTemplate, Manual, ProfileLoadError, ArchiveSummary }
@@ -103,6 +104,13 @@ export const catalogApi = {
 
     profiles: () => api.get<{ entries: CatalogEntry[]; errors: ProfileLoadError[] }>('/api/profiles'),
     profile: (key: string) => api.get<{ profile: Profile; warnings: SchemaIssue[] }>(`/api/profiles/${enc(key)}`),
+    /** Проверка профиля на приводе без проекта: поток прогресса и итог; отмена — abort() у signal. */
+    checkProfile: (
+        key: string,
+        request: { environment: Record<string, unknown>; address: Record<string, unknown> },
+        onEvent: (event: ProfileCheckStreamEvent) => void,
+        signal?: AbortSignal
+    ) => postStream<ProfileCheckStreamEvent>(`/api/profiles/${enc(key)}/check`, request, onEvent, signal),
     /** Документ отправляется строкой: на диск попадает ровно то, что прислал автор. */
     importProfile: (document: string, overwrite: boolean) =>
         api.post<ProfileImportResult>('/api/profiles', { profile: document, overwrite }),

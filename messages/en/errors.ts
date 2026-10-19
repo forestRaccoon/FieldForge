@@ -21,6 +21,7 @@ export const errorsEn: Translations<typeof errorsRu> = {
     'error.code.conflict.open': 'The project is open — close it before importing',
     'error.code.conflict.needs-overwrite': 'Overwrite must be confirmed',
     'error.code.conflict.template-exists': 'A template with this name already exists',
+    'error.code.conflict.port-busy': 'The port is used by the open project — disconnect it there or close the project',
     'error.code.project-exists': 'A project with this name already exists',
     'error.code.profile-exists': 'This profile is already in the catalog',
     'error.code.profile-conflict': 'Profile conflicts with an installed one',

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, ChevronRight, Download, Loader2, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, ChevronRight, Download, Loader2, ScanSearch, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { PROTOCOL_INFO, type SchemaIssue, type VendorModelInfo } from '@core/models'
 import { localize } from '@core/values'
@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DeviceImage } from './DeviceImage'
 import { ManualsSection } from './ManualsSection'
 import { TemplatesSection } from './TemplatesSection'
+import { ProfileCheckDialog } from './ProfileCheckDialog'
 
 interface DeviceDetailsDialogProps {
     open: boolean
@@ -26,6 +27,7 @@ interface DeviceDetailsDialogProps {
 
 export function DeviceDetailsDialog({ open, onOpenChange, model, onChanged }: DeviceDetailsDialogProps) {
     const { t, tp, locale } = useTranslation()
+    const [checking, setChecking] = useState(false)
     const showError = useErrorToast()
     const fileRef = useRef<HTMLInputElement>(null)
 
@@ -168,6 +170,25 @@ export function DeviceDetailsDialog({ open, onOpenChange, model, onChanged }: De
                     {model && <ManualsSection code={model.code} versions={model.versions.map((v) => v.version)} />}
 
                     {model && <TemplatesSection code={model.code} versions={model.versions.map((v) => v.version)} />}
+
+                    {model && (
+                        <div className="space-y-2">
+                            <Label>{t('check.section')}</Label>
+                            <div className="flex items-center gap-3 rounded-md border px-3 py-2">
+                                <p className="min-w-0 flex-1 text-xs text-muted-foreground">{t('check.sectionHint')}</p>
+                                <Button variant="outline" size="sm" onClick={() => setChecking(true)}>
+                                    <ScanSearch className="h-3.5 w-3.5" />
+                                    {t('check.open')}
+                                </Button>
+                            </div>
+                            <ProfileCheckDialog
+                                open={checking}
+                                onOpenChange={setChecking}
+                                code={model.code}
+                                versions={model.versions.map((v) => v.version)}
+                            />
+                        </div>
+                    )}
 
                     <div className="space-y-2">
                         <Label>{t('model.versions')}</Label>
