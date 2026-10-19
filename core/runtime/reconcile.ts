@@ -14,7 +14,8 @@ export interface EnvironmentDiff {
 export function diffEnvironment(prev: ProjectEnvironment, next: ProjectEnvironment): EnvironmentDiff {
     return {
         linkChanged: prev.kind !== next.kind || !same(prev.link, next.link),
-        protocolChanged: !same(prev.protocol, next.protocol),
+        // Настройки сканирования (параллельные проверки, повторы) драйвер берёт из своего env — тоже передаются
+        protocolChanged: !same(prev.protocol, next.protocol) || !same(prev.scan, next.scan),
     }
 }
 
