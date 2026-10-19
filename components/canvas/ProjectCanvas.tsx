@@ -20,6 +20,8 @@ import {
 import {
     Binary,
     BookmarkPlus,
+    GitCompareArrows,
+    Layers,
     FileInput,
     Cable,
     ClipboardPaste,
@@ -77,6 +79,8 @@ import { AssignProfileDialog } from '@components/project/AssignProfileDialog'
 import { ByteOrderDialog } from '@components/project/ByteOrderDialog'
 import { CopyValuesDialog } from '@components/project/CopyValuesDialog'
 import { ApplyTemplateDialog } from '@components/project/ApplyTemplateDialog'
+import { BatchTemplateDialog } from '@components/project/BatchTemplateDialog'
+import { DriftDialog } from '@components/project/DriftDialog'
 import { SaveTemplateDialog } from '@components/project/SaveTemplateDialog'
 import { EnvironmentDialog, type EnvironmentTarget } from '@components/project/EnvironmentDialog'
 import { ScanDialog } from '@components/project/ScanDialog'
@@ -88,11 +92,14 @@ import { UnknownIcon, ValveIcon, VfdIcon } from './icons'
 import { CanvasContext, DeviceNode, HostNode, NoteNode, type CanvasActions, type MenuTarget } from './nodes'
 
 const nodeTypes = { host: HostNode, device: DeviceNode, note: NoteNode }
+const NO_SELECTION: string[] = []
 
 type DeviceDialog = {
-    type: 'assign' | 'byteOrder' | 'copy' | 'saveTemplate' | 'applyTemplate'
+    type: 'assign' | 'byteOrder' | 'copy' | 'saveTemplate' | 'applyTemplate' | 'batch' | 'drift'
     deviceId: string
     candidates?: string[]
+    /** Выделенные на схеме устройства (пакетная настройка). */
+    selection?: string[]
 }
 
 interface MenuState {
@@ -796,6 +803,19 @@ function CanvasInner() {
                                   icon: FileInput,
                                   onSelect: () => setDeviceDialog({ type: 'applyTemplate', deviceId: id }),
                               },
+                              {
+                                  label: t('batch.menu'),
+                                  icon: Layers,
+                                  onSelect: () =>
+                                      setDeviceDialog({ type: 'batch', deviceId: id, selection: selectedNodes.map((n) => n.id) }),
+                              },
+                              {
+                                  label: t('drift.menu'),
+                                  icon: GitCompareArrows,
+                                  disabled: !connected,
+                                  hint: connected ? undefined : t('canvas.menu.needsConnection'),
+                                  onSelect: () => setDeviceDialog({ type: 'drift', deviceId: id }),
+                              },
                           ]
                         : []),
                     'separator',
@@ -815,7 +835,7 @@ function CanvasInner() {
                     { label: t('canvas.menu.removeWire'), icon: Trash2, danger: true, onSelect: () => void removeWire(target.wireId) },
                 ]
         }
-    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, flow, t, hasClip, pasteNodes, copyItem, groupItems])
+    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, flow, t, hasClip, pasteNodes, copyItem, groupItems, selectedNodes])
 
     const menuTitle = useMemo(() => {
         if (!menu) return undefined
@@ -943,6 +963,17 @@ function CanvasInner() {
                     />
                     <ApplyTemplateDialog
                         open={deviceDialog.type === 'applyTemplate'}
+                        onOpenChange={(v) => !v && setDeviceDialog(null)}
+                        deviceId={deviceDialog.deviceId}
+                    />
+                    <BatchTemplateDialog
+                        open={deviceDialog.type === 'batch'}
+                        onOpenChange={(v) => !v && setDeviceDialog(null)}
+                        deviceId={deviceDialog.deviceId}
+                        selection={deviceDialog.selection ?? NO_SELECTION}
+                    />
+                    <DriftDialog
+                        open={deviceDialog.type === 'drift'}
                         onOpenChange={(v) => !v && setDeviceDialog(null)}
                         deviceId={deviceDialog.deviceId}
                     />
