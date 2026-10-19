@@ -1,7 +1,7 @@
 {
     "schemaVersion": "2.0",
-    "id": "13b3aacc-1fe7-5fe5-8c35-b9b95e60745e",
-    "code": "schneider.atv600",
+    "id": "e05d7128-4cfc-5306-893d-1c5b5892e140",
+    "code": "schneider-electric.atv600",
     "version": "1.0.0",
     "vendor": "Schneider Electric",
     "model": "Altivar Process ATV600",
