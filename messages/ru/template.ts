@@ -8,6 +8,7 @@ export const templateRu = {
     'template.name': 'Название',
     'template.description': 'Описание',
     'template.willSave': 'Будет сохранено параметров: {count}',
+    'template.rejected': 'Не войдут в шаблон — значение не подходит под описание в профиле ({count}). Вероятно, профиль неточен:',
     'template.nothingToSave': 'Все значения конфигурации совпадают со значениями по умолчанию — сохранять нечего.',
     'template.save': 'Сохранить',
     'template.saved': 'Шаблон «{name}» сохранён',

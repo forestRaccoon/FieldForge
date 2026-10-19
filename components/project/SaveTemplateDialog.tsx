@@ -1,7 +1,9 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Save } from 'lucide-react'
+import { AlertTriangle, Loader2, Save } from 'lucide-react'
+import type { Profile } from '@core/models'
+import { formatValue, localize, validateValue } from '@core/values'
 import { toast } from 'sonner'
 import { catalogApi } from '@lib/api'
 import { confirmAction, useDevice, useDeviceProfile } from '@lib/stores'
@@ -21,7 +23,7 @@ interface SaveTemplateDialogProps {
 
 /** Настройка устройства (configuration, отличия от значений по умолчанию) — в библиотеку шаблонов модели. */
 export function SaveTemplateDialog({ open, onOpenChange, deviceId }: SaveTemplateDialogProps) {
-    const { t } = useTranslation()
+    const { t, locale } = useTranslation()
     const showError = useErrorToast()
     const device = useDevice(deviceId)
     const profile = useDeviceProfile(deviceId)
@@ -32,11 +34,14 @@ export function SaveTemplateDialog({ open, onOpenChange, deviceId }: SaveTemplat
     // Значения и имя по умолчанию — в момент открытия, чтобы опрос не менял их под рукой
     const wasOpen = useRef(false)
     const [values, setValues] = useState<Record<string, number | string>>({})
+    const [rejected, setRejected] = useState<Array<[string, number | string]>>([])
     useEffect(() => {
         if (open && !wasOpen.current && device && profile) {
             setName(device.name)
             setDescription('')
-            setValues(templateValues(device, profile))
+            const { valid, invalid } = splitValid(profile, templateValues(device, profile))
+            setValues(valid)
+            setRejected(invalid)
         }
         wasOpen.current = open
     }, [open, device, profile])
@@ -97,6 +102,24 @@ export function SaveTemplateDialog({ open, onOpenChange, deviceId }: SaveTemplat
                     <p className={count === 0 ? 'text-sm text-status-warning' : 'text-sm text-muted-foreground'}>
                         {count === 0 ? t('template.nothingToSave') : t('template.willSave', { count })}
                     </p>
+                    {rejected.length > 0 && (
+                        <div className="rounded-md border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-xs text-status-warning">
+                            <div className="flex items-center gap-1.5 font-medium">
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                {t('template.rejected', { count: rejected.length })}
+                            </div>
+                            <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto text-foreground/80">
+                                {rejected.map(([key, value]) => {
+                                    const p = profile.configuration.parameters.find((x) => x.key === key)
+                                    return (
+                                        <li key={key}>
+                                            {p ? localize(p.name, locale) : key}: <span className="font-mono">{p ? formatValue(p, value, locale).text : String(value)}</span>
+                                        </li>
+                                    )
+                                })}
+                            </ul>
+                        </div>
+                    )}
                 </div>
 
                 <DialogFooter>
@@ -111,4 +134,16 @@ export function SaveTemplateDialog({ open, onOpenChange, deviceId }: SaveTemplat
             </DialogContent>
         </Dialog>
     )
+}
+
+/** Значения вне описания профиля (диапазон, разряды) сервер не примет — их показываем и в шаблон не включаем. */
+function splitValid(profile: Profile, values: Record<string, number | string>) {
+    const valid: Record<string, number | string> = {}
+    const invalid: Array<[string, number | string]> = []
+    for (const [key, value] of Object.entries(values)) {
+        const p = profile.configuration.parameters.find((x) => x.key === key)
+        if (p && validateValue(p, value)) invalid.push([key, value])
+        else valid[key] = value
+    }
+    return { valid, invalid }
 }

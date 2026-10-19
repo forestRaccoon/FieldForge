@@ -11,6 +11,7 @@ export const templateEn: Translations<typeof templateRu> = {
     'template.name': 'Name',
     'template.description': 'Description',
     'template.willSave': 'Parameters to save: {count}',
+    'template.rejected': 'Will not be saved — the value does not match the profile description ({count}). The profile is probably inaccurate:',
     'template.nothingToSave': 'All configuration values equal the defaults — nothing to save.',
     'template.save': 'Save',
     'template.saved': 'Template “{name}” saved',
