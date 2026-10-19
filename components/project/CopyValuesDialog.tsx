@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Copy } from 'lucide-react'
 import { toast } from 'sonner'
-import { formatDeviceAddress, getParameterDefault, isWritable, type ProfileParameter, type ProjectDevice } from '@core/models'
+import { formatDeviceAddress, getParameterDefault, isConnectionParameter, isWritable, type ProfileParameter, type ProjectDevice } from '@core/models'
 import { valuesEqual } from '@core/values'
 import { getLines, useDevice, useDeviceProfile, useProjectStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
@@ -21,8 +21,8 @@ interface CopyValuesDialogProps {
 }
 
 function copyableParameters(profileParameters: ProfileParameter[]): ProfileParameter[] {
-    // Адрес связи у каждого устройства свой — его не копируем
-    return profileParameters.filter((p) => isWritable(p) && !p.connectionRole)
+    // Параметры связи у каждого устройства свои — их не копируем
+    return profileParameters.filter((p) => isWritable(p) && !isConnectionParameter(p))
 }
 
 // Непрочитанное значение — значение по умолчанию профиля (в проекте хранятся только отличия)

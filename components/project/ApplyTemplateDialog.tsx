@@ -3,8 +3,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, FileInput, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { getParameterDefault } from '@core/models'
-import { validateValue, valuesEqual } from '@core/values'
 import { catalogApi, type ConfigTemplate } from '@lib/api'
 import { useDevice, useDeviceProfile, useProjectStore } from '@lib/stores'
 import { useErrorToast } from '@lib/hooks'
@@ -13,8 +11,8 @@ import { Button } from '@components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
 import { FormField } from '@components/setup/FormField'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@components/ui/select'
-import { effectiveValue } from './device-values'
-import { ValuesDiffTable, type DiffRow, type DiffStatus } from './ValuesDiffTable'
+import { countRows, templateRows } from './device-values'
+import { ValuesDiffTable, type DiffRow } from './ValuesDiffTable'
 
 interface ApplyTemplateDialogProps {
     open: boolean
@@ -49,27 +47,11 @@ export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTempl
 
     const template = templates?.find((x) => x.id === selectedId) ?? null
 
-    const rows = useMemo<DiffRow[]>(() => {
-        if (!template || !profile || !device) return []
-        const byKey = new Map(profile.configuration.parameters.map((p) => [p.key, p]))
-        return Object.entries(template.values).map(([key, value]) => {
-            const parameter = byKey.get(key) ?? null
-            if (!parameter) return { key, parameter, value, current: undefined, status: 'missing' }
-            const current = effectiveValue(deviceId, device, key) ?? getParameterDefault(parameter)
-            const status: DiffStatus = validateValue(parameter, value)
-                ? 'invalid'
-                : current !== undefined && valuesEqual(parameter, value, current)
-                  ? 'same'
-                  : 'change'
-            return { key, parameter, value, current, status }
-        })
-    }, [template, profile, device, deviceId])
-
-    const counts = useMemo(() => {
-        const c: Record<DiffStatus, number> = { change: 0, same: 0, missing: 0, invalid: 0 }
-        for (const r of rows) c[r.status]++
-        return c
-    }, [rows])
+    const rows = useMemo<DiffRow[]>(
+        () => (template && profile && device ? templateRows(template, profile, deviceId, device) : []),
+        [template, profile, device, deviceId]
+    )
+    const counts = useMemo(() => countRows(rows), [rows])
 
     if (!device || !profile) return null
 
@@ -80,7 +62,7 @@ export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTempl
             description: t('template.appliedResult', {
                 change: counts.change,
                 same: counts.same,
-                skipped: counts.missing + counts.invalid,
+                skipped: counts.missing + counts.invalid + counts.connection,
             }),
         })
         onOpenChange(false)
@@ -140,7 +122,7 @@ export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTempl
                                     {t('template.summary', {
                                         change: counts.change,
                                         same: counts.same,
-                                        skipped: counts.missing + counts.invalid,
+                                        skipped: counts.missing + counts.invalid + counts.connection,
                                     })}
                                 </p>
                                 <ValuesDiffTable rows={rows} valueLabel={t('template.col.template')} />

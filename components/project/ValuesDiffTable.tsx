@@ -5,7 +5,7 @@ import { formatValue, localize } from '@core/values'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 
-export type DiffStatus = 'change' | 'same' | 'missing' | 'invalid'
+export type DiffStatus = 'change' | 'same' | 'missing' | 'invalid' | 'connection'
 
 export interface DiffRow {
     key: string
@@ -42,12 +42,13 @@ export function ValuesDiffTable({ rows, valueLabel }: { rows: DiffRow[]; valueLa
                                     'border-t border-border/40 align-top',
                                     r.status === 'change' && 'bg-status-warning/10',
                                     r.status === 'same' && 'text-muted-foreground',
-                                    (r.status === 'missing' || r.status === 'invalid') && 'text-destructive'
+                                    (r.status === 'missing' || r.status === 'invalid') && 'text-destructive',
+                                    r.status === 'connection' && 'text-muted-foreground'
                                 )}
                             >
                                 <td className="px-3 py-1.5">
                                     <div className="truncate">{r.parameter ? localize(r.parameter.name, locale) : r.key}</div>
-                                    {(r.status === 'missing' || r.status === 'invalid') && (
+                                    {(r.status === 'missing' || r.status === 'invalid' || r.status === 'connection') && (
                                         <div className="text-xs">{t(`template.status.${r.status}`)}</div>
                                     )}
                                 </td>

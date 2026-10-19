@@ -5,6 +5,7 @@ import { z } from 'zod'
 import {
     AppError,
     SemverSchema,
+    isConnectionParameter,
     makeProfileKey,
     type ParameterValue,
     type Profile,
@@ -85,7 +86,7 @@ export function cleanTemplateValues(profile: Profile, values: Record<string, Par
     const out: Record<string, ParameterValue> = {}
     const invalid: string[] = []
     for (const p of profile.configuration.parameters) {
-        if (p.connectionRole) continue // адрес и скорость связи у каждого устройства свои
+        if (isConnectionParameter(p)) continue // адрес, скорость, сеть у каждого устройства свои
         const value = values[p.key]
         if (value === undefined || isDefaultValue(p, value)) continue
         if (validateValue(p, value)) invalid.push(p.key)

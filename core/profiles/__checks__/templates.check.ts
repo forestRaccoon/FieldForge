@@ -6,6 +6,7 @@ import path from 'node:path'
 
 import { parseProfileDocument } from '@core/models'
 import {
+    cleanTemplateValues,
     deleteTemplate,
     importTemplate,
     listTemplates,
@@ -37,6 +38,16 @@ async function main() {
         values: { motor_rated_current: 22.5, max_frequency: 50, accel_time: 5, output_current: 3, unknown: 1 },
     })
     assert.deepEqual(pump.values, { motor_rated_current: 22.5, accel_time: 5 })
+
+    // Параметр связи (адрес, скорость, сеть) в шаблон не попадает: у каждого устройства свой
+    const withLink = {
+        ...profile,
+        configuration: {
+            ...profile.configuration,
+            parameters: profile.configuration.parameters.map((p) => (p.key === 'accel_time' ? { ...p, connection: true } : p)),
+        },
+    }
+    assert.deepEqual(cleanTemplateValues(withLink, { motor_rated_current: 22.5, accel_time: 5 }), { motor_rated_current: 22.5 })
 
     // Недопустимое значение — ошибка, а не молчаливый пропуск
     await assert.rejects(saveTemplate(CODE, profile, { name: 'Плохой', profileVersion: '1.0.0', values: { max_frequency: 9999 } }), /Недопустимые/)

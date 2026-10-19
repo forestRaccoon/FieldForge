@@ -414,6 +414,9 @@ const ParameterBase = {
     access: z.enum(ACCESS_LEVELS),
     editMode: z.enum(EDIT_MODES).default('run'),
     connectionRole: z.enum(CONNECTION_ROLES).optional(),
+    /** Параметр связи (адрес, скорость, формат, IP, маска, шлюз, сеть): у каждого устройства свой — не входит в шаблоны,
+     *  копирование настроек и пакетную запись. Параметры с connectionRole — параметры связи и без этого флага. */
+    connection: z.boolean().optional(),
 }
 
 const DigitSpecSchema = z
@@ -1220,6 +1223,11 @@ export function isReadable(p: ProfileParameter): boolean {
 
 export function isWritable(p: ProfileParameter): boolean {
     return p.access !== 'r'
+}
+
+/** Адрес, скорость, сеть: перезапись из шаблона или с другого устройства оборвала бы связь. */
+export function isConnectionParameter(p: ProfileParameter): boolean {
+    return p.connectionRole !== undefined || p.connection === true
 }
 
 export function getParameterDefault(p: ProfileParameter): ParameterValue | undefined {
