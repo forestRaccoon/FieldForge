@@ -12,6 +12,7 @@ import { ProjectHeader } from '@components/project/ProjectHeader'
 import { ProjectBanners } from '@components/project/ProjectBanners'
 import { DeviceProperties } from '@components/project/DeviceProperties'
 import { ProjectCanvas } from '@components/canvas/ProjectCanvas'
+import { AutoDriftCheck } from '@components/project/AutoDriftCheck'
 
 export default function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
     const { projectId } = use(params)
@@ -40,6 +41,7 @@ function ProjectWorkspace({ onReopen }: { onReopen: () => void }) {
         <div className="flex h-full flex-col">
             <ProjectHeader />
             <ProjectBanners onReopen={onReopen} />
+            <AutoDriftCheck />
 
             <div className="flex min-h-0 flex-1">
                 <main className="min-w-0 flex-1 overflow-hidden">

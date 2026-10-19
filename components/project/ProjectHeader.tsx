@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, Check, CircleDot, Download, Loader2, PencilLine, Power, Redo2, Save, Timer, TimerOff, Undo2 } from 'lucide-react'
+import { ArrowLeft, Check, CircleDot, Download, GitCompareArrows, Loader2, PencilLine, Power, Redo2, Save, Timer, TimerOff, Undo2 } from 'lucide-react'
 import { PROTOCOL_COLORS, PROTOCOL_INFO } from '@core/models'
 import { runtimeApi } from '@lib/api'
 import { ask, countEdits, useProjectStore } from '@lib/stores'
@@ -22,6 +22,7 @@ export function ProjectHeader() {
     const history = useProjectStore((s) => s.history)
     const autosavedAt = useProjectStore((s) => s.autosavedAt)
     const autosave = useProjectStore((s) => s.project?.meta.autosave ?? true)
+    const driftCheck = useProjectStore((s) => s.project?.meta.driftCheck ?? false)
     const { save, saving, exportProject, rename, travel } = useProjectCommands()
     const showError = useErrorToast()
     const [closing, setClosing] = useState(false)
@@ -54,6 +55,15 @@ export function ProjectHeader() {
         const s = useProjectStore.getState()
         if (s.dirty && s.loadState === 'ready') void save()
     })
+
+    async function toggleDriftCheck() {
+        try {
+            const { project } = await runtimeApi.updateMeta({ driftCheck: !driftCheck })
+            useProjectStore.getState().applyProject(project)
+        } catch (e) {
+            showError(e)
+        }
+    }
 
     async function toggleAutosave() {
         try {
@@ -126,6 +136,20 @@ export function ProjectHeader() {
                     >
                         {autosave ? <Timer className="h-3 w-3" /> : <TimerOff className="h-3 w-3" />}
                         {t(autosave ? 'project.autosave.on' : 'project.autosave.off')}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => void toggleDriftCheck()}
+                        disabled={!ready}
+                        aria-pressed={driftCheck}
+                        title={t(driftCheck ? 'project.driftCheck.onHint' : 'project.driftCheck.offHint')}
+                        className={cn(
+                            'flex items-center gap-1 rounded px-1 transition-colors hover:bg-muted hover:text-foreground',
+                            driftCheck ? 'text-muted-foreground' : 'text-muted-foreground/60'
+                        )}
+                    >
+                        <GitCompareArrows className="h-3 w-3" />
+                        {t(driftCheck ? 'project.driftCheck.on' : 'project.driftCheck.off')}
                     </button>
                     {editsCount > 0 && (
                         <span className="flex items-center gap-1 text-status-warning">

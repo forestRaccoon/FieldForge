@@ -855,7 +855,13 @@ function CanvasInner() {
 
     const closeMenu = useCallback(() => setMenu(null), [])
     const actions = useMemo<CanvasActions>(
-        () => ({ openMenu, editingNote, setEditingNote, saveNote }),
+        () => ({
+            openMenu,
+            editingNote,
+            setEditingNote,
+            saveNote,
+            openDrift: (deviceId: string) => setDeviceDialog({ type: 'drift', deviceId }),
+        }),
         [openMenu, editingNote, saveNote]
     )
 

@@ -676,7 +676,7 @@ class ProjectRuntimeImpl {
             }
         }
 
-        const result = await dev.read(parameters, { priority: 'user', signal })
+        const result = await dev.read(parameters, { priority: req.background ? 'background' : 'user', signal })
         return { values: result.values, errors: { ...notFound, ...result.errors } }
     }
 

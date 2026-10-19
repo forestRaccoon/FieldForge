@@ -91,4 +91,11 @@ export const templateEn: Translations<typeof templateRu> = {
     'drift.keep': 'Keep device values',
     'drift.restore': 'Restore project values ({count})',
     'drift.restored': 'Edits created: {count}. Write them with “Write”.',
+    'drift.autotune': 'Changed by autotuning',
+    'drift.autotuneHint': 'Motor autotuning writes these parameters — a difference from the project is expected. Check them to restore project values.',
+    'drift.badge': 'Configuration differs from the project: {count}. Compare…',
+    'drift.auto.progress': 'Comparing with project: {name} ({n} of {total})',
+    'drift.auto.cancel': 'Cancel',
+    'drift.auto.found_one': 'Configuration differs from the project on {count} device',
+    'drift.auto.found_other': 'Configuration differs from the project on {count} devices',
 }

@@ -126,6 +126,8 @@ const ProjectMetaSchema = z
         modifiedAt: IsoDateSchema,
         /** Автосохранение раз в 2 минуты при несохранённых изменениях. */
         autosave: z.boolean().default(true),
+        /** Фоновая сверка конфигурации с проектом при первом подключении устройства за сессию. */
+        driftCheck: z.boolean().default(false),
         lastScan: z
             .object({
                 at: IsoDateSchema,

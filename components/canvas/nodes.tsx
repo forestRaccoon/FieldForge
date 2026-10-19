@@ -18,7 +18,7 @@ import {
     type ProjectEnvironment,
 } from '@core/models'
 import type { ConnectionInfo } from '@core/runtime/types'
-import { getDeviceEnvironment, useDevice, useDeviceProfile, useProjectStore } from '@lib/stores'
+import { getDeviceEnvironment, useDevice, useDeviceProfile, useDriftCount, useProjectStore } from '@lib/stores'
 import { useNow } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
@@ -53,6 +53,8 @@ export interface CanvasActions {
     editingNote: string | null
     setEditingNote: (id: string | null) => void
     saveNote: (id: string, text: string) => void
+    /** Сверка с проектом (значок расхождений на устройстве). */
+    openDrift: (deviceId: string) => void
 }
 
 export const CanvasContext = createContext<CanvasActions>({
@@ -60,6 +62,7 @@ export const CanvasContext = createContext<CanvasActions>({
     editingNote: null,
     setEditingNote: () => undefined,
     saveNote: () => undefined,
+    openDrift: () => undefined,
 })
 
 const CONNECTION_DOT: Record<ConnectionInfo['state'], string> = {
@@ -167,6 +170,8 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
     const connected = useProjectStore((s) => (env ? s.connections[env.id]?.enabled ?? false : false))
     const live = useProjectStore((s) => s.devices[id])
     const wired = useProjectStore((s) => (s.project ? getDeviceWireKind(s.project, id) : null))
+    const drift = useDriftCount(id)
+    const { openDrift } = useContext(CanvasContext)
     const now = useNow(5000)
 
     if (!device) return null
@@ -205,7 +210,19 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
                 </div>
             </div>
 
-            <div className="h-5" />
+            <div className="flex h-5 items-start justify-end px-2">
+                {drift > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => openDrift(id)}
+                        title={t('drift.badge', { count: drift })}
+                        aria-label={t('drift.badge', { count: drift })}
+                        className="nodrag nokey flex items-center gap-0.5 rounded border border-status-warning/50 bg-status-warning/15 px-1 font-mono text-[10px] leading-4 text-status-warning hover:bg-status-warning/25"
+                    >
+                        ≠ {drift}
+                    </button>
+                )}
+            </div>
             {device.protocols.map((p, i) => (
                 <Handle
                     key={p}

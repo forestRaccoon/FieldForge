@@ -3,14 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { GitCompareArrows, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
-import {
-    getParameterDefault,
-    isConnectionParameter,
-    isReadable,
-    type ParameterValue,
-    type ProfileParameter,
-} from '@core/models'
-import { formatValue, localize, valuesEqual } from '@core/values'
+import { isConnectionParameter, type ParameterValue, type ProfileParameter } from '@core/models'
+import { diffConfiguration, formatValue, localize, type DriftRow } from '@core/values'
 import { runtimeApi } from '@lib/api'
 import { getDeviceProfile, useDevice, useDeviceConnected, useProjectStore } from '@lib/stores'
 import { useErrorToast } from '@lib/hooks'
@@ -25,17 +19,26 @@ interface DriftDialogProps {
     deviceId: string
 }
 
-interface DriftRow {
-    parameter: ProfileParameter
-    /** Значение из сохранённого проекта; fromDefault — в проекте не было, взято значение по умолчанию профиля. */
-    project: ParameterValue
-    fromDefault: boolean
-    device: ParameterValue
-}
-
 const NO_ROWS: DriftRow[] = []
 
 type Phase = { kind: 'reading' } | { kind: 'done'; rows: DriftRow[]; same: number; unread: number } | { kind: 'failed' }
+
+/** Прочитанное с устройства → сверка с проектом. Общая для диалога и фоновой сверки при подключении. */
+export async function checkDrift(deviceId: string, background: boolean, signal?: AbortSignal) {
+    const result = await runtimeApi.read(deviceId, { section: 'configuration', background }, signal)
+    const store = useProjectStore.getState()
+    store.mergeValues(deviceId, result.values, result.errors)
+    // Профиль — после чтения: варианты (масштаб, заводское значение) зависят от прочитанного
+    const s = useProjectStore.getState()
+    const profile = getDeviceProfile(s, deviceId)
+    if (!profile) return null
+    const saved = s.project?.devices.find((d) => d.id === deviceId)?.values ?? {}
+    const read = Object.fromEntries(Object.entries(result.values).map(([k, v]) => [k, v.value]))
+    const drift = diffConfiguration(profile, saved, read)
+    // Значок на схеме — без изменённого автонастройкой: эти отличия ожидаемы
+    s.setDrift(deviceId, drift.rows.filter((r) => !r.parameter.autotune).map((r) => r.parameter.key))
+    return drift
+}
 
 /**
  * Сверка привода с проектом: конфигурация читается с устройства и сравнивается с сохранённым проектом
@@ -43,7 +46,7 @@ type Phase = { kind: 'reading' } | { kind: 'done'; rows: DriftRow[]; same: numbe
  * станет проектным; отмеченные строки можно вернуть — появятся правки, запись — кнопкой «Записать».
  */
 export function DriftDialog({ open, onOpenChange, deviceId }: DriftDialogProps) {
-    const { t, locale } = useTranslation()
+    const { t } = useTranslation()
     const showError = useErrorToast()
     const device = useDevice(deviceId)
     const connected = useDeviceConnected(deviceId)
@@ -61,35 +64,18 @@ export function DriftDialog({ open, onOpenChange, deviceId }: DriftDialogProps) 
         started.current = true
         const controller = new AbortController()
         setPhase({ kind: 'reading' })
-        runtimeApi
-            .read(deviceId, { section: 'configuration' }, controller.signal)
-            .then((result) => {
-                const store = useProjectStore.getState()
-                store.mergeValues(deviceId, result.values, result.errors)
-                // Профиль — после чтения: варианты (масштаб, заводское значение) зависят от прочитанного
-                const s = useProjectStore.getState()
-                const profile = getDeviceProfile(s, deviceId)
-                const saved = s.project?.devices.find((d) => d.id === deviceId)?.values ?? {}
-                if (!profile) return setPhase({ kind: 'failed' })
-
-                const rows: DriftRow[] = []
-                let same = 0
-                let unread = 0
-                for (const p of profile.configuration.parameters) {
-                    if (!isReadable(p)) continue
-                    const live = result.values[p.key]?.value
-                    if (live === undefined) {
-                        unread++
-                        continue
-                    }
-                    const stored = saved[p.key]
-                    const project = stored ?? getParameterDefault(p)
-                    if (project === undefined) continue // в проекте нет и заводское зависит от модели — сравнивать не с чем
-                    if (valuesEqual(p, project, live)) same++
-                    else rows.push({ parameter: p, project, fromDefault: stored === undefined, device: live })
-                }
-                setRestore(new Set(rows.filter((r) => !isConnectionParameter(r.parameter)).map((r) => r.parameter.key)))
-                setPhase({ kind: 'done', rows, same, unread })
+        checkDrift(deviceId, false, controller.signal)
+            .then((drift) => {
+                if (!drift) return setPhase({ kind: 'failed' })
+                // По умолчанию отмечено всё, кроме параметров связи и изменённого автонастройкой
+                setRestore(
+                    new Set(
+                        drift.rows
+                            .filter((r) => !isConnectionParameter(r.parameter) && !r.parameter.autotune)
+                            .map((r) => r.parameter.key)
+                    )
+                )
+                setPhase({ kind: 'done', ...drift })
             })
             .catch((e) => {
                 if (controller.signal.aborted) return
@@ -100,7 +86,8 @@ export function DriftDialog({ open, onOpenChange, deviceId }: DriftDialogProps) 
     }, [open, connected, deviceId, showError])
 
     const rows = phase.kind === 'done' ? phase.rows : NO_ROWS
-    const selectable = useMemo(() => rows.filter((r) => !isConnectionParameter(r.parameter)), [rows])
+    const main = useMemo(() => rows.filter((r) => !r.parameter.autotune), [rows])
+    const tuned = useMemo(() => rows.filter((r) => r.parameter.autotune), [rows])
 
     if (!device) return null
 
@@ -111,6 +98,12 @@ export function DriftDialog({ open, onOpenChange, deviceId }: DriftDialogProps) 
             else next.add(key)
             return next
         })
+    }
+
+    function keep() {
+        // Пользователь оставил значения устройства: расхождение разобрано, значок снимается
+        if (phase.kind === 'done') useProjectStore.getState().setDrift(deviceId, null)
+        onOpenChange(false)
     }
 
     function apply() {
@@ -124,8 +117,6 @@ export function DriftDialog({ open, onOpenChange, deviceId }: DriftDialogProps) 
         toast.success(t('drift.restored', { count: n }))
         onOpenChange(false)
     }
-
-    const show = (p: ProfileParameter, v: ParameterValue) => formatValue(p, v, locale).text
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -145,71 +136,26 @@ export function DriftDialog({ open, onOpenChange, deviceId }: DriftDialogProps) 
                 ) : phase.kind === 'failed' ? (
                     <p className="py-4 text-sm text-destructive">{t('drift.failed')}</p>
                 ) : (
-                    <div className="flex min-h-0 flex-col gap-3">
+                    <div className="flex min-h-0 flex-col gap-3 overflow-auto">
                         <p className="text-xs text-muted-foreground">
                             {t('drift.summary', { differ: rows.length, same: phase.same, unread: phase.unread })}
                         </p>
-                        {rows.length === 0 ? (
-                            <p className="py-2 text-sm text-status-online">{t('drift.clean')}</p>
-                        ) : (
-                            <div className="min-h-0 overflow-auto rounded-md border">
-                                <table className="w-full text-sm">
-                                    <thead className="sticky top-0 bg-muted/90 text-left text-[11px] uppercase tracking-wide text-muted-foreground backdrop-blur">
-                                        <tr>
-                                            <th className="w-8 px-3 py-1.5">
-                                                <input
-                                                    type="checkbox"
-                                                    aria-label={t('drift.restoreAll')}
-                                                    checked={selectable.length > 0 && restore.size === selectable.length}
-                                                    onChange={(e) =>
-                                                        setRestore(new Set(e.target.checked ? selectable.map((r) => r.parameter.key) : []))
-                                                    }
-                                                />
-                                            </th>
-                                            <th className="px-3 py-1.5 font-medium">{t('template.col.parameter')}</th>
-                                            <th className="px-3 py-1.5 font-medium">{t('drift.col.project')}</th>
-                                            <th className="px-3 py-1.5 font-medium">{t('drift.col.device')}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {rows.map((r) => {
-                                            const conn = isConnectionParameter(r.parameter)
-                                            const on = restore.has(r.parameter.key)
-                                            return (
-                                                <tr key={r.parameter.key} className={cn('border-t border-border/40 align-top', on && 'bg-status-warning/10')}>
-                                                    <td className="px-3 py-1.5">
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={on}
-                                                            disabled={conn}
-                                                            title={conn ? t('drift.connection') : undefined}
-                                                            aria-label={localize(r.parameter.name, locale)}
-                                                            onChange={() => toggle(r.parameter.key)}
-                                                        />
-                                                    </td>
-                                                    <td className="px-3 py-1.5">
-                                                        <div className="truncate">{localize(r.parameter.name, locale)}</div>
-                                                        {conn && <div className="text-xs text-muted-foreground">{t('drift.connection')}</div>}
-                                                    </td>
-                                                    <td className="px-3 py-1.5 font-mono text-xs">
-                                                        {show(r.parameter, r.project)}
-                                                        {r.fromDefault && (
-                                                            <span className="ml-1 font-sans text-muted-foreground">({t('drift.default')})</span>
-                                                        )}
-                                                    </td>
-                                                    <td className="px-3 py-1.5 font-mono text-xs font-medium">{show(r.parameter, r.device)}</td>
-                                                </tr>
-                                            )
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
+                        {rows.length === 0 && <p className="py-2 text-sm text-status-online">{t('drift.clean')}</p>}
+                        {main.length > 0 && <DriftTable rows={main} restore={restore} setRestore={setRestore} toggle={toggle} />}
+                        {tuned.length > 0 && (
+                            <>
+                                <div>
+                                    <div className="text-sm font-medium">{t('drift.autotune')}</div>
+                                    <div className="text-xs text-muted-foreground">{t('drift.autotuneHint')}</div>
+                                </div>
+                                <DriftTable rows={tuned} restore={restore} setRestore={setRestore} toggle={toggle} />
+                            </>
                         )}
                     </div>
                 )}
 
                 <DialogFooter className="gap-2 sm:gap-0">
-                    <Button variant="outline" onClick={() => onOpenChange(false)}>
+                    <Button variant="outline" onClick={keep}>
                         {t('drift.keep')}
                     </Button>
                     <Button onClick={apply} disabled={phase.kind !== 'done' || restore.size === 0}>
@@ -219,5 +165,83 @@ export function DriftDialog({ open, onOpenChange, deviceId }: DriftDialogProps) 
                 </DialogFooter>
             </DialogContent>
         </Dialog>
+    )
+}
+
+function DriftTable({
+    rows,
+    restore,
+    setRestore,
+    toggle,
+}: {
+    rows: DriftRow[]
+    restore: Set<string>
+    setRestore: (update: (prev: Set<string>) => Set<string>) => void
+    toggle: (key: string) => void
+}) {
+    const { t, locale } = useTranslation()
+    const selectable = rows.filter((r) => !isConnectionParameter(r.parameter))
+    const all = selectable.length > 0 && selectable.every((r) => restore.has(r.parameter.key))
+    const show = (p: ProfileParameter, v: ParameterValue) => formatValue(p, v, locale).text
+
+    return (
+        <div className="rounded-md border">
+            <table className="w-full text-sm">
+                <thead className="bg-muted/90 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                    <tr>
+                        <th className="w-8 px-3 py-1.5">
+                            <input
+                                type="checkbox"
+                                aria-label={t('drift.restoreAll')}
+                                checked={all}
+                                disabled={selectable.length === 0}
+                                onChange={() =>
+                                    setRestore((prev) => {
+                                        const next = new Set(prev)
+                                        for (const r of selectable) {
+                                            if (all) next.delete(r.parameter.key)
+                                            else next.add(r.parameter.key)
+                                        }
+                                        return next
+                                    })
+                                }
+                            />
+                        </th>
+                        <th className="px-3 py-1.5 font-medium">{t('template.col.parameter')}</th>
+                        <th className="px-3 py-1.5 font-medium">{t('drift.col.project')}</th>
+                        <th className="px-3 py-1.5 font-medium">{t('drift.col.device')}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows.map((r) => {
+                        const conn = isConnectionParameter(r.parameter)
+                        const on = restore.has(r.parameter.key)
+                        return (
+                            <tr key={r.parameter.key} className={cn('border-t border-border/40 align-top', on && 'bg-status-warning/10')}>
+                                <td className="px-3 py-1.5">
+                                    <input
+                                        type="checkbox"
+                                        checked={on}
+                                        disabled={conn}
+                                        title={conn ? t('drift.connection') : undefined}
+                                        aria-label={localize(r.parameter.name, locale)}
+                                        onChange={() => toggle(r.parameter.key)}
+                                    />
+                                </td>
+                                <td className="px-3 py-1.5">
+                                    <div className="truncate">{localize(r.parameter.name, locale)}</div>
+                                    {conn && <div className="text-xs text-muted-foreground">{t('drift.connection')}</div>}
+                                </td>
+                                <td className="px-3 py-1.5 font-mono text-xs">
+                                    {show(r.parameter, r.project)}
+                                    {r.fromDefault && <span className="ml-1 font-sans text-muted-foreground">({t('drift.default')})</span>}
+                                </td>
+                                <td className="px-3 py-1.5 font-mono text-xs font-medium">{show(r.parameter, r.device)}</td>
+                            </tr>
+                        )
+                    })}
+                </tbody>
+            </table>
+        </div>
     )
 }

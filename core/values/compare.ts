@@ -8,6 +8,49 @@ import {
 } from '@core/models'
 import { getValuePrecision } from './precision'
 
+export interface DriftRow {
+    parameter: ProfileParameter
+    /** Значение проекта: сохранённое, а для несохранённого — значение по умолчанию (fromDefault). */
+    project: ParameterValue
+    fromDefault: boolean
+    device: ParameterValue
+}
+
+export interface DriftResult {
+    rows: DriftRow[]
+    same: number
+    /** Не прочитано с устройства (ошибка чтения). */
+    unread: number
+}
+
+/**
+ * Сверка конфигурации: прочитанное с устройства против проекта. Без сохранённого значения и без значения
+ * по умолчанию (зависит от модели и не определено) сравнивать не с чем — параметр не учитывается.
+ */
+export function diffConfiguration(
+    profile: Profile,
+    stored: Record<string, ParameterValue>,
+    read: Record<string, ParameterValue | undefined>
+): DriftResult {
+    const rows: DriftRow[] = []
+    let same = 0
+    let unread = 0
+    for (const p of profile.configuration.parameters) {
+        if (!isReadable(p)) continue
+        const device = read[p.key]
+        if (device === undefined) {
+            unread++
+            continue
+        }
+        const saved = stored[p.key]
+        const project = saved ?? getParameterDefault(p)
+        if (project === undefined) continue
+        if (valuesEqual(p, project, device)) same++
+        else rows.push({ parameter: p, project, fromDefault: saved === undefined, device })
+    }
+    return { rows, same, unread }
+}
+
 export function valuesEqual(
     p: ProfileParameter,
     a: ParameterValue | undefined,

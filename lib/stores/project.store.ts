@@ -4,6 +4,7 @@ import {
     getAllParameters,
     getDeviceLines,
     getDeviceWireKind,
+    getParameterDefault,
     getVariantSourceKeys,
     resolveProfile,
     type Protocol,
@@ -80,6 +81,8 @@ interface ProjectData {
     edits: DeviceMap<ParameterValue>
     /** Записанные параметры access "w" — прочитать их нельзя, показываем «отправлено». */
     sent: DeviceMap<SentValue>
+    /** Сверка с проектом в этой сессии: ключи расходившихся параметров (без изменённых автонастройкой). */
+    drift: Record<string, string[]>
 }
 
 interface ProjectActions {
@@ -102,6 +105,8 @@ interface ProjectActions {
     /** keys не задан — все правки устройства. */
     clearEdits: (deviceId: string, keys?: string[]) => void
     markSent: (deviceId: string, values: Record<string, ParameterValue>) => void
+    /** null — сверка разобрана (пользователь оставил значения устройства). */
+    setDrift: (deviceId: string, keys: string[] | null) => void
 }
 
 export type ProjectState = ProjectData & ProjectActions
@@ -133,6 +138,7 @@ const INITIAL: ProjectData = {
     activeSection: 'configuration',
     edits: {},
     sent: {},
+    drift: {},
 }
 
 /** Пустой объект для селекторов: стабильная ссылка, без лишних перерисовок. */
@@ -310,6 +316,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
     mergeValues: (deviceId, values, errors) => set((s) => valuesPatch(s, deviceId, values, errors, false)),
 
+    setDrift: (deviceId, keys) =>
+        set((s) => {
+            const drift = { ...s.drift }
+            if (keys && keys.length > 0) drift[deviceId] = keys
+            else delete drift[deviceId]
+            return { drift }
+        }),
+
     commitEdit: (deviceId, parameter, value) => {
         const s = get()
         const device = findDevice(s.project, deviceId)
@@ -454,6 +468,29 @@ export function getDeviceLabel(s: ProjectData, deviceId: string): string {
 
 export function useDeviceConnected(deviceId: string | null): boolean {
     return useProjectStore((s) => isDeviceConnected(s, deviceId))
+}
+
+/**
+ * Сколько параметров по последней сверке ещё расходится с проектом. Сходится, когда значение устройства
+ * снова равно проектному: вернули проектное и записали или сохранили проект с прочитанными значениями.
+ */
+export function getDriftCount(s: ProjectData, deviceId: string): number {
+    const keys = s.drift[deviceId]
+    const device = keys ? findDevice(s.project, deviceId) : null
+    if (!keys || !device) return 0
+    let n = 0
+    for (const key of keys) {
+        const p = getDeviceParameter(s, deviceId, key)
+        const live = s.values[deviceId]?.[key]?.value
+        if (!p || live === undefined) continue
+        const project = device.values[key] ?? getParameterDefault(p)
+        if (project !== undefined && !valuesEqual(p, project, live)) n++
+    }
+    return n
+}
+
+export function useDriftCount(deviceId: string): number {
+    return useProjectStore((s) => getDriftCount(s, deviceId))
 }
 
 /** Число незаписанных правок во всём проекте. */

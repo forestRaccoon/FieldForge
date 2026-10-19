@@ -289,6 +289,7 @@ export const MetaPatchSchema = z
         name: z.string().trim().min(1).max(200).optional(),
         description: z.string().max(10_000).optional(),
         autosave: z.boolean().optional(),
+        driftCheck: z.boolean().optional(),
     })
     .strict()
 export type MetaPatch = z.infer<typeof MetaPatchSchema>
@@ -299,6 +300,8 @@ export const ReadRequestSchema = z
     .object({
         section: z.enum(SECTION_NAMES).optional(),
         keys: z.array(z.string().min(1)).max(2000).optional(),
+        /** Фоновое чтение (сверка при подключении): уступает действиям пользователя, опросу и сканированию. */
+        background: z.boolean().optional(),
     })
     .strict()
     .refine((r) => (r.section === undefined) !== (r.keys === undefined), {

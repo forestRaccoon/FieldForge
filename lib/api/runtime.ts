@@ -19,7 +19,8 @@ import { api, postStream } from './client'
 
 const R = '/api/runtime'
 
-export type ReadTarget = { section: SectionName } | { keys: string[] }
+/** background — фоновое чтение (сверка при подключении): уступает действиям пользователя и опросу. */
+export type ReadTarget = ({ section: SectionName } | { keys: string[] }) & { background?: boolean }
 
 /** Команды к открытому проекту. Изменения затем приходят и через поток событий. */
 export const runtimeApi = {

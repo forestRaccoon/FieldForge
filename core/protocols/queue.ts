@@ -6,6 +6,7 @@ export const PRIORITY = {
     status: 1, // фоновый опрос статуса
     watch: 2, // авто-обновление вкладки
     scan: 3, // сканирование
+    background: 4, // фоновая сверка конфигурации с проектом
 } as const
 export type Priority = keyof typeof PRIORITY
 

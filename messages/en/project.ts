@@ -21,6 +21,11 @@ export const projectEn: Translations<typeof projectRu> = {
     'project.autosave.off': 'Autosave off',
     'project.autosave.onHint': 'The project saves itself every 2 minutes when changed. Click to turn off',
     'project.autosave.offHint': 'Autosave is off — the project is saved only with the button. Click to turn on',
+    'project.driftCheck.on': 'Check on connect',
+    'project.driftCheck.off': 'Check off',
+    'project.driftCheck.onHint':
+        'On the first connection in a session each device configuration is read in the background and compared with the project; differences are marked on the diagram. Click to turn off',
+    'project.driftCheck.offHint': 'Background comparison with the project is off — compare from the device menu only. Click to turn on',
     'project.close': 'Close project',
     'project.close.hint': 'Close the project and disconnect all lines',
     'project.close.unsavedTitle': 'Unsaved changes',
