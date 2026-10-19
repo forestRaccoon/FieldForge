@@ -1,7 +1,7 @@
 import { getEnumLabel, type Locale, type ProfileParameter, type ParameterValue } from '@core/models'
 import { localize, localizeOptional } from './localize'
 import { getDisplayDecimals, canonicalizeNumber } from './precision'
-import { formatDigits } from './digits'
+import { asSingleDigitEnum, formatDigits } from './digits'
 
 export interface FormattedValue {
     text: string
@@ -24,11 +24,14 @@ export function formatValue(p: ProfileParameter, value: ParameterValue, locale: 
             return { text, known: true }
         }
 
-        case 'digits':
+        case 'digits': {
+            const single = asSingleDigitEnum(p)
+            if (single) return formatValue(single, value, locale)
             return {
                 text: typeof value === 'number' ? formatDigits(p, value) : String(value),
                 known: true,
             }
+        }
 
         case 'text':
         case 'bytes':

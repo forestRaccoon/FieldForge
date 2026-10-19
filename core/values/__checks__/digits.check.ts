@@ -1,7 +1,7 @@
 // Самопроверка разрядов digits (десятичных и полубайтовых): npx tsx core/values/__checks__/digits.check.ts
 import assert from 'node:assert/strict'
 import { parseProfileDocument, type DigitsParameter } from '@core/models'
-import { formatValue, getDigit, parseInput, setDigit, validateValue } from '@core/values'
+import { asSingleDigitEnum, formatValue, getDigit, parseInput, setDigit, validateValue } from '@core/values'
 
 const L = (s: string) => ({ ru: s, en: s })
 const digit = (position: number, max: number) => ({
@@ -56,5 +56,11 @@ assert.equal(dec.radix, 10)
 assert.equal(formatValue(dec, 12, 'ru').text, '12')
 assert.deepEqual(validateValue(dec, 13), { code: 'invalid-digit', params: { position: 0, digit: 3 } })
 assert.equal(parseInput(dec, '0x11').ok, false)
+
+// Описан только разряд единиц — это обычный список: подпись вместо цифры, редактирование списком
+const single: DigitsParameter = { ...dec, digits: [{ position: 0, name: L('u'), values: { '0': L('zero'), '1': L('one') } }] }
+assert.equal(asSingleDigitEnum(single)?.valueType, 'enum')
+assert.equal(formatValue(single, 1, 'ru').text, 'one')
+assert.equal(asSingleDigitEnum(dec), null, 'два разряда — окно разрядов')
 
 console.log('digits: ok')

@@ -12,7 +12,7 @@ import {
     type SectionName,
     getVariantResolution,
 } from '@core/models'
-import { formatForInput, formatValue, getNumericRange, getUnit, localize, parseInput, valuesEqual } from '@core/values'
+import { asSingleDigitEnum, formatForInput, formatValue, getNumericRange, getUnit, localize, parseInput, valuesEqual } from '@core/values'
 import { useProjectStore } from '@lib/stores'
 import { describeError, describeValueIssue } from '@lib/i18n/errors'
 import { cn } from '@lib/utils'
@@ -55,6 +55,9 @@ export function ParameterCell({ parameter: p, section, edit, live, sent, error, 
     let content: React.ReactNode
     if (p.valueType === 'enum') {
         content = <EnumEditor parameter={p} value={view.value} editable={editable} onCommit={commit} />
+    } else if (p.valueType === 'digits' && asSingleDigitEnum(p)) {
+        // Описан один разряд — обычный список, без окна разрядов
+        content = <EnumEditor parameter={asSingleDigitEnum(p)!} value={view.value} editable={editable} onCommit={commit} />
     } else if (p.valueType === 'digits') {
         content = (
             <>
