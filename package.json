@@ -9,7 +9,7 @@
     "start": "node scripts/serve.mjs start",
     "build": "next build",
     "lint": "next lint",
-    "dist:win": "next build && electron-builder --win portable --x64"
+    "dist:win": "next build && electron-builder --win zip --x64"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.23",
@@ -76,16 +76,18 @@
     "win": {
       "target": [
         {
-          "target": "portable",
+          "target": "zip",
           "arch": [
             "x64"
           ]
         }
       ],
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "artifactName": "FieldForge-${version}-win-x64.${ext}"
     },
-    "portable": {
-      "artifactName": "FieldForge-${version}-portable.exe"
-    }
+    "electronLanguages": [
+      "ru",
+      "en-US"
+    ]
   }
 }
