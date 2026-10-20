@@ -32,3 +32,5 @@ Thumbs.db
 # Логи
 *.log
 npm-debug.log*
+# Сборки Electron (portable .exe)
+/dist
