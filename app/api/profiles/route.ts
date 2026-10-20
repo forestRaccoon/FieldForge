@@ -22,7 +22,8 @@ const ImportSchema = z
 
 export async function POST(request: Request) {
     return withErrorHandling(async () => {
-        const body = ImportSchema.parse(await readJson(request, 5 * 1024 * 1024))
+        // Профиль из каталога другого ПК сохранён с отступами: ATV600 (~1900 параметров) так весит 6–7 МБ
+        const body = ImportSchema.parse(await readJson(request, 50 * 1024 * 1024))
         const result = await importProfile(body.profile, { allowOverwrite: body.overwrite })
         return created(result)
     })

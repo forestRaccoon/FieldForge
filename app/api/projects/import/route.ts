@@ -14,7 +14,8 @@ const BodySchema = z
     })
     .strict()
 
-const MAX_PACKAGE_BYTES = 20 * 1024 * 1024
+// В пакете проекта — профили с отступами: один ATV600 занимает 6–7 МБ
+const MAX_PACKAGE_BYTES = 100 * 1024 * 1024
 
 export async function POST(request: Request) {
     return withErrorHandling(async () => {
