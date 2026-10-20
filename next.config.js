@@ -2,6 +2,11 @@
 const nextConfig = {
     reactStrictMode: true,
 
+    // Production-сборка — в своей папке: `next dev` пишет в .next и, работая рядом, портит манифесты сборки
+    // (страница начинает ссылаться на dev-скрипты main-app.js без хешей — интерфейс не загружается).
+    // NODE_ENV задают `next build` и scripts/server.mjs до чтения конфига.
+    distDir: process.env.NODE_ENV === 'production' ? '.next-prod' : '.next',
+
     // Отключаем проверку ESLint при сборке — делаем её отдельной командой `npm run lint`.
     // Сборка не должна падать из-за стилистических замечаний.
     eslint: {
