@@ -171,6 +171,7 @@ export const catalogRu = {
     'settings.import': 'Импорт архива',
     'settings.about': 'О программе',
     'settings.version': 'Версия {version}',
+    'settings.rights': 'Все права защищены. Копирование, распространение, изменение и декомпиляция без письменного разрешения автора запрещены.',
     'settings.description':
         'Конфигуратор промышленных устройств: схема подключения, опрос и настройка параметров. Поддерживаются Modbus RTU, Modbus TCP и BACnet/IP; CANopen, BACnet MS/TP и EtherNet/IP — в разработке.',
 

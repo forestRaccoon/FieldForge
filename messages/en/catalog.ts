@@ -168,6 +168,7 @@ export const catalogEn: Translations<typeof catalogRu> = {
     'settings.import': 'Import archive',
     'settings.about': 'About',
     'settings.version': 'Version {version}',
+    'settings.rights': "All rights reserved. Copying, distribution, modification and decompilation without the author's written permission are prohibited.",
     'settings.description':
         'Industrial device configurator: wiring diagram, polling and parameter setup. Modbus RTU, Modbus TCP and BACnet/IP are supported; CANopen, BACnet MS/TP and EtherNet/IP are in development.',
 

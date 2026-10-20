@@ -135,6 +135,19 @@ export default function SettingsPage() {
                         </span>
                     </div>
                     <p className="mt-3 max-w-xl text-sm text-muted-foreground">{t('settings.description')}</p>
+                    <div className="mt-4 space-y-1 border-t pt-3 text-xs text-muted-foreground">
+                        <div>
+                            © 2026 {pkg.author.name} ·{' '}
+                            <a href={`mailto:${pkg.author.email}`} target="_blank" rel="noreferrer" className="hover:text-foreground hover:underline">
+                                {pkg.author.email}
+                            </a>{' '}
+                            ·{' '}
+                            <a href={pkg.author.url} target="_blank" rel="noreferrer" className="hover:text-foreground hover:underline">
+                                {pkg.author.url.replace('https://', '')}
+                            </a>
+                        </div>
+                        <div>{t('settings.rights')}</div>
+                    </div>
                 </div>
             </Section>
 

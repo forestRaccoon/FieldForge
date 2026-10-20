@@ -1,0 +1,36 @@
+FieldForge
+Copyright (c) 2026 Фомичев Дмитрий (Dmitriy Fomichev)
+forest_raccoon@inbox.ru · https://github.com/forestRaccoon
+
+Все права защищены.
+
+Программа FieldForge, включая исходный код, собранный (скомпилированный) код, интерфейс,
+документацию, профили устройств и иные материалы в её составе, является объектом авторского
+права. Исключительное право на неё принадлежит автору — Фомичеву Дмитрию.
+
+Без письменного разрешения автора запрещается:
+  1. копировать, распространять, публиковать, сдавать в аренду или иным образом передавать
+     программу или её части третьим лицам;
+  2. изменять программу, создавать на её основе производные продукты;
+  3. декомпилировать, дизассемблировать, деобфусцировать программу или иным образом
+     восстанавливать её исходный код, а также изучать её устройство с целью создания
+     аналогичного продукта;
+  4. удалять или изменять сведения об авторе и настоящие условия.
+
+Использование программы допускается только лицами, получившими её непосредственно
+от автора или с его разрешения, и только в пределах этого разрешения.
+
+Программа предоставляется «как есть», без каких-либо гарантий. Автор не несёт
+ответственности за ущерб, возникший в результате использования программы, в том числе
+за последствия записи параметров в подключённое оборудование.
+
+По вопросам лицензирования: forest_raccoon@inbox.ru
+
+---
+
+All rights reserved. FieldForge, including its source code, compiled code, user interface,
+documentation and device profiles, is protected by copyright and owned by Dmitriy Fomichev.
+Copying, distribution, modification, decompilation, disassembly, reverse engineering or
+creating derivative works without the author's prior written permission is prohibited.
+The software is provided "as is", without warranty of any kind.
+Licensing: forest_raccoon@inbox.ru

@@ -3,6 +3,12 @@
   "version": "0.0.1",
   "private": true,
   "description": "Конфигуратор Modbus-устройств",
+  "author": {
+    "name": "Фомичев Дмитрий",
+    "email": "forest_raccoon@inbox.ru",
+    "url": "https://github.com/forestRaccoon"
+  },
+  "license": "SEE LICENSE IN LICENSE",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "node scripts/serve.mjs dev",
@@ -46,6 +52,7 @@
     "autoprefixer": "^10.4.20",
     "electron": "^44.9.0",
     "electron-builder": "^26.15.3",
+    "esbuild": "^0.28.2",
     "eslint": "^9.14.0",
     "eslint-config-next": "^15.1.0",
     "postcss": "^8.4.47",
@@ -71,7 +78,11 @@
       "next.config.js",
       "package.json",
       "!node_modules/@next/swc-*/**",
-      "!node_modules/@serialport/bindings-cpp/prebuilds/{android,darwin,linux}-*/**"
+      "!node_modules/@serialport/bindings-cpp/prebuilds/{android,darwin,linux}-*/**",
+      "!**/*.map",
+      "!.next-prod/types/**/*",
+      "!electron/make-icon.mjs",
+      "!electron/after-pack.cjs"
     ],
     "win": {
       "target": [
@@ -88,6 +99,14 @@
     "electronLanguages": [
       "ru",
       "en-US"
+    ],
+    "copyright": "© 2026 Фомичев Дмитрий",
+    "afterPack": "electron/after-pack.cjs",
+    "extraFiles": [
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
+      }
     ]
   }
 }

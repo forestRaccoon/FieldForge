@@ -23,3 +23,8 @@
 git clone <repo-url>
 cd field-forge
 npm install
+
+## Лицензия
+
+© 2026 Фомичев Дмитрий — [forest_raccoon@inbox.ru](mailto:forest_raccoon@inbox.ru), [github.com/forestRaccoon](https://github.com/forestRaccoon).
+Все права защищены. Копирование, распространение, изменение и декомпиляция без письменного разрешения автора запрещены — см. [LICENSE](LICENSE).
