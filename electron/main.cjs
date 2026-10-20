@@ -85,7 +85,14 @@ app.whenReady().then(async () => {
     try {
         const port = await freePort()
         startServer(port)
-        win = new BrowserWindow({ width: 1440, height: 900, title: 'FieldForge', autoHideMenuBar: true, backgroundColor: '#0b0f17' })
+        win = new BrowserWindow({
+            width: 1440,
+            height: 900,
+            title: 'FieldForge',
+            icon: path.join(__dirname, 'icon.ico'),
+            autoHideMenuBar: true,
+            backgroundColor: '#0b0f17',
+        })
         // Ссылки наружу (руководства, сайты производителей) — в браузере, не в окне приложения
         win.webContents.setWindowOpenHandler(({ url }) => {
             if (!url.startsWith(`http://127.0.0.1:${port}`)) void shell.openExternal(url)

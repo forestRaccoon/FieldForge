@@ -82,8 +82,8 @@
           ]
         }
       ],
-      "signAndEditExecutable": false,
-      "artifactName": "FieldForge-${version}-win-x64.${ext}"
+      "artifactName": "FieldForge-${version}-win-x64.${ext}",
+      "icon": "electron/icon.ico"
     },
     "electronLanguages": [
       "ru",
