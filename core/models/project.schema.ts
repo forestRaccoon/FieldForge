@@ -231,7 +231,12 @@ type TopologyInput = Pick<Project, 'environments' | 'devices' | 'canvas'>
 export interface TopologyIssue {
     path: (string | number)[]
     message: string
+    /** Причина для подписи в интерфейсе (canvas.wire.<code>): провод, отклонённый при протягивании. */
+    code: TopologyCode
+    params?: Record<string, string>
 }
+
+export type TopologyCode = 'self' | 'ports' | 'portKind' | 'unsupported' | 'busy' | 'missing' | 'duplicate' | 'twoPorts'
 
 export function checkTopology(project: TopologyInput): TopologyIssue[] {
     const issues: TopologyIssue[] = []
@@ -241,29 +246,36 @@ export function checkTopology(project: TopologyInput): TopologyIssue[] {
     const deviceKind = new Map<string, Protocol>()
 
     project.canvas.wires.forEach((w, i) => {
-        const add = (message: string) => issues.push({ path: ['canvas', 'wires', i], message })
+        const add = (code: TopologyCode, message: string, params?: Record<string, string>) =>
+            issues.push({ path: ['canvas', 'wires', i], message, code, params })
         const label = PROTOCOL_INFO[w.kind].label
-        if (w.a === w.b) return add('Провод не может соединять узел с самим собой')
+        if (w.a === w.b) return add('self', 'Провод не может соединять узел с самим собой')
         const ends = [w.a, w.b]
-        if (ends.every((id) => envById.has(id))) return add('Порты ПК нельзя соединять между собой')
+        if (ends.every((id) => envById.has(id))) return add('ports', 'Порты ПК нельзя соединять между собой')
         for (const id of ends) {
             const env = envById.get(id)
             const device = deviceById.get(id)
             if (env) {
-                if (env.kind !== w.kind) return add(`Провод ${label} нельзя подключить к порту ${PROTOCOL_INFO[env.kind].label}`)
+                if (env.kind !== w.kind) {
+                    const port = PROTOCOL_INFO[env.kind].label
+                    return add('portKind', `Провод ${label} нельзя подключить к порту ${port}`, { protocol: label, port })
+                }
             } else if (device) {
-                if (!device.protocols.includes(w.kind)) return add(`Устройство "${device.name}" не поддерживает ${label}`)
+                if (!device.protocols.includes(w.kind)) {
+                    return add('unsupported', `Устройство "${device.name}" не поддерживает ${label}`, { device: device.name, protocol: label })
+                }
                 const other = deviceKind.get(id)
                 if (other && other !== w.kind) {
-                    return add(`Устройство "${device.name}" уже подключено по ${PROTOCOL_INFO[other].label}`)
+                    const protocol = PROTOCOL_INFO[other].label
+                    return add('busy', `Устройство "${device.name}" уже подключено по ${protocol}`, { device: device.name, protocol })
                 }
                 deviceKind.set(id, w.kind)
             } else {
-                return add(`Узел ${id} не найден`)
+                return add('missing', `Узел ${id} не найден`)
             }
         }
         const key = [w.a, w.b].sort().join('|')
-        if (seen.has(key)) return add('Эти узлы уже соединены')
+        if (seen.has(key)) return add('duplicate', 'Эти узлы уже соединены')
         seen.add(key)
     })
 
@@ -272,7 +284,7 @@ export function checkTopology(project: TopologyInput): TopologyIssue[] {
     for (const env of project.environments) {
         for (const id of walk(adjacency, env.id)) {
             if (id !== env.id && envById.has(id)) {
-                issues.push({ path: ['canvas', 'wires'], message: 'Одна линия не может идти к двум портам ПК' })
+                issues.push({ path: ['canvas', 'wires'], message: 'Одна линия не может идти к двум портам ПК', code: 'twoPorts' })
                 return issues
             }
         }

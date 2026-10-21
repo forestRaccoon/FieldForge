@@ -139,3 +139,8 @@
     inset: -8px;
     border-radius: 9999px;
 }
+
+/* Провод под курсором толще: видно, что его можно выбрать и удалить */
+.ff-canvas .react-flow__edge:hover .react-flow__edge-path {
+    stroke-width: 4px !important;
+}

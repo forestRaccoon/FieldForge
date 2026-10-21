@@ -579,6 +579,83 @@ const SectionSchema = z
 export type ProfileSection = z.infer<typeof SectionSchema>
 
 // =============================================================================
+// БЫСТРЫЙ ЗАПУСК: шаги мастера ввода в эксплуатацию
+// =============================================================================
+
+/** Шаги, названия и порядок которых знает приложение; шаг со своим id — с title. */
+export const COMMISSIONING_STEPS = [
+    'prepare',
+    'motor',
+    'autotune',
+    'commands',
+    'reference',
+    'limits',
+    'io',
+    'protection',
+    'communication',
+] as const
+export type CommissioningStepId = (typeof COMMISSIONING_STEPS)[number]
+
+/** Роли параметров для проверок мастера: шильдик двигателя и номинальный ток ПЧ. */
+export const COMMISSIONING_ROLES = [
+    'motor.ratedPower',
+    'motor.ratedVoltage',
+    'motor.ratedCurrent',
+    'motor.ratedFrequency',
+    'motor.ratedSpeed',
+    'motor.cosPhi',
+    'drive.ratedCurrent',
+] as const
+export type CommissioningRole = (typeof COMMISSIONING_ROLES)[number]
+
+/** Показать, только если другие параметры имеют нужные значения (все условия сразу). */
+const CommissioningWhenSchema = z
+    .record(z.string().min(1), VariantConditionSchema)
+    .refine((w) => Object.keys(w).length > 0, { message: 'Нужно хотя бы одно условие' })
+
+const CommissioningFieldSchema = z.union([
+    z.string().min(1),
+    z.object({ key: z.string().min(1), when: CommissioningWhenSchema }).strict(),
+])
+export type CommissioningField = z.infer<typeof CommissioningFieldSchema>
+
+/** Готовый набор значений нескольких полей шага: «0–10 В», «4–20 мА». */
+const CommissioningPresetSchema = z
+    .object({
+        label: LocalizedSchema,
+        hint: LocalizedSchema.optional(),
+        values: z
+            .record(z.string().min(1), z.number().finite())
+            .refine((v) => Object.keys(v).length > 0, { message: 'Укажите хотя бы одно значение' }),
+    })
+    .strict()
+export type CommissioningPreset = z.infer<typeof CommissioningPresetSchema>
+
+const CommissioningStepSchema = z
+    .object({
+        id: z.string().regex(/^[a-z][a-zA-Z0-9-]*$/, 'id шага: латиница, цифры и дефис').max(64),
+        title: LocalizedSchema.optional(),
+        description: LocalizedSchema.optional(),
+        when: CommissioningWhenSchema.optional(),
+        fields: z.array(CommissioningFieldSchema).min(1),
+        presets: z.array(CommissioningPresetSchema).optional(),
+    })
+    .strict()
+export type CommissioningStep = z.infer<typeof CommissioningStepSchema>
+
+const CommissioningSchema = z
+    .object({
+        steps: z.array(CommissioningStepSchema).min(1),
+        roles: z.record(z.enum(COMMISSIONING_ROLES), z.string().min(1)).optional(),
+    })
+    .strict()
+export type Commissioning = z.infer<typeof CommissioningSchema>
+
+export function getFieldKey(field: CommissioningField): string {
+    return typeof field === 'string' ? field : field.key
+}
+
+// =============================================================================
 // ПРОФИЛЬ
 // =============================================================================
 
@@ -607,6 +684,7 @@ const ProfileObjectSchema = z
         configuration: SectionSchema.default({}),
         monitoring: SectionSchema.default({}),
         control: SectionSchema.default({}),
+        commissioning: CommissioningSchema.optional(),
     })
     .strict()
 
@@ -907,6 +985,57 @@ function locateParameters(profile: Pick<Profile, SectionName>): Located[] {
     return result
 }
 
+/** Мастер быстрого запуска ссылается на существующие параметры: поля записываются, условия — по числовым читаемым. */
+function checkCommissioning(c: Commissioning, byKey: Map<string, Located>, add: Add): void {
+    const checkWhen = (when: Record<string, VariantCondition>, path: Path) => {
+        for (const key of Object.keys(when)) {
+            const source = byKey.get(key)?.parameter
+            if (!source) add([...path, key], `Параметр "${key}" не найден`)
+            else if (!isReadable(source)) add([...path, key], `Параметр "${key}" не читается`)
+            else if (source.valueType !== 'enum' && source.valueType !== 'numeric' && source.valueType !== 'digits') {
+                add([...path, key], `Параметр "${key}" должен быть числовым (enum, numeric или digits)`)
+            }
+        }
+    }
+    const stepIds = new Set<string>()
+    const fieldSteps = new Map<string, string>()
+    c.steps.forEach((step, si) => {
+        const at: Path = ['commissioning', 'steps', si]
+        if (stepIds.has(step.id)) add([...at, 'id'], `Шаг "${step.id}" повторяется`)
+        stepIds.add(step.id)
+        if (!(COMMISSIONING_STEPS as readonly string[]).includes(step.id) && !step.title) {
+            add([...at, 'title'], `Шагу "${step.id}" нужен title: приложение знает названия только шагов ${COMMISSIONING_STEPS.join(', ')}`)
+        }
+        if (step.when) checkWhen(step.when, [...at, 'when'])
+        const keys = new Set<string>()
+        step.fields.forEach((field, fi) => {
+            const key = getFieldKey(field)
+            const path: Path = [...at, 'fields', fi]
+            const located = byKey.get(key)
+            const p = located?.parameter
+            if (!p) return add(path, `Параметр "${key}" не найден`)
+            // Регистры управления — команды (пуск, задание): их запись подтверждается отдельно, в мастер они не входят
+            if (located.section !== 'configuration') add(path, `Параметр "${key}" не из конфигурации: в мастер входят только настройки`)
+            else if (!isWritable(p)) add(path, `Параметр "${key}" не записывается`)
+            const prev = fieldSteps.get(key)
+            if (prev) add(path, `Параметр "${key}" уже есть в шаге "${prev}"`)
+            fieldSteps.set(key, step.id)
+            keys.add(key)
+            if (typeof field !== 'string') checkWhen(field.when, [...path, 'when'])
+        })
+        step.presets?.forEach((preset, pi) => {
+            for (const key of Object.keys(preset.values)) {
+                if (!keys.has(key)) add([...at, 'presets', pi, 'values', key], `Параметр "${key}" не входит в поля шага`)
+            }
+        })
+    })
+    for (const [role, key] of Object.entries(c.roles ?? {})) {
+        const p = byKey.get(key)?.parameter
+        if (!p) add(['commissioning', 'roles', role], `Параметр "${key}" не найден`)
+        else if (p.valueType !== 'numeric') add(['commissioning', 'roles', role], `Параметр "${key}" должен быть numeric`)
+    }
+}
+
 function checkProfile(profile: Profile, ctx: z.RefinementCtx): void {
     const add = adder(ctx)
     const at = (e: Located, ...rest: Path): Path => [e.section, 'parameters', e.index, ...rest]
@@ -1025,6 +1154,8 @@ function checkProfile(profile: Profile, ctx: z.RefinementCtx): void {
             }
         })
     }
+
+    if (profile.commissioning) checkCommissioning(profile.commissioning, byKey, add)
 
     // --- status ---
     if (profile.status) {

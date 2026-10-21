@@ -98,6 +98,17 @@ app.whenReady().then(async () => {
             if (!url.startsWith(`http://127.0.0.1:${port}`)) void shell.openExternal(url)
             return { action: url.startsWith(`http://127.0.0.1:${port}`) ? 'allow' : 'deny' }
         })
+        // Несохранённый проект: страница отменяет закрытие — спрашиваем её диалогом «Сохранить / Не сохранять / Отмена»
+        win.webContents.on('will-prevent-unload', () => {
+            win.webContents
+                .executeJavaScript('window.fieldforgeConfirmClose ? window.fieldforgeConfirmClose() : true')
+                .then((close) => {
+                    if (!close || !win) return
+                    win.destroy()
+                    app.quit()
+                })
+                .catch(() => undefined)
+        })
         win.on('closed', () => {
             win = null
         })

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ChevronsDownUp, ChevronsUpDown, Hash, Search, StarOff, X } from 'lucide-react'
+import { ChevronsDownUp, ChevronsUpDown, Hash, Rocket, Search, StarOff, X } from 'lucide-react'
 import {
     PROTOCOL_INFO,
     SECTION_NAMES,
@@ -36,6 +36,7 @@ import { Input } from '@components/ui/input'
 import { Button } from '@components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@components/ui/tabs'
 import { DeviceStatusLamp, describeIndicator, getIndicator } from '@components/project/DeviceStatusLamp'
+import { CommissioningDialog } from '@components/commissioning/CommissioningDialog'
 import { DeviceBlocked, type BlockReason } from './DeviceBlocked'
 import { ParameterContextProvider, type ParameterContextValue } from './ParameterContext'
 import { GroupHeader } from './ParameterGroup'
@@ -87,7 +88,8 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     const live = useProjectStore((s) => s.devices[deviceId])
     const connected = useDeviceConnected(deviceId)
     const view = useProjectStore((s) => s.activeSection)
-    const watching = useProjectStore((s) => s.watch?.deviceId === deviceId && s.watch.section === view)
+    // Автообновление — у устройства, а не у вкладки: при смене вкладки и в поиске опрашивается то, что на экране
+    const watching = useProjectStore((s) => s.watch?.deviceId === deviceId)
     const addressFormat = useUIStore((s) => s.addressFormat)
     const toggleAddressFormat = useUIStore((s) => s.toggleAddressFormat)
     const collapsedGroups = useUIStore((s) => s.collapsedGroups)
@@ -96,6 +98,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     const showError = useErrorToast()
     const now = useNow(5000)
     const [query, setQuery] = useState('')
+    const [commissioning, setCommissioning] = useState(false)
     const scrollRef = useRef<HTMLDivElement>(null)
     // Одна подписка на всю таблицу: перерисовка, только если сменился какой-то из словарей устройства
     const cells: DeviceCells = useProjectStore(
@@ -296,11 +299,6 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     // ===========================================================================
 
     function changeView(next: ViewName) {
-        const w = useProjectStore.getState().watch
-        if (w?.deviceId === deviceId && w.section !== next) {
-            useProjectStore.getState().applyEvent({ type: 'watch', watch: null })
-            void runtimeApi.clearWatch().catch(() => undefined)
-        }
         useProjectStore.getState().setActiveSection(next)
     }
 
@@ -354,6 +352,12 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                                 {profile.vendor} {profile.model} · v{profile.version} · {stateText.split('\n')[0]}
                             </p>
                         </div>
+                        {profile.commissioning && (
+                            <Button variant="outline" size="sm" className="h-8 shrink-0 px-2" onClick={() => setCommissioning(true)}>
+                                <Rocket className="h-3.5 w-3.5" />
+                                {t('commissioning.button')}
+                            </Button>
+                        )}
                         <Button
                             variant="outline"
                             size="sm"
@@ -519,6 +523,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                     )}
                 </div>
             </div>
+            {profile.commissioning && <CommissioningDialog open={commissioning} onOpenChange={setCommissioning} deviceId={deviceId} />}
         </ParameterContextProvider>
     )
 }

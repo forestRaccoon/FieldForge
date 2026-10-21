@@ -12,6 +12,7 @@ import { toolsRu } from './tools'
 import { deviceToolsRu } from './deviceTools'
 import { canvasRu } from './canvas'
 import { templateRu } from './template'
+import { commissioningRu } from './commissioning'
 
 export const ru = {
     ...commonRu,
@@ -28,4 +29,5 @@ export const ru = {
     ...deviceToolsRu,
     ...canvasRu,
     ...templateRu,
+    ...commissioningRu,
 }

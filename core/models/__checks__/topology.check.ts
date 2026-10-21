@@ -56,7 +56,7 @@ assert.equal(getDeviceLines(island).size, 0)
 const tcp = { ...p, canvas: { ...p.canvas, wires: [{ id: W(9), kind: 'modbus-tcp' as const, a: D1, b: D3 }] } }
 assert.ok(checkTopology(tcp).length > 0)
 const wrongPort = { ...p, canvas: { ...p.canvas, wires: [{ id: W(9), kind: 'canopen' as const, a: ENV, b: D3 }] } }
-assert.ok(checkTopology(wrongPort).length > 0)
+assert.equal(checkTopology(wrongPort)[0]?.code, 'portKind')
 
 // Линия не может идти к двум портам ПК
 const twoPorts = {
@@ -64,7 +64,7 @@ const twoPorts = {
     environments: [...p.environments, ProjectSchema.parse({ ...project({}), environments: [env(ENV2, 'COM2')] }).environments[0]],
     canvas: { ...p.canvas, wires: [...p.canvas.wires, { id: W(3), kind: 'modbus-rtu' as const, a: D2, b: ENV2 }] },
 }
-assert.ok(checkTopology(twoPorts).some((i) => i.message.includes('двум портам')))
+assert.ok(checkTopology(twoPorts).some((i) => i.code === 'twoPorts' && i.message.includes('двум портам')))
 
 // Один COM-порт — один протокол
 assert.equal(ProjectSchema.safeParse({ ...p, environments: [env(ENV, 'COM1'), env(ENV2, 'COM1')] }).success, false)

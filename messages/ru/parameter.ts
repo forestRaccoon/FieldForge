@@ -34,7 +34,7 @@ export const parameterRu = {
     'parameter.read': 'Прочитать',
     'parameter.reading': 'Чтение…',
     'parameter.auto': 'Автообновление',
-    'parameter.autoHint': 'Опрашивать раздел каждые {interval} мс. Запись выполняется без остановки опроса.',
+    'parameter.autoHint': 'Опрашивать параметры на экране каждые {interval} мс — на любой вкладке и в поиске. Запись выполняется без остановки опроса.',
     'parameter.write': 'Записать',
     'parameter.writeCount_one': 'Записать {count} изменение',
     'parameter.writeCount_few': 'Записать {count} изменения',

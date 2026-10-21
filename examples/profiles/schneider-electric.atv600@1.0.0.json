@@ -4184,5 +4184,232 @@
             {"key": "lfr3", "group": "control", "name": {"en": "Communication module reference frequency (LFR3)", "ru": "Задание частоты от коммуникационного модуля (LFR3)"}, "address": {"modbus": {"area": "holding", "register": 8523}, "canopen": {"index": 8247, "subindex": 24}, "ethernet-ip": {"class": 139, "instance": 1, "attribute": 124}}, "type": {"kind": "int", "size": 2, "signed": true}, "access": "rw", "valueType": "numeric", "scale": 0.1, "unit": {"en": "Hz", "ru": "Гц"}, "min": -3276.7, "default": 0.0, "description": {"en": "Display: [Com Module Ref Freq] (LFR3) · Menu: [Freq. ref. word map] (RWI) · Scale assumed as for LFR.", "ru": "Терминал: [Com Module Ref Freq] (LFR3) · Меню: [Карта слов задания частоты] (RWI) · Масштаб принят как у LFR."}},
             {"key": "lfr5", "group": "control", "name": {"en": "Embedded ethernet reference frequency (LFR5)", "ru": "Задание частоты от встроенного Ethernet (LFR5)"}, "address": {"modbus": {"area": "holding", "register": 8525}, "canopen": {"index": 8247, "subindex": 26}, "ethernet-ip": {"class": 139, "instance": 1, "attribute": 126}}, "type": {"kind": "int", "size": 2, "signed": true}, "access": "rw", "valueType": "numeric", "scale": 0.1, "unit": {"en": "Hz", "ru": "Гц"}, "min": -3276.7, "default": 0.0, "description": {"en": "Display: [Eth Embd Ref Freq] (LFR5) · Menu: [Freq. ref. word map] (RWI) · Scale assumed as for LFR.", "ru": "Терминал: [Eth Embd Ref Freq] (LFR5) · Меню: [Карта слов задания частоты] (RWI) · Масштаб принят как у LFR."}}
         ]
+    },
+    "commissioning": {
+        "steps": [
+            {
+                "id": "prepare",
+                "fields": [
+                    "ctt",
+                    "bfr"
+                ]
+            },
+            {
+                "id": "motor",
+                "fields": [
+                    "mpc",
+                    {
+                        "key": "npr",
+                        "when": {
+                            "mpc": [
+                                0
+                            ]
+                        }
+                    },
+                    {
+                        "key": "cos",
+                        "when": {
+                            "mpc": [
+                                1
+                            ]
+                        }
+                    },
+                    "uns",
+                    "ncr",
+                    "frs",
+                    "nsp",
+                    "ith"
+                ]
+            },
+            {
+                "id": "autotune",
+                "description": {
+                    "ru": "«Применить автоподстройку» запускает измерение сразу после записи: двигатель не вращается, но на него подаётся ток. Состояние — TUS в мониторинге.",
+                    "en": "Apply autotuning starts the measurement right after writing: the motor does not rotate but is energized. Status — TUS in monitoring."
+                },
+                "fields": [
+                    "tun"
+                ]
+            },
+            {
+                "id": "commands",
+                "fields": [
+                    "chcf",
+                    {
+                        "key": "cd1",
+                        "when": {
+                            "chcf": [
+                                2
+                            ]
+                        }
+                    },
+                    "tcc",
+                    {
+                        "key": "tct",
+                        "when": {
+                            "tcc": [
+                                0
+                            ]
+                        }
+                    },
+                    "rin"
+                ]
+            },
+            {
+                "id": "reference",
+                "fields": [
+                    "fr1",
+                    {
+                        "key": "ai1t",
+                        "when": {
+                            "fr1": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "uil1",
+                        "when": {
+                            "fr1": [
+                                1
+                            ],
+                            "ai1t": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "uih1",
+                        "when": {
+                            "fr1": [
+                                1
+                            ],
+                            "ai1t": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "crl1",
+                        "when": {
+                            "fr1": [
+                                1
+                            ],
+                            "ai1t": [
+                                2
+                            ]
+                        }
+                    },
+                    {
+                        "key": "crh1",
+                        "when": {
+                            "fr1": [
+                                1
+                            ],
+                            "ai1t": [
+                                2
+                            ]
+                        }
+                    }
+                ],
+                "presets": [
+                    {
+                        "label": {
+                            "ru": "AI1: 0–10 В",
+                            "en": "AI1: 0–10 V"
+                        },
+                        "values": {
+                            "ai1t": 1,
+                            "uil1": 0,
+                            "uih1": 10
+                        }
+                    },
+                    {
+                        "label": {
+                            "ru": "AI1: 4–20 мА",
+                            "en": "AI1: 4–20 mA"
+                        },
+                        "values": {
+                            "ai1t": 2,
+                            "crl1": 4,
+                            "crh1": 20
+                        }
+                    },
+                    {
+                        "label": {
+                            "ru": "AI1: 0–20 мА",
+                            "en": "AI1: 0–20 mA"
+                        },
+                        "values": {
+                            "ai1t": 2,
+                            "crl1": 0,
+                            "crh1": 20
+                        }
+                    }
+                ]
+            },
+            {
+                "id": "limits",
+                "fields": [
+                    "tfr",
+                    "hsp",
+                    "lsp",
+                    "acc",
+                    "dec",
+                    "stt"
+                ]
+            },
+            {
+                "id": "io",
+                "fields": [
+                    "r1",
+                    "r2",
+                    "ao1"
+                ]
+            },
+            {
+                "id": "protection",
+                "fields": [
+                    "ipl",
+                    "opl",
+                    {
+                        "key": "lfl1",
+                        "when": {
+                            "ai1t": [
+                                2
+                            ]
+                        }
+                    },
+                    "atr",
+                    {
+                        "key": "tar",
+                        "when": {
+                            "atr": [
+                                1
+                            ]
+                        }
+                    },
+                    "sll"
+                ]
+            },
+            {
+                "id": "communication",
+                "fields": [
+                    "add",
+                    "tbr",
+                    "tfo",
+                    "tto"
+                ]
+            }
+        ],
+        "roles": {
+            "motor.ratedPower": "npr",
+            "motor.ratedVoltage": "uns",
+            "motor.ratedCurrent": "ncr",
+            "motor.ratedFrequency": "frs",
+            "motor.ratedSpeed": "nsp",
+            "motor.cosPhi": "cos",
+            "drive.ratedCurrent": "inv"
+        }
     }
 }

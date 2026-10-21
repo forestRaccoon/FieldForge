@@ -27,19 +27,35 @@ export function ProjectHeader() {
     const showError = useErrorToast()
     const [closing, setClosing] = useState(false)
 
+    /** Несохранённое перед закрытием: сохранить или нет — по выбору пользователя; false — остаться в проекте. */
+    async function settleUnsaved(): Promise<boolean> {
+        const s = useProjectStore.getState()
+        if (!s.dirty && countEdits(s.edits) === 0) return true
+        const choice = await ask({
+            title: t('project.close.unsavedTitle'),
+            description: t('project.close.unsavedText'),
+            confirmText: t('project.close.saveAndClose'),
+            secondaryText: t('project.close.discard'),
+        })
+        if (choice === 'cancel') return false
+        return choice === 'secondary' || (await save())
+    }
+
+    // Крестик окна Windows: страница отменяет закрытие (beforeunload), и electron/main.cjs спрашивает её этим вызовом
+    const settleRef = useRef(settleUnsaved)
+    settleRef.current = settleUnsaved
+    useEffect(() => {
+        const w = window as WindowWithClose
+        let pending: Promise<boolean> | null = null
+        w.fieldforgeConfirmClose = () => (pending ??= settleRef.current().finally(() => (pending = null)))
+        return () => {
+            delete w.fieldforgeConfirmClose
+        }
+    }, [])
+
     /** Закрытие проекта на сервере отключает все линии; несохранённое — по выбору пользователя. */
     async function closeProject() {
-        const s = useProjectStore.getState()
-        if (s.dirty || countEdits(s.edits) > 0) {
-            const choice = await ask({
-                title: t('project.close.unsavedTitle'),
-                description: t('project.close.unsavedText'),
-                confirmText: t('project.close.saveAndClose'),
-                secondaryText: t('project.close.discard'),
-            })
-            if (choice === 'cancel') return
-            if (choice === 'confirm' && !(await save())) return
-        }
+        if (!(await settleUnsaved())) return
         setClosing(true)
         try {
             await runtimeApi.close()
@@ -261,3 +277,5 @@ function ProjectNameField({ name, onRename, disabled }: ProjectNameFieldProps) {
         </button>
     )
 }
+
+type WindowWithClose = Window & { fieldforgeConfirmClose?: () => Promise<boolean> }

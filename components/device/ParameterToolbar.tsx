@@ -45,7 +45,7 @@ export function ParameterToolbar({
     const { t, tp } = useTranslation()
     const showError = useErrorToast()
     const env = useDeviceEnvironment(deviceId)
-    const watching = useProjectStore((s) => s.watch?.deviceId === deviceId && s.watch.section === view)
+    const watching = useProjectStore((s) => s.watch?.deviceId === deviceId)
 
     // Число — примитив: селектор не вызывает лишних перерисовок
     const editCount = useProjectStore((s) => {
@@ -102,20 +102,18 @@ export function ParameterToolbar({
                 {reading ? t('parameter.reading') : searching ? t('parameter.readFound') : t('parameter.read')}
             </Button>
 
-            {!searching && (
-                <Button
-                    variant={watching ? 'secondary' : 'ghost'}
-                    size="sm"
-                    disabled={!connected || readableKeys.length === 0}
-                    onClick={() => void toggleWatch()}
-                    aria-pressed={watching}
-                    title={offHint ?? t('parameter.autoHint', { interval: env?.protocol.watchIntervalMs ?? 500 })}
-                    className={cn(watching && 'text-status-online')}
-                >
-                    <Radio className={cn('h-3.5 w-3.5', watching && 'animate-pulse')} />
-                    {t('parameter.auto')}
-                </Button>
-            )}
+            <Button
+                variant={watching ? 'secondary' : 'ghost'}
+                size="sm"
+                disabled={!connected || (!watching && readableKeys.length === 0)}
+                onClick={() => void toggleWatch()}
+                aria-pressed={watching}
+                title={offHint ?? t('parameter.autoHint', { interval: env?.protocol.watchIntervalMs ?? 500 })}
+                className={cn(watching && 'text-status-online')}
+            >
+                <Radio className={cn('h-3.5 w-3.5', watching && 'animate-pulse')} />
+                {t('parameter.auto')}
+            </Button>
 
             {hasWritable && (
                 <div className="ml-auto flex items-center gap-2">

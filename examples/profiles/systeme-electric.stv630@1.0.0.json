@@ -748,5 +748,227 @@
             {"key": "ao_fov", "group": "CT", "name": {"en": "Analog output FOV (2002H)", "ru": "Аналоговый выход FOV (2002H)"}, "address": {"modbus": {"area": "holding", "register": 8194}}, "type": {"kind": "int", "size": 2, "signed": false}, "access": "rw", "valueType": "numeric", "max": 32767, "description": {"en": "0 – 7FFFh (0 – 32767) corresponds to 0 – 100%.", "ru": "0 – 7FFFh (0 – 32767) соответствует 0 – 100 %."}},
             {"key": "ao_foc", "group": "CT", "name": {"en": "Analog output FOC (2003H)", "ru": "Аналоговый выход FOC (2003H)"}, "address": {"modbus": {"area": "holding", "register": 8195}}, "type": {"kind": "int", "size": 2, "signed": false}, "access": "rw", "valueType": "numeric", "max": 32767, "description": {"en": "0 – 7FFFh (0 – 32767) corresponds to 0 – 100%.", "ru": "0 – 7FFFh (0 – 32767) соответствует 0 – 100 %."}}
         ]
+    },
+    "commissioning": {
+        "steps": [
+            {
+                "id": "prepare",
+                "fields": [
+                    "f0_01"
+                ]
+            },
+            {
+                "id": "motor",
+                "fields": [
+                    "f1_00",
+                    "f1_01",
+                    "f1_02",
+                    "f1_03",
+                    "f1_04",
+                    "f1_05"
+                ]
+            },
+            {
+                "id": "autotune",
+                "description": {
+                    "ru": "F1.37: 1 — статическая (двигатель не вращается), 2 — динамическая (двигатель отсоединить от механизма). После записи подайте команду «Пуск» с панели — привод выполнит измерение.",
+                    "en": "F1.37: 1 — static (motor does not rotate), 2 — dynamic (decouple the motor from the load). After writing, give a Run command from the keypad — the drive performs the measurement."
+                },
+                "fields": [
+                    "f1_37"
+                ]
+            },
+            {
+                "id": "commands",
+                "fields": [
+                    "f0_02",
+                    {
+                        "key": "f4_11",
+                        "when": {
+                            "f0_02": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "f4_00",
+                        "when": {
+                            "f0_02": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "f4_01",
+                        "when": {
+                            "f0_02": [
+                                1
+                            ]
+                        }
+                    },
+                    "f0_09"
+                ]
+            },
+            {
+                "id": "reference",
+                "fields": [
+                    "f0_03",
+                    {
+                        "key": "f0_08",
+                        "when": {
+                            "f0_03": [
+                                0,
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "f4_33",
+                        "when": {
+                            "f0_03": [
+                                2,
+                                3
+                            ]
+                        }
+                    },
+                    {
+                        "key": "f4_13",
+                        "when": {
+                            "f0_03": [
+                                2
+                            ]
+                        }
+                    },
+                    {
+                        "key": "f4_15",
+                        "when": {
+                            "f0_03": [
+                                2
+                            ]
+                        }
+                    },
+                    {
+                        "key": "f4_18",
+                        "when": {
+                            "f0_03": [
+                                3
+                            ]
+                        }
+                    },
+                    {
+                        "key": "f4_20",
+                        "when": {
+                            "f0_03": [
+                                3
+                            ]
+                        }
+                    }
+                ],
+                "presets": [
+                    {
+                        "label": {
+                            "ru": "FIV: 0–10 В",
+                            "en": "FIV: 0–10 V"
+                        },
+                        "values": {
+                            "f4_13": 0,
+                            "f4_15": 10
+                        }
+                    },
+                    {
+                        "label": {
+                            "ru": "FIV: 2–10 В",
+                            "en": "FIV: 2–10 V"
+                        },
+                        "values": {
+                            "f4_13": 2,
+                            "f4_15": 10
+                        }
+                    },
+                    {
+                        "label": {
+                            "ru": "FIC: 4–20 мА",
+                            "en": "FIC: 4–20 mA"
+                        },
+                        "hint": {
+                            "ru": "Кривая 2: 4 мА соответствует 2 В, 20 мА — 10 В.",
+                            "en": "Curve 2: 4 mA corresponds to 2 V, 20 mA to 10 V."
+                        },
+                        "values": {
+                            "f4_18": 2,
+                            "f4_20": 10
+                        }
+                    },
+                    {
+                        "label": {
+                            "ru": "FIC: 0–20 мА",
+                            "en": "FIC: 0–20 mA"
+                        },
+                        "values": {
+                            "f4_18": 0,
+                            "f4_20": 10
+                        }
+                    }
+                ]
+            },
+            {
+                "id": "limits",
+                "fields": [
+                    "f0_10",
+                    "f0_12",
+                    "f0_14",
+                    "f0_17",
+                    "f0_18",
+                    "f6_00",
+                    "f6_10"
+                ]
+            },
+            {
+                "id": "io",
+                "fields": [
+                    "f4_02",
+                    "f4_03",
+                    "f4_04",
+                    "f4_05",
+                    "f5_02",
+                    "f5_03",
+                    "f5_07"
+                ]
+            },
+            {
+                "id": "protection",
+                "fields": [
+                    "f9_00",
+                    "f9_01",
+                    "f9_12",
+                    "f9_13",
+                    "f9_09",
+                    "f9_11",
+                    {
+                        "key": "fd_04",
+                        "when": {
+                            "f0_02": [
+                                2
+                            ]
+                        }
+                    }
+                ]
+            },
+            {
+                "id": "communication",
+                "fields": [
+                    "fd_02",
+                    "fd_00",
+                    "fd_01"
+                ]
+            }
+        ],
+        "roles": {
+            "motor.ratedPower": "f1_01",
+            "motor.ratedVoltage": "f1_02",
+            "motor.ratedCurrent": "f1_03",
+            "motor.ratedFrequency": "f1_04",
+            "motor.ratedSpeed": "f1_05"
+        }
     }
 }

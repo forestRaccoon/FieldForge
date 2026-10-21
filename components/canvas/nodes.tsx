@@ -1,8 +1,8 @@
 'use client'
 
 import { createContext, memo, useContext, useEffect, useRef, useState } from 'react'
-import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { Loader2 } from 'lucide-react'
+import { Handle, Position, useConnection, type NodeProps } from '@xyflow/react'
+import { Link as LinkIcon, Loader2, Plus, Settings2, Unlink } from 'lucide-react'
 import {
     DEVICE_SIZE,
     HOST_H,
@@ -42,6 +42,7 @@ export const PROTOCOL_SHORT: Record<Protocol, string> = {
 export type MenuTarget =
     | { type: 'pane' }
     | { type: 'host' }
+    | { type: 'protocols' }
     | { type: 'port'; environmentId: string }
     | { type: 'device'; deviceId: string }
     | { type: 'wire'; wireId: string }
@@ -55,6 +56,13 @@ export interface CanvasActions {
     saveNote: (id: string, text: string) => void
     /** Сверка с проектом (значок расхождений на устройстве). */
     openDrift: (deviceId: string) => void
+    /** Протокол порта под курсором: совместимые порты подсвечиваются. */
+    hoverKind: Protocol | null
+    setHoverKind: (kind: Protocol | null) => void
+    /** Порт ПК: настройка протокола, подключение линии, выбор нового протокола. */
+    configurePort: (environmentId: string) => void
+    togglePort: (environmentId: string) => void
+    openProtocols: (e: React.MouseEvent) => void
 }
 
 export const CanvasContext = createContext<CanvasActions>({
@@ -63,6 +71,11 @@ export const CanvasContext = createContext<CanvasActions>({
     setEditingNote: () => undefined,
     saveNote: () => undefined,
     openDrift: () => undefined,
+    hoverKind: null,
+    setHoverKind: () => undefined,
+    configurePort: () => undefined,
+    togglePort: () => undefined,
+    openProtocols: () => undefined,
 })
 
 const CONNECTION_DOT: Record<ConnectionInfo['state'], string> = {
@@ -78,6 +91,24 @@ const portClass =
     '!text-[10px] !font-semibold !leading-none !text-white cursor-crosshair shadow-md shadow-black/40 ' +
     'transition-[box-shadow,opacity] hover:!ring-2 hover:!ring-white/50'
 
+/**
+ * Протокол провода, который тянут (или порта под курсором). Ручки ПК названы id протокола ПК, ручки устройства — протоколом.
+ * dragging — провод уже тянут: тогда гаснут и устройства без этого протокола.
+ */
+function useActiveKind(): { kind: Protocol | null; dragging: boolean } {
+    const { hoverKind } = useContext(CanvasContext)
+    const from = useConnection((c) => (c.inProgress ? c.fromHandle.id ?? null : null))
+    const envKind = useProjectStore((s) => (from ? s.project?.environments.find((e) => e.id === from)?.kind ?? null : null))
+    if (!from) return { kind: hoverKind, dragging: false }
+    return { kind: envKind ?? (from as Protocol), dragging: true }
+}
+
+/** Совместимый порт — в светлой рамке, несовместимый — приглушён. */
+function portHighlight(kind: Protocol, active: Protocol | null): string | false {
+    if (!active) return false
+    return active === kind ? '!ring-2 !ring-white/80' : 'opacity-25'
+}
+
 // nokey: с зажатым Shift нажатие на узел двигает его, а не начинает выделение рамкой (React Flow
 // перехватывает нажатие при клавише выделения везде, кроме .nokey). Класс на содержимом, а не на обёртке
 // узла: на обёртке он отключил бы и клавиши, пока узел в фокусе.
@@ -90,7 +121,7 @@ const nodeClass = 'nokey relative flex flex-col rounded-lg border bg-card text-c
 export const HostNode = memo(function HostNode({ selected }: NodeProps) {
     const { t } = useTranslation()
     const envs = useProjectStore((s) => s.project?.environments ?? NO_ENVS)
-    const { openMenu } = useContext(CanvasContext)
+    const { openMenu, openProtocols } = useContext(CanvasContext)
 
     return (
         <div
@@ -99,14 +130,36 @@ export const HostNode = memo(function HostNode({ selected }: NodeProps) {
         >
             <div className="flex items-center gap-3 px-4 pt-3">
                 <PcIcon className="h-9 w-12 text-sky-300/90" />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold">{t('canvas.host')}</div>
-                    <div className="truncate text-xs text-muted-foreground">{t('canvas.hostHint')}</div>
+                    <div className="truncate text-xs text-muted-foreground">
+                        {envs.length > 0 ? t('canvas.hostHint') : t('canvas.noProtocolsHint')}
+                    </div>
                 </div>
+                {envs.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={openProtocols}
+                        title={t('canvas.addProtocol')}
+                        className="nodrag nokey flex shrink-0 items-center gap-1 rounded-md border border-dashed border-muted-foreground/40 px-2 py-1 text-[11px] text-muted-foreground hover:border-primary/60 hover:text-foreground"
+                    >
+                        <Plus className="h-3 w-3" />
+                        {t('canvas.protocol')}
+                    </button>
+                )}
             </div>
 
             <div className="mt-auto flex gap-0 px-4 pb-4">
-                {envs.length === 0 && <div className="pb-1 text-xs italic text-muted-foreground">{t('canvas.noProtocols')}</div>}
+                {envs.length === 0 && (
+                    <button
+                        type="button"
+                        onClick={openProtocols}
+                        className="nodrag nokey flex w-full items-center justify-center gap-2 rounded-md border-2 border-dashed border-primary/40 bg-primary/5 py-3 text-sm font-medium text-primary hover:border-primary/70 hover:bg-primary/10"
+                    >
+                        <Plus className="h-4 w-4" />
+                        {t('canvas.addProtocol')}
+                    </button>
+                )}
                 {envs.map((env) => (
                     <HostPort key={env.id} env={env} onContextMenu={(e) => openMenu(e, { type: 'port', environmentId: env.id })} />
                 ))}
@@ -119,23 +172,32 @@ const NO_ENVS: ProjectEnvironment[] = []
 
 function HostPort({ env, onContextMenu }: { env: ProjectEnvironment; onContextMenu: (e: React.MouseEvent) => void }) {
     const { t } = useTranslation()
+    const { configurePort, togglePort, setHoverKind } = useContext(CanvasContext)
+    const { kind: active } = useActiveKind()
     const connection = useProjectStore((s) => s.connections[env.id])
     const state = connection?.enabled ? connection.state : connection?.available === false ? 'error' : 'stopped'
     const color = PROTOCOL_COLORS[env.kind]
+    const label = PROTOCOL_INFO[env.kind].label
     const title = [
-        PROTOCOL_INFO[env.kind].label,
+        label,
         describeLink(env.link),
         connection?.available === false ? t('canvas.port.unavailable') : t(`connection.state.${state}`),
         connection?.error ?? '',
+        t('canvas.port.configureHint'),
     ]
         .filter(Boolean)
         .join('\n')
 
     return (
+        // Щелчок по карточке — настройка протокола; кнопка справа — подключить или отключить линию
         <div
             style={{ width: HOST_PORT_W - 8 }}
-            className="relative mr-2 rounded-md border border-border bg-background/60 px-2 pb-2.5 pt-1.5"
+            className="group relative mr-2 cursor-pointer rounded-md border border-border bg-background/60 px-2 pb-2.5 pt-1.5 transition-colors hover:border-muted-foreground/60 hover:bg-accent/40"
             title={title}
+            onClick={(e) => {
+                // Щелчок по ручке — начало провода (щелчок, затем второй порт), а не настройка; свой onClick у Handle заменил бы это
+                if (!(e.target as HTMLElement).closest('.react-flow__handle')) configurePort(env.id)
+            }}
             onContextMenu={(e) => {
                 e.preventDefault()
                 e.stopPropagation()
@@ -145,13 +207,38 @@ function HostPort({ env, onContextMenu }: { env: ProjectEnvironment; onContextMe
             <div className="absolute inset-x-0 top-0 h-0.5 rounded-t-md" style={{ background: color }} />
             <div className="flex items-center gap-1.5">
                 <span className={cn('h-2 w-2 shrink-0 rounded-full', CONNECTION_DOT[state])} />
-                <span className="truncate text-[11px] font-semibold" style={{ color }}>
-                    {PROTOCOL_INFO[env.kind].label}
+                <span className="min-w-0 flex-1 truncate text-[11px] font-semibold" style={{ color }}>
+                    {label}
                 </span>
                 {connection?.scanning && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />}
+                <button
+                    type="button"
+                    disabled={connection?.available === false}
+                    title={connection?.enabled ? t('connection.disconnectShort') : t('connection.connectShort')}
+                    aria-label={connection?.enabled ? t('connection.disconnectShort') : t('connection.connectShort')}
+                    onClick={(e) => {
+                        e.stopPropagation()
+                        togglePort(env.id)
+                    }}
+                    className="nodrag nokey -my-0.5 shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+                >
+                    {connection?.enabled ? <Unlink className="h-3 w-3" /> : <LinkIcon className="h-3 w-3" />}
+                </button>
             </div>
-            <div className="truncate font-mono text-[10px] text-muted-foreground">{describeLink(env.link)}</div>
-            <Handle id={env.id} type="source" position={Position.Bottom} className={portClass} style={{ background: color, bottom: -19 }}>
+            <div className="flex items-center gap-1">
+                <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">{describeLink(env.link)}</span>
+                <Settings2 className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+            </div>
+            <Handle
+                id={env.id}
+                type="source"
+                position={Position.Bottom}
+                title={t('canvas.handle.host', { protocol: label })}
+                className={cn(portClass, portHighlight(env.kind, active))}
+                style={{ background: color, bottom: -19 }}
+                onMouseEnter={() => setHoverKind(env.kind)}
+                onMouseLeave={() => setHoverKind(null)}
+            >
                 {PROTOCOL_SHORT[env.kind]}
             </Handle>
         </div>
@@ -171,7 +258,8 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
     const live = useProjectStore((s) => s.devices[id])
     const wired = useProjectStore((s) => (s.project ? getDeviceWireKind(s.project, id) : null))
     const drift = useDriftCount(id)
-    const { openDrift } = useContext(CanvasContext)
+    const { openDrift, setHoverKind } = useContext(CanvasContext)
+    const { kind: active, dragging } = useActiveKind()
     const now = useNow(5000)
 
     if (!device) return null
@@ -189,7 +277,9 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
                 'transition-[border-color,opacity]',
                 selected ? 'border-primary/60 ring-1 ring-primary/25' : 'border-muted-foreground/25',
                 !attached && 'border-dashed bg-card/70',
-                !device.enabled && 'opacity-60'
+                !device.enabled && 'opacity-60',
+                // Провод тянут по протоколу, которого у устройства нет, — оно гаснет
+                dragging && active && !device.protocols.includes(active) && 'opacity-30'
             )}
         >
             <div className="flex min-h-0 flex-1 gap-3 px-3 pt-3">
@@ -229,9 +319,11 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
                     id={p}
                     type="source"
                     position={Position.Bottom}
-                    title={PROTOCOL_INFO[p].label}
-                    className={cn(portClass, wired && wired !== p && 'opacity-35')}
+                    title={t(attached ? 'canvas.handle.deviceAttached' : 'canvas.handle.device', { protocol: PROTOCOL_INFO[p].label })}
+                    className={cn(portClass, wired && wired !== p ? 'opacity-35' : portHighlight(p, active))}
                     style={{ background: PROTOCOL_COLORS[p], left: `${((i + 1) / (n + 1)) * 100}%` }}
+                    onMouseEnter={() => setHoverKind(p)}
+                    onMouseLeave={() => setHoverKind(null)}
                 >
                     {PROTOCOL_SHORT[p]}
                 </Handle>

@@ -35,7 +35,7 @@ export const parameterEn: Translations<typeof parameterRu> = {
     'parameter.read': 'Read',
     'parameter.reading': 'Reading…',
     'parameter.auto': 'Auto-refresh',
-    'parameter.autoHint': 'Poll this section every {interval} ms. Writing works without stopping the polling.',
+    'parameter.autoHint': 'Poll the parameters on screen every {interval} ms, on any tab and in search. Writing works without stopping the polling.',
     'parameter.write': 'Write',
     'parameter.writeCount_one': 'Write {count} change',
     'parameter.writeCount_other': 'Write {count} changes',

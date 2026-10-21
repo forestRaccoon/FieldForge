@@ -14,6 +14,7 @@ import { toolsEn } from './tools'
 import { deviceToolsEn } from './deviceTools'
 import { canvasEn } from './canvas'
 import { templateEn } from './template'
+import { commissioningEn } from './commissioning'
 
 export const en: Translations<typeof ru> = {
     ...commonEn,
@@ -30,4 +31,5 @@ export const en: Translations<typeof ru> = {
     ...deviceToolsEn,
     ...canvasEn,
     ...templateEn,
+    ...commissioningEn,
 }

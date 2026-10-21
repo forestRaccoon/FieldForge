@@ -1131,5 +1131,272 @@
             {"key": "comm_ao1", "group": "CT", "name": {"en": "AO output setting 1 (200DH)", "ru": "Задание выхода AO1 (200DH)"}, "address": {"modbus": {"area": "holding", "register": 8205}}, "type": {"kind": "int", "size": 2, "signed": true}, "access": "rw", "valueType": "numeric", "scale": 0.1, "unit": {"en": "%", "ru": "%"}, "min": -100.0, "max": 100.0, "description": {"ru": "Действует, если P00.01 = 2 (протокол связи) и P00.02 = 0 (Modbus).", "en": "Valid when P00.01 = 2 (communication) and P00.02 = 0 (Modbus)."}},
             {"key": "comm_ao2", "group": "CT", "name": {"en": "AO output setting 2 (200EH)", "ru": "Задание выхода AO2 (200EH)"}, "address": {"modbus": {"area": "holding", "register": 8206}}, "type": {"kind": "int", "size": 2, "signed": true}, "access": "rw", "valueType": "numeric", "scale": 0.1, "unit": {"en": "%", "ru": "%"}, "min": -100.0, "max": 100.0, "description": {"ru": "Действует, если P00.01 = 2 (протокол связи) и P00.02 = 0 (Modbus).", "en": "Valid when P00.01 = 2 (communication) and P00.02 = 0 (Modbus)."}}
         ]
+    },
+    "commissioning": {
+        "steps": [
+            {
+                "id": "prepare",
+                "fields": [
+                    "p00_00",
+                    "p00_17",
+                    "p02_00"
+                ]
+            },
+            {
+                "id": "motor",
+                "fields": [
+                    {
+                        "key": "p02_01",
+                        "when": {
+                            "p02_00": [
+                                0
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p02_02",
+                        "when": {
+                            "p02_00": [
+                                0
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p02_03",
+                        "when": {
+                            "p02_00": [
+                                0
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p02_04",
+                        "when": {
+                            "p02_00": [
+                                0
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p02_05",
+                        "when": {
+                            "p02_00": [
+                                0
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p02_15",
+                        "when": {
+                            "p02_00": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p02_16",
+                        "when": {
+                            "p02_00": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p02_17",
+                        "when": {
+                            "p02_00": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p02_18",
+                        "when": {
+                            "p02_00": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p02_19",
+                        "when": {
+                            "p02_00": [
+                                1
+                            ]
+                        }
+                    }
+                ]
+            },
+            {
+                "id": "autotune",
+                "description": {
+                    "ru": "P00.15: 1 — с вращением (двигатель отсоединить от механизма), 2 и 3 — статическая. После записи нажмите RUN на панели — привод выполнит измерение и сбросит P00.15 в 0.",
+                    "en": "P00.15: 1 — rotating (decouple the motor from the load), 2 and 3 — static. After writing, press RUN on the keypad — the drive measures the motor and resets P00.15 to 0."
+                },
+                "fields": [
+                    "p00_15"
+                ]
+            },
+            {
+                "id": "commands",
+                "fields": [
+                    "p00_01",
+                    {
+                        "key": "p00_02",
+                        "when": {
+                            "p00_01": [
+                                2
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p05_11",
+                        "when": {
+                            "p00_01": [
+                                1
+                            ]
+                        }
+                    },
+                    "p00_13"
+                ]
+            },
+            {
+                "id": "reference",
+                "fields": [
+                    "p00_06",
+                    {
+                        "key": "p00_10",
+                        "when": {
+                            "p00_06": [
+                                0
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p05_24",
+                        "when": {
+                            "p00_06": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p05_25",
+                        "when": {
+                            "p00_06": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p05_26",
+                        "when": {
+                            "p00_06": [
+                                1
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p05_27",
+                        "when": {
+                            "p00_06": [
+                                1
+                            ]
+                        }
+                    }
+                ],
+                "presets": [
+                    {
+                        "label": {
+                            "ru": "AI1: 0–10 В",
+                            "en": "AI1: 0–10 V"
+                        },
+                        "values": {
+                            "p05_24": 0,
+                            "p05_26": 10
+                        }
+                    },
+                    {
+                        "label": {
+                            "ru": "AI1: 4–20 мА (2–10 В)",
+                            "en": "AI1: 4–20 mA (2–10 V)"
+                        },
+                        "hint": {
+                            "ru": "Переключите AI1 на плате управления в положение «I» (ток): 4 мА соответствует 2 В, 20 мА — 10 В.",
+                            "en": "Set the AI1 switch on the control board to I (current): 4 mA corresponds to 2 V, 20 mA to 10 V."
+                        },
+                        "values": {
+                            "p05_24": 2,
+                            "p05_26": 10
+                        }
+                    }
+                ]
+            },
+            {
+                "id": "limits",
+                "fields": [
+                    "p00_03",
+                    "p00_04",
+                    "p00_05",
+                    "p00_11",
+                    "p00_12",
+                    "p01_00",
+                    "p01_08"
+                ]
+            },
+            {
+                "id": "io",
+                "fields": [
+                    "p05_01",
+                    "p05_02",
+                    "p05_03",
+                    "p05_04",
+                    "p06_03",
+                    "p06_04",
+                    "p06_14"
+                ]
+            },
+            {
+                "id": "protection",
+                "fields": [
+                    "p11_00",
+                    "p11_03",
+                    "p08_28",
+                    "p08_29",
+                    {
+                        "key": "p14_04",
+                        "when": {
+                            "p00_01": [
+                                2
+                            ]
+                        }
+                    },
+                    {
+                        "key": "p14_05",
+                        "when": {
+                            "p00_01": [
+                                2
+                            ]
+                        }
+                    }
+                ]
+            },
+            {
+                "id": "communication",
+                "fields": [
+                    "p14_00",
+                    "p14_01",
+                    "p14_02"
+                ]
+            }
+        ],
+        "roles": {
+            "motor.ratedPower": "p02_01",
+            "motor.ratedFrequency": "p02_02",
+            "motor.ratedSpeed": "p02_03",
+            "motor.ratedVoltage": "p02_04",
+            "motor.ratedCurrent": "p02_05",
+            "drive.ratedCurrent": "p07_20"
+        }
     }
 }

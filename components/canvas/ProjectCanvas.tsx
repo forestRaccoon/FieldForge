@@ -11,6 +11,8 @@ import {
     ReactFlowProvider,
     applyNodeChanges,
     useKeyPress,
+    type FinalConnectionState,
+    type OnConnectStartParams,
     useReactFlow,
     type Connection,
     type Edge,
@@ -33,6 +35,7 @@ import {
     PanelRight,
     PauseCircle,
     PlayCircle,
+    Rocket,
     PencilLine,
     Plus,
     Radar,
@@ -55,6 +58,7 @@ import {
     PROTOCOL_INFO,
     ProjectSchema,
     checkTopology,
+    describeLink,
     getDeviceLines,
     getDeviceWireKind,
     findFreeSpot,
@@ -68,9 +72,10 @@ import {
     type Point,
     type Project,
     type Protocol,
+    type Wire,
 } from '@core/models'
 import { runtimeApi, systemApi, type ProtocolAvailability } from '@lib/api'
-import type { PasteRequest } from '@core/runtime/types'
+import type { ConnectionInfo, PasteRequest } from '@core/runtime/types'
 import { confirmAction, getLines, isDeviceConnected, useProjectStore } from '@lib/stores'
 import { useDeviceActions, useErrorToast, useProfileCatalog, useProjectCommands } from '@lib/hooks'
 import { cn, uuidV4 } from '@lib/utils'
@@ -81,6 +86,7 @@ import { CopyValuesDialog } from '@components/project/CopyValuesDialog'
 import { ApplyTemplateDialog } from '@components/project/ApplyTemplateDialog'
 import { BatchTemplateDialog } from '@components/project/BatchTemplateDialog'
 import { DriftDialog } from '@components/project/DriftDialog'
+import { CommissioningDialog } from '@components/commissioning/CommissioningDialog'
 import { SaveTemplateDialog } from '@components/project/SaveTemplateDialog'
 import { EnvironmentDialog, type EnvironmentTarget } from '@components/project/EnvironmentDialog'
 import { ScanDialog } from '@components/project/ScanDialog'
@@ -88,14 +94,16 @@ import { AttachDialog, type AttachRequest } from './AttachDialog'
 import { ConfigureDialog } from './ConfigureDialog'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { NewDeviceDialog } from './NewDeviceDialog'
+import { WireEdge, type WireFlow } from './WireEdge'
 import { UnknownIcon, ValveIcon, VfdIcon } from './icons'
 import { CanvasContext, DeviceNode, HostNode, NoteNode, type CanvasActions, type MenuTarget } from './nodes'
 
 const nodeTypes = { host: HostNode, device: DeviceNode, note: NoteNode }
+const edgeTypes = { wire: WireEdge }
 const NO_SELECTION: string[] = []
 
 type DeviceDialog = {
-    type: 'assign' | 'byteOrder' | 'copy' | 'saveTemplate' | 'applyTemplate' | 'batch' | 'drift'
+    type: 'assign' | 'byteOrder' | 'copy' | 'saveTemplate' | 'applyTemplate' | 'batch' | 'drift' | 'commissioning'
     deviceId: string
     candidates?: string[]
     /** Выделенные на схеме устройства (пакетная настройка). */
@@ -180,7 +188,19 @@ function buildNodes(project: Project, selectedId: string | null): Node[] {
     ]
 }
 
-function buildEdges(project: Project, selectedWire: string | null): Edge[] {
+/** Обмен по проводу: линия подключена — идёт; линия в ошибке или устройство на конце не отвечает — сбой. */
+function wireFlow(wire: Wire, envId: string | undefined, connections: Record<string, ConnectionInfo>, offline: Set<string>): WireFlow {
+    const c = envId ? connections[envId] : undefined
+    if (!c?.enabled || (c.state !== 'connected' && c.state !== 'error')) return 'none'
+    return c.state === 'error' || offline.has(wire.a) || offline.has(wire.b) ? 'fail' : 'ok'
+}
+
+function buildEdges(
+    project: Project,
+    selectedWire: string | null,
+    connections: Record<string, ConnectionInfo>,
+    offline: Set<string>
+): Edge[] {
     const envIds = new Set(project.environments.map((e) => e.id))
     const lines = getLines(project)
     const end = (id: string, kind: Protocol) =>
@@ -198,8 +218,8 @@ function buildEdges(project: Project, selectedWire: string | null): Edge[] {
             sourceHandle: a.handle,
             target: b.node,
             targetHandle: b.handle,
-            type: 'smoothstep',
-            pathOptions: { borderRadius: 18, offset: 28 },
+            type: 'wire',
+            data: { flow: live ? wireFlow(w, envIds.has(w.a) ? w.a : envIds.has(w.b) ? w.b : lines.get(w.a), connections, offline) : 'none' },
             selected,
             interactionWidth: 18,
             style: {
@@ -266,6 +286,9 @@ function CanvasInner() {
     const [configureId, setConfigureId] = useState<string | null>(null)
     const [deviceDialog, setDeviceDialog] = useState<DeviceDialog | null>(null)
     const [editingNote, setEditingNote] = useState<string | null>(null)
+    const [hoverKind, setHoverKind] = useState<Protocol | null>(null)
+    /** Протокол провода, который сейчас тянут: линия на холсте — его цвета. */
+    const [lineKind, setLineKind] = useState<Protocol | null>(null)
 
     // Буфер общий для вкладок и проектов (localStorage) — читается после монтирования
     useEffect(() => setHasClip(readClipboard() !== null), [])
@@ -304,7 +327,18 @@ function CanvasInner() {
     }, [selectedId])
 
     const selectedNodes = useMemo(() => nodes.filter((n) => n.selected && n.id !== HOST_NODE_ID), [nodes])
-    const edges = useMemo(() => buildEdges(project, selectedWire), [project, selectedWire])
+    // Устройства без ответа — строкой: провода перестраиваются при смене связи, а не на каждый опрос
+    const offlineKey = useProjectStore((s) =>
+        Object.entries(s.devices)
+            .filter(([, d]) => d.link === 'offline')
+            .map(([id]) => id)
+            .sort()
+            .join(',')
+    )
+    const edges = useMemo(
+        () => buildEdges(project, selectedWire, connections, new Set(offlineKey ? offlineKey.split(',') : [])),
+        [project, selectedWire, connections, offlineKey]
+    )
     const shownNodes = useMemo(
         () => (blockedIds.size > 0 ? nodes.map((n) => (blockedIds.has(n.id) ? { ...n, className: 'ff-blocked' } : n)) : nodes),
         [nodes, blockedIds]
@@ -462,6 +496,44 @@ function CanvasInner() {
             else toast.error(t('canvas.wireRejected'))
         },
         [toWire, withWire, project, apply, t]
+    )
+
+    const onConnectStart = useCallback(
+        (_: unknown, { nodeId, handleId }: OnConnectStartParams) => {
+            const wire = toWire({ source: nodeId ?? '', sourceHandle: handleId, target: nodeId ?? '', targetHandle: handleId })
+            setLineKind(wire?.kind ?? null)
+        },
+        [toWire]
+    )
+
+    // Отпустили провод на неподходящем порту — объясняем почему, а не молчим
+    const onConnectEnd = useCallback(
+        (_: unknown, state: FinalConnectionState) => {
+            setLineKind(null)
+            if (!state.fromHandle || !state.toHandle || state.isValid) return
+            const c = {
+                source: state.fromHandle.nodeId,
+                sourceHandle: state.fromHandle.id ?? null,
+                target: state.toHandle.nodeId,
+                targetHandle: state.toHandle.id ?? null,
+            }
+            const wire = toWire(c)
+            if (!wire) {
+                const kindOf = (node: string, handle: string | null | undefined) =>
+                    node === HOST_NODE_ID ? project.environments.find((e) => e.id === handle)?.kind : (handle as Protocol | undefined)
+                const a = kindOf(c.source, c.sourceHandle)
+                const b = kindOf(c.target, c.targetHandle)
+                toast.error(
+                    a && b
+                        ? t('canvas.wire.kind', { a: PROTOCOL_INFO[a].label, b: PROTOCOL_INFO[b].label })
+                        : t('canvas.wireRejected')
+                )
+                return
+            }
+            const issue = checkTopology(withWire(wire))[0]
+            toast.error(issue ? t(`canvas.wire.${issue.code}`, issue.params) : t('canvas.wireRejected'))
+        },
+        [toWire, withWire, project.environments, t]
     )
 
     const removeWire = useCallback(
@@ -715,6 +787,8 @@ function CanvasInner() {
                 ]
             case 'host':
                 return [{ label: t('canvas.addProtocol'), icon: Cable, items: protocolItems() }, 'separator', ...lineItems()]
+            case 'protocols':
+                return protocolItems()
             case 'port': {
                 const env = project.environments.find((e) => e.id === target.environmentId)
                 if (!env) return []
@@ -761,8 +835,28 @@ function CanvasInner() {
                 const profile = device.profileRef ? state.profiles[device.profileRef] : undefined
                 const wired = getDeviceWireKind(project, id)
                 const modbus = device.protocols.some((p) => getProtocolFamily(p) === 'modbus')
+                // Без перетаскивания: провод от порта ПК с тем же протоколом
+                const ports = wired ? [] : project.environments.filter((e) => device.protocols.includes(e.kind))
                 return [
                     { label: t('canvas.menu.configure'), icon: SlidersHorizontal, onSelect: () => setConfigureId(id) },
+                    ...(profile?.commissioning
+                        ? [{ label: t('commissioning.menu'), icon: Rocket, onSelect: () => setDeviceDialog({ type: 'commissioning', deviceId: id }) }]
+                        : []),
+                    ...(ports.length > 0
+                        ? [
+                              {
+                                  label: t('canvas.menu.connectTo'),
+                                  icon: Cable,
+                                  items: ports.map((e) => ({
+                                      label: PROTOCOL_INFO[e.kind].label,
+                                      color: PROTOCOL_COLORS[e.kind],
+                                      hint: describeLink(e.link),
+                                      onSelect: () =>
+                                          onConnect({ source: HOST_NODE_ID, sourceHandle: e.id, target: id, targetHandle: e.kind }),
+                                  })),
+                              },
+                          ]
+                        : []),
                     copyItem(id),
                     ...groupItems(id),
                     { label: t('canvas.menu.properties'), icon: PanelRight, onSelect: () => state.selectDevice(id) },
@@ -835,7 +929,7 @@ function CanvasInner() {
                     { label: t('canvas.menu.removeWire'), icon: Trash2, danger: true, onSelect: () => void removeWire(target.wireId) },
                 ]
         }
-    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, flow, t, hasClip, pasteNodes, copyItem, groupItems, selectedNodes])
+    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, onConnect, flow, t, hasClip, pasteNodes, copyItem, groupItems, selectedNodes])
 
     const menuTitle = useMemo(() => {
         if (!menu) return undefined
@@ -846,6 +940,7 @@ function CanvasInner() {
             return env ? PROTOCOL_INFO[env.kind].label : undefined
         }
         if (target.type === 'host') return t('canvas.host')
+        if (target.type === 'protocols') return t('canvas.addProtocol')
         if (target.type === 'wire') {
             const wire = project.canvas.wires.find((w) => w.id === target.wireId)
             return wire ? PROTOCOL_INFO[wire.kind].label : undefined
@@ -861,8 +956,16 @@ function CanvasInner() {
             setEditingNote,
             saveNote,
             openDrift: (deviceId: string) => setDeviceDialog({ type: 'drift', deviceId }),
+            hoverKind,
+            setHoverKind,
+            configurePort: (environmentId: string) => setEnvTarget({ environmentId }),
+            togglePort: (environmentId: string) => void toggleConnection(environmentId),
+            openProtocols: (e: React.MouseEvent) => {
+                e.stopPropagation()
+                openMenu(e, { type: 'protocols' })
+            },
         }),
-        [openMenu, editingNote, saveNote]
+        [openMenu, editingNote, saveNote, hoverKind, toggleConnection]
     )
 
     return (
@@ -877,6 +980,7 @@ function CanvasInner() {
                     nodes={shownNodes}
                     edges={edges}
                     nodeTypes={nodeTypes}
+                    edgeTypes={edgeTypes}
                     onNodesChange={onNodesChange}
                     nodesDraggable={shift}
                     nodesConnectable
@@ -889,7 +993,13 @@ function CanvasInner() {
                     connectionRadius={48}
                     isValidConnection={isValidConnection}
                     onConnect={onConnect}
-                    connectionLineStyle={{ stroke: 'hsl(var(--muted-foreground))', strokeWidth: 2, strokeDasharray: '5 4' }}
+                    onConnectStart={onConnectStart}
+                    onConnectEnd={onConnectEnd}
+                    connectionLineStyle={{
+                        stroke: lineKind ? PROTOCOL_COLORS[lineKind] : 'hsl(var(--muted-foreground))',
+                        strokeWidth: 2.5,
+                        strokeDasharray: '6 4',
+                    }}
                     snapToGrid
                     snapGrid={[12, 12]}
                     minZoom={0.2}
@@ -980,6 +1090,11 @@ function CanvasInner() {
                     />
                     <DriftDialog
                         open={deviceDialog.type === 'drift'}
+                        onOpenChange={(v) => !v && setDeviceDialog(null)}
+                        deviceId={deviceDialog.deviceId}
+                    />
+                    <CommissioningDialog
+                        open={deviceDialog.type === 'commissioning'}
                         onOpenChange={(v) => !v && setDeviceDialog(null)}
                         deviceId={deviceDialog.deviceId}
                     />
