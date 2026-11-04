@@ -29,7 +29,7 @@ import {
     useProjectStore,
     useUIStore,
 } from '@lib/stores'
-import { useDeviceActions, useErrorToast, useNow } from '@lib/hooks'
+import { useCtrlHotkey, useDeviceActions, useErrorToast, useNow } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation, type TranslationKey } from '@/messages'
 import { Input } from '@components/ui/input'
@@ -99,6 +99,8 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     const now = useNow(5000)
     const [query, setQuery] = useState('')
     const [commissioning, setCommissioning] = useState(false)
+    // Ctrl+F — поиск параметра, а не поиск браузера по странице
+    useCtrlHotkey('KeyF', () => (document.getElementById('parameter-search') as HTMLInputElement | null)?.select())
     const scrollRef = useRef<HTMLDivElement>(null)
     // Одна подписка на всю таблицу: перерисовка, только если сменился какой-то из словарей устройства
     const cells: DeviceCells = useProjectStore(
@@ -374,6 +376,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                         <div className="relative w-full max-w-xs">
                             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                             <Input
+                                id="parameter-search"
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
                                 onKeyDown={(e) => e.key === 'Escape' && setQuery('')}

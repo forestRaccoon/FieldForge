@@ -10,7 +10,6 @@ import {
     ReactFlow,
     ReactFlowProvider,
     applyNodeChanges,
-    useKeyPress,
     type FinalConnectionState,
     type OnConnectStartParams,
     useReactFlow,
@@ -27,9 +26,11 @@ import {
     FileInput,
     Cable,
     ClipboardPaste,
+    CopyPlus,
     Copy,
     CopyPlus as CopyIcon,
     Link as LinkIcon,
+    Keyboard,
     Maximize,
     PackageSearch,
     PanelRight,
@@ -93,6 +94,7 @@ import { ScanDialog } from '@components/project/ScanDialog'
 import { AttachDialog, type AttachRequest } from './AttachDialog'
 import { ConfigureDialog } from './ConfigureDialog'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
+import { HotkeysDialog } from './HotkeysDialog'
 import { NewDeviceDialog } from './NewDeviceDialog'
 import { WireEdge, type WireFlow } from './WireEdge'
 import { UnknownIcon, ValveIcon, VfdIcon } from './icons'
@@ -265,7 +267,6 @@ function CanvasInner() {
     const { toggleConnection } = useProjectCommands()
     const { identify } = useDeviceActions(null)
     const catalog = useProfileCatalog(true)
-    const shift = useKeyPress('Shift')
 
     const [nodes, setNodes] = useState<Node[]>(() => buildNodes(project, selectedId))
     const [selectedWire, setSelectedWire] = useState<string | null>(null)
@@ -289,6 +290,7 @@ function CanvasInner() {
     const [hoverKind, setHoverKind] = useState<Protocol | null>(null)
     /** Протокол провода, который сейчас тянут: линия на холсте — его цвета. */
     const [lineKind, setLineKind] = useState<Protocol | null>(null)
+    const [hotkeysOpen, setHotkeysOpen] = useState(false)
 
     // Буфер общий для вкладок и проектов (localStorage) — читается после монтирования
     useEffect(() => setHasClip(readClipboard() !== null), [])
@@ -359,7 +361,7 @@ function CanvasInner() {
     )
 
     // ===========================================================================
-    // ПЕРЕМЕЩЕНИЕ (Shift + ЛКМ): только координаты, наложение отклоняется
+    // ПЕРЕМЕЩЕНИЕ (перетаскивание, стрелки): только координаты, наложение отклоняется
     // ===========================================================================
 
     const onNodesChange = useCallback((changes: NodeChange[]) => {
@@ -593,8 +595,7 @@ function CanvasInner() {
 
     /** Вставка у курсора; занято — группа сдвигается вниз, пока не найдётся свободное место. */
     const pasteNodes = useCallback(
-        async (at: Point | null) => {
-            const clip = readClipboard()
+        async (at: Point | null, clip: Clip | null = readClipboard()) => {
             if (!clip) return
             const items = [
                 ...clip.devices.map((d) => ({ ...d.position, ...DEVICE_SIZE })),
@@ -624,27 +625,82 @@ function CanvasInner() {
         [flow, showError, t]
     )
 
-    // Delete — выделенное; Ctrl+C / Ctrl+V — копирование и вставка (в полях ввода — как обычно)
+    /** Ctrl+D: копия рядом с оригиналом; буфер обмена не меняется. */
+    const duplicateNodes = useCallback(
+        (ids: string[]) => {
+            const clip = makeClip(project, new Set(ids))
+            if (!clip) return
+            const items = [...clip.devices.map((d) => d.position), ...clip.notes.map((n) => n.position)]
+            const at = { x: Math.min(...items.map((p) => p.x)) + GRID * 2, y: Math.min(...items.map((p) => p.y)) + GRID * 2 }
+            void pasteNodes(at, clip)
+        },
+        [project, pasteNodes]
+    )
+
+    /** Стрелки: сдвиг выделенного на шаг сетки (Shift — на пять). */
+    const nudgeNodes = useCallback(
+        (picked: Node[], dx: number, dy: number) => {
+            const moved = picked.map((n) => ({ ...n, position: { x: n.position.x + dx, y: n.position.y + dy } }))
+            if (overlapping(moved).length > 0) return toast.warning(t('canvas.overlap'))
+            const positions = Object.fromEntries(moved.map((n) => [n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) }]))
+            void apply(() => runtimeApi.updateCanvas({ positions }))
+        },
+        [overlapping, apply, t]
+    )
+
+    // Клавиши схемы (в полях ввода и открытых окнах — как обычно): шпаргалка — F1 или «?»
     useEffect(() => {
+        const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
         const onKey = (e: KeyboardEvent) => {
-            if (isTyping()) return
-            if (e.key === 'Delete' || e.key === 'Backspace') {
+            if (menu || isTyping() || document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+            const ctrl = e.ctrlKey || e.metaKey
+            const single = selectedNodes.length === 1 ? selectedNodes[0] : null
+            if (e.key === 'F1' || (e.key === '?' && !ctrl)) {
+                e.preventDefault()
+                setHotkeysOpen(true)
+            } else if (e.key === 'Delete' || e.key === 'Backspace') {
                 if (selectedWire) void removeWire(selectedWire)
                 else void removeSelected(selectedNodes)
-                return
-            }
-            if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return
-            if (e.code === 'KeyC' && selectedNodes.length > 0) {
+            } else if (e.key === 'Escape') {
+                setSelectedWire(null)
+                setNodes((prev) => (prev.some((n) => n.selected) ? prev.map((n) => ({ ...n, selected: false })) : prev))
+                useProjectStore.getState().selectDevice(null)
+            } else if (e.key === 'Enter' && single?.type === 'device') {
                 e.preventDefault()
-                copyNodes(selectedNodes.map((n) => n.id))
-            } else if (e.code === 'KeyV' && readClipboard()) {
+                setConfigureId(single.id)
+            } else if (e.key === 'F2' && single) {
                 e.preventDefault()
-                void pasteNodes(null)
+                if (single.type === 'note') setEditingNote(single.id)
+                else if (single.type === 'device') {
+                    // Имя правится в боковой панели: она появляется после выбора устройства
+                    useProjectStore.getState().selectDevice(single.id)
+                    requestAnimationFrame(() => (document.getElementById('device-name') as HTMLInputElement | null)?.select())
+                }
+            } else if (e.key in ARROWS && !ctrl && selectedNodes.length > 0) {
+                e.preventDefault()
+                const [x, y] = ARROWS[e.key]
+                const step = GRID * (e.shiftKey ? 5 : 1)
+                nudgeNodes(selectedNodes, x * step, y * step)
+            } else if (ctrl && !e.altKey && !e.shiftKey) {
+                if (e.code === 'KeyC' && selectedNodes.length > 0) {
+                    e.preventDefault()
+                    copyNodes(selectedNodes.map((n) => n.id))
+                } else if (e.code === 'KeyV' && readClipboard()) {
+                    e.preventDefault()
+                    void pasteNodes(null)
+                } else if (e.code === 'KeyD' && selectedNodes.length > 0) {
+                    e.preventDefault()
+                    duplicateNodes(selectedNodes.map((n) => n.id))
+                } else if (e.code === 'KeyA') {
+                    e.preventDefault()
+                    setSelectedWire(null)
+                    setNodes((prev) => prev.map((n) => ({ ...n, selected: n.id !== HOST_NODE_ID })))
+                }
             }
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-    }, [selectedWire, selectedNodes, removeWire, removeSelected, copyNodes, pasteNodes])
+    }, [menu, selectedWire, selectedNodes, removeWire, removeSelected, copyNodes, pasteNodes, duplicateNodes, nudgeNodes])
 
     // ===========================================================================
     // КОНТЕКСТНЫЕ МЕНЮ
@@ -721,6 +777,20 @@ function CanvasInner() {
         [selectedNodes, copyNodes, t]
     )
 
+    /** Дублировать: как копирование — выделенное целиком или один узел. */
+    const duplicateItem = useCallback(
+        (id: string): MenuEntry => {
+            const inSelection = selectedNodes.some((n) => n.id === id) && selectedNodes.length > 1
+            return {
+                label: t('canvas.menu.duplicate'),
+                icon: CopyPlus,
+                hint: 'Ctrl+D',
+                onSelect: () => duplicateNodes(inSelection ? selectedNodes.map((n) => n.id) : [id]),
+            }
+        },
+        [selectedNodes, duplicateNodes, t]
+    )
+
     /** Узел в выделении из нескольких — удалить всё выделенное. */
     const groupItems = useCallback(
         (id: string): MenuEntry[] =>
@@ -729,6 +799,7 @@ function CanvasInner() {
                     {
                         label: t('canvas.menu.removeSelected', { count: selectedNodes.length }),
                         icon: Trash2,
+                        hint: 'Delete',
                         danger: true,
                         onSelect: () => void removeSelected(selectedNodes),
                     },
@@ -780,10 +851,11 @@ function CanvasInner() {
             }
             case 'note':
                 return [
-                    { label: t('canvas.menu.editNote'), icon: PencilLine, onSelect: () => setEditingNote(target.noteId) },
+                    { label: t('canvas.menu.editNote'), icon: PencilLine, hint: 'F2', onSelect: () => setEditingNote(target.noteId) },
                     copyItem(target.noteId),
+                    duplicateItem(target.noteId),
                     ...groupItems(target.noteId),
-                    { label: t('canvas.menu.removeNote'), icon: Trash2, danger: true, onSelect: () => saveNote(target.noteId, '') },
+                    { label: t('canvas.menu.removeNote'), icon: Trash2, danger: true, hint: 'Delete', onSelect: () => saveNote(target.noteId, '') },
                 ]
             case 'host':
                 return [{ label: t('canvas.addProtocol'), icon: Cable, items: protocolItems() }, 'separator', ...lineItems()]
@@ -838,7 +910,7 @@ function CanvasInner() {
                 // Без перетаскивания: провод от порта ПК с тем же протоколом
                 const ports = wired ? [] : project.environments.filter((e) => device.protocols.includes(e.kind))
                 return [
-                    { label: t('canvas.menu.configure'), icon: SlidersHorizontal, onSelect: () => setConfigureId(id) },
+                    { label: t('canvas.menu.configure'), icon: SlidersHorizontal, hint: 'Enter', onSelect: () => setConfigureId(id) },
                     ...(profile?.commissioning
                         ? [{ label: t('commissioning.menu'), icon: Rocket, onSelect: () => setDeviceDialog({ type: 'commissioning', deviceId: id }) }]
                         : []),
@@ -858,6 +930,7 @@ function CanvasInner() {
                           ]
                         : []),
                     copyItem(id),
+                    duplicateItem(id),
                     ...groupItems(id),
                     { label: t('canvas.menu.properties'), icon: PanelRight, onSelect: () => state.selectDevice(id) },
                     'separator',
@@ -921,15 +994,15 @@ function CanvasInner() {
                     ...(wired
                         ? [{ label: t('canvas.menu.detach'), icon: Unplug, onSelect: () => void apply(() => runtimeApi.detachDevice(id)) }]
                         : []),
-                    { label: t('device.delete'), icon: Trash2, danger: true, onSelect: () => void removeDevice(id) },
+                    { label: t('device.delete'), icon: Trash2, danger: true, hint: 'Delete', onSelect: () => void removeDevice(id) },
                 ]
             }
             case 'wire':
                 return [
-                    { label: t('canvas.menu.removeWire'), icon: Trash2, danger: true, onSelect: () => void removeWire(target.wireId) },
+                    { label: t('canvas.menu.removeWire'), icon: Trash2, danger: true, hint: 'Delete', onSelect: () => void removeWire(target.wireId) },
                 ]
         }
-    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, onConnect, flow, t, hasClip, pasteNodes, copyItem, groupItems, selectedNodes])
+    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, onConnect, flow, t, hasClip, pasteNodes, copyItem, duplicateItem, groupItems, selectedNodes])
 
     const menuTitle = useMemo(() => {
         if (!menu) return undefined
@@ -971,7 +1044,7 @@ function CanvasInner() {
     return (
         <CanvasContext.Provider value={actions}>
             <div
-                className={cn('ff-canvas relative h-full w-full bg-background', shift && 'ff-canvas-move')}
+                className="ff-canvas relative h-full w-full bg-background"
                 onMouseMove={(e) => {
                     pointer.current = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY })
                 }}
@@ -982,10 +1055,13 @@ function CanvasInner() {
                     nodeTypes={nodeTypes}
                     edgeTypes={edgeTypes}
                     onNodesChange={onNodesChange}
-                    nodesDraggable={shift}
+                    nodesDraggable
+                    nodeDragThreshold={4}
                     nodesConnectable
                     elementsSelectable
-                    selectionKeyCode="Shift"
+                    selectionOnDrag
+                    panOnDrag={[1]}
+                    panActivationKeyCode="Space"
                     multiSelectionKeyCode={['Control', 'Meta']}
                     onSelectionChange={onSelectionChange}
                     deleteKeyCode={null}
@@ -1042,14 +1118,22 @@ function CanvasInner() {
                     <Controls showInteractive={false} position="bottom-left" />
                 </ReactFlow>
 
-                <div className="pointer-events-none absolute bottom-3 right-3 max-w-[60%] rounded-md border bg-card/80 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                    {t('canvas.help')}
-                </div>
+                <button
+                    type="button"
+                    onClick={() => setHotkeysOpen(true)}
+                    title={t('canvas.keys.title')}
+                    className="absolute bottom-3 right-3 flex items-center gap-1.5 rounded-md border bg-card/80 px-2.5 py-1.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                    <Keyboard className="h-3.5 w-3.5" />
+                    {t('canvas.keys.button')}
+                    <kbd className="rounded border bg-muted px-1 font-mono text-[10px]">F1</kbd>
+                </button>
 
                 {menu && <ContextMenu x={menu.x} y={menu.y} title={menuTitle} items={menuItems} onClose={closeMenu} />}
             </div>
 
             <EnvironmentDialog target={envTarget} onClose={() => setEnvTarget(null)} />
+            <HotkeysDialog open={hotkeysOpen} onOpenChange={setHotkeysOpen} />
             <ScanDialog environmentId={scanEnv} onClose={() => setScanEnv(null)} />
             <NewDeviceDialog position={newDeviceAt} onClose={() => setNewDeviceAt(null)} />
             <AttachDialog request={attach} onClose={() => setAttach(null)} />

@@ -99,10 +99,6 @@
     cursor: pointer;
 }
 
-.ff-canvas-move .react-flow__node {
-    cursor: move;
-}
-
 /* Рамки вокруг выделенной группы нет: выделение видно по самим узлам, Shift + перетаскивание любого из них двигает группу */
 .ff-canvas .react-flow__nodesselection-rect {
     display: none;
