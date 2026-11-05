@@ -6,6 +6,7 @@ import { AlertTriangle, Check, ChevronLeft, ChevronRight, ListChecks, Loader2, R
 import {
     COMMISSIONING_STEPS,
     SECTION_NAMES,
+    getDiagramKeys,
     getFieldKey,
     getParameterDefault,
     getProtocolFamily,
@@ -15,6 +16,7 @@ import {
     isConnectionParameter,
     isReadable,
     matchesCondition,
+    type CommissioningDiagram,
     type CommissioningPreset,
     type CommissioningRole,
     type CommissioningStep,
@@ -44,6 +46,7 @@ import { ParameterCell } from '@components/device/ParameterCell'
 import { ParameterContextProvider, type ParameterContextValue } from '@components/device/ParameterContext'
 import { cellState, type DeviceCells } from '@components/device/parameter-model'
 import { SaveTemplateDialog } from '@components/project/SaveTemplateDialog'
+import { StepDiagrams, type DiagramEnv } from './diagrams'
 
 interface CommissioningDialogProps {
     open: boolean
@@ -70,6 +73,8 @@ interface PlanRow {
 }
 
 const SUMMARY = -1
+const NO_DIAGRAMS: CommissioningDiagram[] = []
+const fieldId = (key: string) => `cm-field-${key}`
 
 /** Условия показа: значение источника ещё не известно — поле показывается (лучше лишнее, чем пропущенное). */
 function shown(when: Record<string, VariantCondition> | undefined, valueOf: (key: string) => number | undefined): boolean {
@@ -131,12 +136,36 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
                     const field = byKey.get(getFieldKey(f))
                     return field && family && hasFamilyAddress(field.parameter, family) ? [{ ...field, when: typeof f === 'string' ? undefined : f.when }] : []
                 }),
+                diagrams: step.diagrams ?? NO_DIAGRAMS,
             })),
         [commissioning, byKey, family]
     )
     const visibleSteps = steps
-        .map((s, i) => ({ ...s, index: i, fields: s.fields.filter((f) => shown(f.when, valueOf)) }))
+        .map((s, i) => ({
+            ...s,
+            index: i,
+            fields: s.fields.filter((f) => shown(f.when, valueOf)),
+            diagrams: s.diagrams.filter((d) => shown(d.when, valueOf)),
+        }))
         .filter((s) => s.fields.length > 0 && shown(s.step.when, valueOf))
+
+    // Связь поля и схемы: наведение или фокус подсвечивают пару, щелчок по схеме ведёт к полю (и на его шаг)
+    const [hoverKey, setHoverKey] = useState<string | null>(null)
+    const [focusKey, setFocusKey] = useState<string | null>(null)
+    const [pendingFocus, setPendingFocus] = useState<string | null>(null)
+    const fieldStep = useMemo(() => {
+        const map = new Map<string, number>()
+        steps.forEach((s, i) => s.fields.forEach((f) => map.set(f.parameter.key, i)))
+        return map
+    }, [steps])
+    useEffect(() => {
+        if (!pendingFocus) return
+        const row = document.getElementById(fieldId(pendingFocus))
+        row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        row?.querySelector<HTMLElement>('input, button, [role="combobox"]')?.focus()
+        if (row) setFocusKey(pendingFocus)
+        setPendingFocus(null)
+    }, [pendingFocus, index])
 
     // Всё, что мастер показывает и проверяет, читается один раз при открытии: поля, условия, источники вариантов, роли
     useEffect(() => {
@@ -145,6 +174,8 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
         setVisited(new Set([0]))
         setSkipDefaults(new Set())
         setWritten(false)
+        setHoverKey(null)
+        setFocusKey(null)
     }, [open])
 
     const started = useRef(false)
@@ -162,6 +193,7 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
                 for (const k of Object.keys(f.when ?? {})) keys.add(k)
             }
             for (const k of Object.keys(s.step.when ?? {})) keys.add(k)
+            for (const d of s.diagrams) for (const k of [...getDiagramKeys(d), ...Object.keys(d.when ?? {})]) keys.add(k)
         }
         for (const k of Object.values(commissioning.roles ?? {})) keys.add(k)
         for (const k of getVariantSourceKeys(steps.flatMap((s) => s.fields.map((f) => f.parameter)))) keys.add(k)
@@ -242,6 +274,24 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
     const atSummary = index === SUMMARY
     const position = visibleSteps.findIndex((s) => s.index === index)
     const current = atSummary ? null : visibleSteps[position] ?? visibleSteps[0] ?? null
+
+    const env: DiagramEnv = {
+        valueOf,
+        edited: (key) => cells.edits?.[key] !== undefined,
+        param: (key) => byKey.get(key)?.parameter,
+        roles: commissioning.roles ?? {},
+        active: hoverKey ?? focusKey,
+        hover: setHoverKey,
+        pick: (key) => {
+            const target = fieldStep.get(key)
+            if (target === undefined) return
+            if (current?.index !== target) go(target)
+            setPendingFocus(key)
+        },
+        canPick: (key) => fieldStep.has(key),
+        t,
+        locale,
+    }
 
     const go = (next: number) => {
         setIndex(next)
@@ -405,13 +455,33 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
                                             ) : null
                                         )}
 
-                                        <div className="mt-4 divide-y divide-border/50 rounded-md border">
-                                            {current.fields.map((f) => (
-                                                <FieldRow key={f.parameter.key} field={f} cells={cells} />
-                                            ))}
+                                        <div
+                                            className={cn(
+                                                'mt-4 gap-4',
+                                                current.diagrams.length > 0 && 'grid xl:grid-cols-[minmax(0,1fr)_340px]'
+                                            )}
+                                        >
+                                            <div className="min-w-0">
+                                                <div className="divide-y divide-border/50 rounded-md border">
+                                                    {current.fields.map((f) => (
+                                                        <FieldRow
+                                                            key={f.parameter.key}
+                                                            field={f}
+                                                            cells={cells}
+                                                            active={(hoverKey ?? focusKey) === f.parameter.key}
+                                                            onHover={setHoverKey}
+                                                            onFocusKey={setFocusKey}
+                                                        />
+                                                    ))}
+                                                </div>
+                                                <WarningList warnings={stepWarnings(current.fields.map((f) => f.parameter.key))} />
+                                            </div>
+                                            {current.diagrams.length > 0 && (
+                                                <div className="mt-4 xl:sticky xl:top-0 xl:mt-0 xl:self-start">
+                                                    <StepDiagrams diagrams={current.diagrams} env={env} />
+                                                </div>
+                                            )}
                                         </div>
-
-                                        <WarningList warnings={stepWarnings(current.fields.map((f) => f.parameter.key))} />
                                     </>
                                 ) : (
                                     <p className="text-sm text-muted-foreground">{t('commissioning.empty')}</p>
@@ -485,8 +555,17 @@ function StepMark({ n, warn, done }: { n: number; warn: boolean; done: boolean }
     )
 }
 
+interface FieldRowProps {
+    field: Field
+    cells: DeviceCells
+    /** Подсвечено вместе с элементом схемы. */
+    active: boolean
+    onHover: (key: string | null) => void
+    onFocusKey: (key: string | null) => void
+}
+
 /** Поле шага: название и описание, ячейка значения; под ней — значение по умолчанию (запишется, если поле пропустить). */
-function FieldRow({ field, cells }: { field: Field; cells: DeviceCells }) {
+function FieldRow({ field, cells, active, onHover, onFocusKey }: FieldRowProps) {
     const { t, locale } = useTranslation()
     const p = field.parameter
     const description = localizeOptional(p.description, locale)
@@ -500,7 +579,19 @@ function FieldRow({ field, cells }: { field: Field; cells: DeviceCells }) {
     else if (fallback !== undefined) hint = t('commissioning.field.default', { value: withUnit(p, fallback, locale, t) })
 
     return (
-        <div className="grid grid-cols-[minmax(0,1fr)_16rem] items-start gap-4 px-3 py-2">
+        <div
+            id={fieldId(p.key)}
+            onMouseEnter={() => onHover(p.key)}
+            onMouseLeave={() => onHover(null)}
+            onFocusCapture={() => onFocusKey(p.key)}
+            onBlurCapture={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onFocusKey(null)
+            }}
+            className={cn(
+                'grid grid-cols-[minmax(0,1fr)_16rem] items-start gap-4 px-3 py-2 transition-colors',
+                active && 'bg-sky-400/10 shadow-[inset_2px_0_0] shadow-sky-400'
+            )}
+        >
             <div className="min-w-0 pt-1">
                 <div className="text-sm">
                     {localize(p.name, locale)} <span className="font-mono text-xs text-muted-foreground">{p.key}</span>

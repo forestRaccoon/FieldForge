@@ -71,3 +71,12 @@ export function checkMotorData(v: MotorData): CommissioningWarning[] {
     }
     return out
 }
+
+/**
+ * Время разгона и торможения до рабочей частоты top: в параметрах ПЧ оно задано до базовой частоты
+ * (обычно максимальной, у ATV — номинальной частоты двигателя), а рампа линейная.
+ */
+export function rampTimes(r: { top: number; base: number; accel: number; decel: number }): { up: number; down: number } {
+    const k = r.base > 0 ? r.top / r.base : 1
+    return { up: r.accel * k, down: r.decel * k }
+}

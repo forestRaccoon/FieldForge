@@ -766,6 +766,11 @@
                     "f1_03",
                     "f1_04",
                     "f1_05"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "nameplate"
+                    }
                 ]
             },
             {
@@ -776,6 +781,18 @@
                 },
                 "fields": [
                     "f1_37"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "autotune",
+                        "key": "f1_37",
+                        "rotating": [
+                            2
+                        ],
+                        "static": [
+                            1
+                        ]
+                    }
                 ]
             },
             {
@@ -807,6 +824,88 @@
                         }
                     },
                     "f0_09"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "source",
+                        "key": "f0_02",
+                        "keypad": [
+                            0
+                        ],
+                        "terminals": [
+                            1
+                        ],
+                        "network": [
+                            2
+                        ],
+                        "wiring": {
+                            "key": "f4_11",
+                            "common": "COM",
+                            "inputs": [
+                                {
+                                    "label": "FWD",
+                                    "key": "f4_00"
+                                },
+                                {
+                                    "label": "REV",
+                                    "key": "f4_01"
+                                },
+                                {
+                                    "label": "S1",
+                                    "key": "f4_02"
+                                },
+                                {
+                                    "label": "S2",
+                                    "key": "f4_03"
+                                },
+                                {
+                                    "label": "S3",
+                                    "key": "f4_04"
+                                },
+                                {
+                                    "label": "S4",
+                                    "key": "f4_05"
+                                }
+                            ],
+                            "twoWire": {
+                                "values": [
+                                    0,
+                                    1
+                                ],
+                                "forward": {
+                                    "functions": [
+                                        1
+                                    ]
+                                },
+                                "reverse": {
+                                    "functions": [
+                                        2
+                                    ]
+                                }
+                            },
+                            "threeWire": {
+                                "values": [
+                                    2,
+                                    3
+                                ],
+                                "forward": {
+                                    "functions": [
+                                        1
+                                    ]
+                                },
+                                "reverse": {
+                                    "functions": [
+                                        2
+                                    ]
+                                },
+                                "stop": {
+                                    "functions": [
+                                        3
+                                    ]
+                                }
+                            }
+                        }
+                    }
                 ]
             },
             {
@@ -909,6 +1008,46 @@
                             "f4_20": 10
                         }
                     }
+                ],
+                "diagrams": [
+                    {
+                        "kind": "analog",
+                        "when": {
+                            "f0_03": [
+                                2
+                            ]
+                        },
+                        "label": "FIV",
+                        "unit": "V",
+                        "range": [
+                            0,
+                            10
+                        ],
+                        "inputMin": "f4_13",
+                        "inputMax": "f4_15",
+                        "outputMin": "f4_14",
+                        "outputMax": "f4_16",
+                        "frequency": "f0_10"
+                    },
+                    {
+                        "kind": "analog",
+                        "when": {
+                            "f0_03": [
+                                3
+                            ]
+                        },
+                        "label": "FIC",
+                        "unit": "V",
+                        "range": [
+                            0,
+                            10
+                        ],
+                        "inputMin": "f4_18",
+                        "inputMax": "f4_20",
+                        "outputMin": "f4_19",
+                        "outputMax": "f4_21",
+                        "frequency": "f0_10"
+                    }
                 ]
             },
             {
@@ -921,6 +1060,22 @@
                     "f0_18",
                     "f6_00",
                     "f6_10"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "ramp",
+                        "maxFrequency": "f0_10",
+                        "highSpeed": "f0_12",
+                        "lowSpeed": "f0_14",
+                        "accel": "f0_17",
+                        "decel": "f0_18",
+                        "stop": {
+                            "key": "f6_10",
+                            "coast": [
+                                1
+                            ]
+                        }
+                    }
                 ]
             },
             {
@@ -933,6 +1088,43 @@
                     "f5_02",
                     "f5_03",
                     "f5_07"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "terminals",
+                        "inputs": [
+                            {
+                                "label": "S1",
+                                "key": "f4_02"
+                            },
+                            {
+                                "label": "S2",
+                                "key": "f4_03"
+                            },
+                            {
+                                "label": "S3",
+                                "key": "f4_04"
+                            },
+                            {
+                                "label": "S4",
+                                "key": "f4_05"
+                            }
+                        ],
+                        "outputs": [
+                            {
+                                "label": "RA-RB-RC",
+                                "key": "f5_02"
+                            },
+                            {
+                                "label": "TA-TC",
+                                "key": "f5_03"
+                            },
+                            {
+                                "label": "FOV",
+                                "key": "f5_07"
+                            }
+                        ]
+                    }
                 ]
             },
             {

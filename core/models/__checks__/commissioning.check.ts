@@ -46,4 +46,51 @@ assert.ok(
 )
 assert.ok(messages({ steps: [{ id: 'motor', fields: ['accel_time'] }], roles: { 'motor.ratedSpeed': 'control_place' } }).some((m) => m.includes('numeric')))
 
+// Схемы шага: числа на графиках — numeric, выбор вариантов — enum; ключи схемы читаются при открытии
+const withDiagrams = (diagrams: unknown[], roles?: object) => ({ steps: [{ id: 'limits', fields: ['accel_time'], diagrams }], roles })
+const ramp = { kind: 'ramp', maxFrequency: 'max_frequency', accel: 'accel_time', decel: 'decel_time', stop: { key: 'control_place', coast: [1] } }
+const drawn = parse(
+    withDiagrams(
+        [
+            ramp,
+            { kind: 'nameplate' },
+            { kind: 'analog', label: 'AI1', unit: 'V', range: [0, 10], inputMin: 'accel_time', inputMax: 'decel_time', when: { control_place: [1] } },
+            { kind: 'terminals', outputs: [{ label: 'R1', key: 'control_place' }] },
+            {
+                kind: 'source',
+                key: 'control_place',
+                terminals: [1],
+                wiring: {
+                    key: 'control_place',
+                    common: 'COM',
+                    inputs: [{ label: 'DI1', key: 'run_command' }],
+                    twoWire: { values: [0], forward: { functions: [1] } },
+                    threeWire: { values: [1], forward: 'DI2', stop: 'DI1' },
+                },
+            },
+        ],
+        { 'motor.ratedCurrent': 'motor_rated_current' }
+    )
+)
+assert.ok(drawn.ok, JSON.stringify(!drawn.ok && drawn.issues))
+const analog = drawn.profile.commissioning?.steps[0].diagrams?.[2]
+assert.equal(analog?.kind === 'analog' && analog.output, 'percent', 'по умолчанию точки задания — в процентах')
+
+assert.ok(messages(withDiagrams([{ ...ramp, accel: 'control_place' }])).some((m) => m.includes('должен быть numeric')))
+assert.ok(messages(withDiagrams([{ ...ramp, decel: 'nope' }])).some((m) => m.includes('"nope" не найден')))
+assert.ok(messages(withDiagrams([{ kind: 'nameplate' }])).some((m) => m.includes('роли motor')))
+assert.ok(
+    messages(withDiagrams([{ kind: 'analog', label: 'AI1', unit: 'V', range: [10, 0], inputMin: 'accel_time', inputMax: 'decel_time' }])).some(
+        (m) => m.includes('нижняя граница')
+    )
+)
+assert.ok(messages(withDiagrams([{ kind: 'terminals' }])).some((m) => m.includes('inputs и/или outputs')))
+assert.ok(
+    messages(
+        withDiagrams([
+            { kind: 'source', key: 'control_place', wiring: { key: 'control_place', common: 'COM', twoWire: { values: [0], forward: { functions: [1] } } } },
+        ])
+    ).some((m) => m.includes('wiring.inputs'))
+)
+
 console.log('commissioning schema: ok')

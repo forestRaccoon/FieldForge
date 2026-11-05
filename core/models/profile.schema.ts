@@ -631,6 +631,107 @@ const CommissioningPresetSchema = z
     .strict()
 export type CommissioningPreset = z.infer<typeof CommissioningPresetSchema>
 
+/** Значения параметра, которые у разных ПЧ означают одно и то же: «выбег», «клеммы», «с вращением». */
+const ValueSetSchema = z.array(z.number().finite()).min(1)
+
+/** Клемма на схеме: подпись как на ПЧ и параметр её функции. */
+const TerminalSchema = z.object({ label: z.string().min(1).max(16), key: z.string().min(1) }).strict()
+
+/** Клемма команды: постоянная («DI1») или та, которой сейчас назначена функция (значения параметров клемм). */
+const WiringTerminalSchema = z.union([z.string().min(1).max(16), z.object({ functions: ValueSetSchema }).strict()])
+export type WiringTerminal = z.infer<typeof WiringTerminalSchema>
+
+const WiringModeSchema = z
+    .object({
+        values: ValueSetSchema,
+        forward: WiringTerminalSchema,
+        reverse: WiringTerminalSchema.optional(),
+        stop: WiringTerminalSchema.optional(),
+    })
+    .strict()
+
+const DiagramWhen = { when: CommissioningWhenSchema.optional() }
+
+/**
+ * Живые схемы шага. Рисует их приложение, профиль только говорит, какие параметры куда подставить:
+ * у ПЧ разные параметры, а картинка одна. Параметры схемы читаются вместе с полями шага.
+ */
+const CommissioningDiagramSchema = z.discriminatedUnion('kind', [
+    /** Шильдик — по ролям motor.* из commissioning.roles, плюс схема соединения обмоток. */
+    z.object({ kind: z.literal('nameplate'), ...DiagramWhen }).strict(),
+    z
+        .object({
+            kind: z.literal('autotune'),
+            ...DiagramWhen,
+            key: z.string().min(1),
+            rotating: ValueSetSchema.optional(),
+            static: ValueSetSchema.optional(),
+        })
+        .strict(),
+    /** Откуда команды пуска; при управлении с клемм — подключение кнопок (2- или 3-проводное). */
+    z
+        .object({
+            kind: z.literal('source'),
+            ...DiagramWhen,
+            key: z.string().min(1),
+            keypad: ValueSetSchema.optional(),
+            terminals: ValueSetSchema.optional(),
+            network: ValueSetSchema.optional(),
+            wiring: z
+                .object({
+                    key: z.string().min(1),
+                    common: z.string().min(1).max(16),
+                    inputs: z.array(TerminalSchema).optional(),
+                    twoWire: WiringModeSchema,
+                    threeWire: WiringModeSchema.optional(),
+                })
+                .strict()
+                .optional(),
+        })
+        .strict(),
+    /** Масштаб аналогового входа: две точки «сигнал → задание»; за ними — значение крайней точки. */
+    z
+        .object({
+            kind: z.literal('analog'),
+            ...DiagramWhen,
+            label: z.string().min(1).max(16),
+            unit: z.enum(['V', 'mA']),
+            range: z.tuple([z.number().finite(), z.number().finite()]),
+            inputMin: z.string().min(1),
+            inputMax: z.string().min(1),
+            /** Точки задания — в процентах (100 % — frequency) или сразу частотой (ATV: LSP и HSP). */
+            output: z.enum(['percent', 'frequency']).default('percent'),
+            outputMin: z.string().min(1).optional(),
+            outputMax: z.string().min(1).optional(),
+            frequency: z.string().min(1).optional(),
+        })
+        .strict(),
+    /** Разгон, работа, торможение или выбег; время в параметрах — до base (по умолчанию до максимальной частоты). */
+    z
+        .object({
+            kind: z.literal('ramp'),
+            ...DiagramWhen,
+            maxFrequency: z.string().min(1),
+            highSpeed: z.string().min(1).optional(),
+            lowSpeed: z.string().min(1).optional(),
+            base: z.string().min(1).optional(),
+            accel: z.string().min(1),
+            decel: z.string().min(1),
+            stop: z.object({ key: z.string().min(1), coast: ValueSetSchema }).strict().optional(),
+        })
+        .strict(),
+    /** Клеммник: функции входов и выходов. */
+    z
+        .object({
+            kind: z.literal('terminals'),
+            ...DiagramWhen,
+            inputs: z.array(TerminalSchema).optional(),
+            outputs: z.array(TerminalSchema).optional(),
+        })
+        .strict(),
+])
+export type CommissioningDiagram = z.infer<typeof CommissioningDiagramSchema>
+
 const CommissioningStepSchema = z
     .object({
         id: z.string().regex(/^[a-z][a-zA-Z0-9-]*$/, 'id шага: латиница, цифры и дефис').max(64),
@@ -639,6 +740,7 @@ const CommissioningStepSchema = z
         when: CommissioningWhenSchema.optional(),
         fields: z.array(CommissioningFieldSchema).min(1),
         presets: z.array(CommissioningPresetSchema).optional(),
+        diagrams: z.array(CommissioningDiagramSchema).optional(),
     })
     .strict()
 export type CommissioningStep = z.infer<typeof CommissioningStepSchema>
@@ -653,6 +755,31 @@ export type Commissioning = z.infer<typeof CommissioningSchema>
 
 export function getFieldKey(field: CommissioningField): string {
     return typeof field === 'string' ? field : field.key
+}
+
+/** Параметры, которые показывает схема (без условия when): читаются при открытии мастера. */
+export function getDiagramKeys(d: CommissioningDiagram): string[] {
+    const keys: (string | undefined)[] = []
+    switch (d.kind) {
+        case 'nameplate':
+            break
+        case 'autotune':
+            keys.push(d.key)
+            break
+        case 'source':
+            keys.push(d.key, d.wiring?.key, ...(d.wiring?.inputs ?? []).map((t) => t.key))
+            break
+        case 'analog':
+            keys.push(d.inputMin, d.inputMax, d.outputMin, d.outputMax, d.frequency)
+            break
+        case 'ramp':
+            keys.push(d.maxFrequency, d.highSpeed, d.lowSpeed, d.base, d.accel, d.decel, d.stop?.key)
+            break
+        case 'terminals':
+            keys.push(...[...(d.inputs ?? []), ...(d.outputs ?? [])].map((t) => t.key))
+            break
+    }
+    return keys.filter((k): k is string => k !== undefined)
 }
 
 // =============================================================================
@@ -1028,11 +1155,70 @@ function checkCommissioning(c: Commissioning, byKey: Map<string, Located>, add: 
                 if (!keys.has(key)) add([...at, 'presets', pi, 'values', key], `Параметр "${key}" не входит в поля шага`)
             }
         })
+        step.diagrams?.forEach((d, di) => checkDiagram(d, [...at, 'diagrams', di]))
     })
     for (const [role, key] of Object.entries(c.roles ?? {})) {
         const p = byKey.get(key)?.parameter
         if (!p) add(['commissioning', 'roles', role], `Параметр "${key}" не найден`)
         else if (p.valueType !== 'numeric') add(['commissioning', 'roles', role], `Параметр "${key}" должен быть numeric`)
+    }
+
+    // Схема показывает значения: параметры читаются; числа на графиках — numeric, выбор вариантов — по числу
+    function readable(key: string, path: Path, numeric: boolean): void {
+        const p = byKey.get(key)?.parameter
+        if (!p) add(path, `Параметр "${key}" не найден`)
+        else if (!isReadable(p)) add(path, `Параметр "${key}" не читается`)
+        else if (numeric && p.valueType !== 'numeric') add(path, `Параметр "${key}" должен быть numeric`)
+        else if (!numeric && p.valueType !== 'enum' && p.valueType !== 'numeric' && p.valueType !== 'digits') {
+            add(path, `Параметр "${key}" должен быть числовым (enum, numeric или digits)`)
+        }
+    }
+    function checkDiagram(d: CommissioningDiagram, at: Path): void {
+        if (d.when) checkWhen(d.when, [...at, 'when'])
+        const numbers = (keys: Partial<Record<string, string>>) => {
+            for (const [slot, key] of Object.entries(keys)) if (key) readable(key, [...at, slot], true)
+        }
+        switch (d.kind) {
+            case 'nameplate':
+                if (!Object.keys(c.roles ?? {}).some((r) => r.startsWith('motor.'))) {
+                    add(at, 'Шильдику нужны роли motor.* в commissioning.roles')
+                }
+                break
+            case 'autotune':
+                readable(d.key, [...at, 'key'], false)
+                break
+            case 'source':
+                readable(d.key, [...at, 'key'], false)
+                if (d.wiring) {
+                    const w = d.wiring
+                    readable(w.key, [...at, 'wiring', 'key'], false)
+                    w.inputs?.forEach((t, i) => readable(t.key, [...at, 'wiring', 'inputs', i, 'key'], false))
+                    const modes = [w.twoWire, w.threeWire].filter((m) => m !== undefined)
+                    const byFunction = modes.some((m) => [m.forward, m.reverse, m.stop].some((r) => r !== undefined && typeof r !== 'string'))
+                    if (byFunction && !w.inputs?.length) add([...at, 'wiring', 'inputs'], 'Клеммы по функциям ищутся среди wiring.inputs — список пуст')
+                }
+                break
+            case 'analog':
+                numbers({ inputMin: d.inputMin, inputMax: d.inputMax, outputMin: d.outputMin, outputMax: d.outputMax, frequency: d.frequency })
+                if (d.range[0] >= d.range[1]) add([...at, 'range'], 'range: нижняя граница должна быть меньше верхней')
+                break
+            case 'ramp':
+                numbers({
+                    maxFrequency: d.maxFrequency,
+                    highSpeed: d.highSpeed,
+                    lowSpeed: d.lowSpeed,
+                    base: d.base,
+                    accel: d.accel,
+                    decel: d.decel,
+                })
+                if (d.stop) readable(d.stop.key, [...at, 'stop', 'key'], false)
+                break
+            case 'terminals':
+                if (!d.inputs?.length && !d.outputs?.length) add(at, 'Клеммнику нужны inputs и/или outputs')
+                d.inputs?.forEach((t, i) => readable(t.key, [...at, 'inputs', i, 'key'], false))
+                d.outputs?.forEach((t, i) => readable(t.key, [...at, 'outputs', i, 'key'], false))
+                break
+        }
     }
 }
 

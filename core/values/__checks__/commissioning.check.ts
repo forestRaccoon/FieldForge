@@ -1,6 +1,6 @@
 // Самопроверка проверок шильдика в мастере быстрого запуска: npx tsx core/values/__checks__/commissioning.check.ts
 import assert from 'node:assert/strict'
-import { checkMotorData, powerToKw } from '@core/values'
+import { checkMotorData, powerToKw, rampTimes } from '@core/values'
 
 const codes = (v: Parameters<typeof checkMotorData>[0]) => checkMotorData(v).map((w) => w.code)
 
@@ -35,5 +35,9 @@ assert.deepEqual(codes({ 'motor.ratedCurrent': 100 }), [])
 assert.equal(powerToKw(4000, 'W'), 4)
 assert.equal(powerToKw(4, 'кВт'), 4)
 assert.equal(powerToKw(4, '%'), null)
+
+// Время в параметре — до 50 Гц: до 40 Гц разгон 8 с из 10; без базовой частоты — как есть
+assert.deepEqual(rampTimes({ top: 40, base: 50, accel: 10, decel: 20 }), { up: 8, down: 16 })
+assert.deepEqual(rampTimes({ top: 40, base: 0, accel: 10, decel: 20 }), { up: 10, down: 20 })
 
 console.log('commissioning: ok')

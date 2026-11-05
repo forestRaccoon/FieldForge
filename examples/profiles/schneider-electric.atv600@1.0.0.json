@@ -4219,6 +4219,11 @@
                     "frs",
                     "nsp",
                     "ith"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "nameplate"
+                    }
                 ]
             },
             {
@@ -4229,6 +4234,15 @@
                 },
                 "fields": [
                     "tun"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "autotune",
+                        "key": "tun",
+                        "static": [
+                            1
+                        ]
+                    }
                 ]
             },
             {
@@ -4253,6 +4267,91 @@
                         }
                     },
                     "rin"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "source",
+                        "when": {
+                            "chcf": [
+                                2
+                            ]
+                        },
+                        "key": "cd1",
+                        "keypad": [
+                            3
+                        ],
+                        "terminals": [
+                            1
+                        ],
+                        "network": [
+                            10,
+                            20,
+                            30,
+                            40
+                        ],
+                        "wiring": {
+                            "key": "tcc",
+                            "common": "+24V",
+                            "twoWire": {
+                                "values": [
+                                    0
+                                ],
+                                "forward": "DI1"
+                            },
+                            "threeWire": {
+                                "values": [
+                                    1
+                                ],
+                                "forward": "DI2",
+                                "stop": "DI1"
+                            }
+                        }
+                    },
+                    {
+                        "kind": "source",
+                        "when": {
+                            "chcf": [
+                                1
+                            ]
+                        },
+                        "key": "fr1",
+                        "keypad": [
+                            163
+                        ],
+                        "terminals": [
+                            1,
+                            2,
+                            3,
+                            4,
+                            5,
+                            160,
+                            186,
+                            187
+                        ],
+                        "network": [
+                            164,
+                            167,
+                            169,
+                            171
+                        ],
+                        "wiring": {
+                            "key": "tcc",
+                            "common": "+24V",
+                            "twoWire": {
+                                "values": [
+                                    0
+                                ],
+                                "forward": "DI1"
+                            },
+                            "threeWire": {
+                                "values": [
+                                    1
+                                ],
+                                "forward": "DI2",
+                                "stop": "DI1"
+                            }
+                        }
+                    }
                 ]
             },
             {
@@ -4346,6 +4445,54 @@
                             "crh1": 20
                         }
                     }
+                ],
+                "diagrams": [
+                    {
+                        "kind": "analog",
+                        "when": {
+                            "fr1": [
+                                1
+                            ],
+                            "ai1t": [
+                                1
+                            ]
+                        },
+                        "label": "AI1",
+                        "unit": "V",
+                        "range": [
+                            0,
+                            10
+                        ],
+                        "inputMin": "uil1",
+                        "inputMax": "uih1",
+                        "output": "frequency",
+                        "outputMin": "lsp",
+                        "outputMax": "hsp",
+                        "frequency": "tfr"
+                    },
+                    {
+                        "kind": "analog",
+                        "when": {
+                            "fr1": [
+                                1
+                            ],
+                            "ai1t": [
+                                2
+                            ]
+                        },
+                        "label": "AI1",
+                        "unit": "mA",
+                        "range": [
+                            0,
+                            20
+                        ],
+                        "inputMin": "crl1",
+                        "inputMax": "crh1",
+                        "output": "frequency",
+                        "outputMin": "lsp",
+                        "outputMax": "hsp",
+                        "frequency": "tfr"
+                    }
                 ]
             },
             {
@@ -4357,6 +4504,23 @@
                     "acc",
                     "dec",
                     "stt"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "ramp",
+                        "maxFrequency": "tfr",
+                        "highSpeed": "hsp",
+                        "lowSpeed": "lsp",
+                        "base": "frs",
+                        "accel": "acc",
+                        "decel": "dec",
+                        "stop": {
+                            "key": "stt",
+                            "coast": [
+                                2
+                            ]
+                        }
+                    }
                 ]
             },
             {
@@ -4365,6 +4529,25 @@
                     "r1",
                     "r2",
                     "ao1"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "terminals",
+                        "outputs": [
+                            {
+                                "label": "R1",
+                                "key": "r1"
+                            },
+                            {
+                                "label": "R2",
+                                "key": "r2"
+                            },
+                            {
+                                "label": "AQ1",
+                                "key": "ao1"
+                            }
+                        ]
+                    }
                 ]
             },
             {

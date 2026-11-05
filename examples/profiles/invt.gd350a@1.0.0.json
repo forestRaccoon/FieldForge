@@ -1225,6 +1225,16 @@
                             ]
                         }
                     }
+                ],
+                "diagrams": [
+                    {
+                        "kind": "nameplate",
+                        "when": {
+                            "p02_00": [
+                                0
+                            ]
+                        }
+                    }
                 ]
             },
             {
@@ -1235,6 +1245,19 @@
                 },
                 "fields": [
                     "p00_15"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "autotune",
+                        "key": "p00_15",
+                        "rotating": [
+                            1
+                        ],
+                        "static": [
+                            2,
+                            3
+                        ]
+                    }
                 ]
             },
             {
@@ -1258,6 +1281,80 @@
                         }
                     },
                     "p00_13"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "source",
+                        "key": "p00_01",
+                        "keypad": [
+                            0
+                        ],
+                        "terminals": [
+                            1
+                        ],
+                        "network": [
+                            2
+                        ],
+                        "wiring": {
+                            "key": "p05_11",
+                            "common": "COM",
+                            "inputs": [
+                                {
+                                    "label": "S1",
+                                    "key": "p05_01"
+                                },
+                                {
+                                    "label": "S2",
+                                    "key": "p05_02"
+                                },
+                                {
+                                    "label": "S3",
+                                    "key": "p05_03"
+                                },
+                                {
+                                    "label": "S4",
+                                    "key": "p05_04"
+                                }
+                            ],
+                            "twoWire": {
+                                "values": [
+                                    0,
+                                    1
+                                ],
+                                "forward": {
+                                    "functions": [
+                                        1
+                                    ]
+                                },
+                                "reverse": {
+                                    "functions": [
+                                        2
+                                    ]
+                                }
+                            },
+                            "threeWire": {
+                                "values": [
+                                    2,
+                                    3
+                                ],
+                                "forward": {
+                                    "functions": [
+                                        1
+                                    ]
+                                },
+                                "reverse": {
+                                    "functions": [
+                                        2
+                                    ]
+                                },
+                                "stop": {
+                                    "functions": [
+                                        3
+                                    ]
+                                }
+                            }
+                        }
+                    }
                 ]
             },
             {
@@ -1330,6 +1427,27 @@
                             "p05_26": 10
                         }
                     }
+                ],
+                "diagrams": [
+                    {
+                        "kind": "analog",
+                        "when": {
+                            "p00_06": [
+                                1
+                            ]
+                        },
+                        "label": "AI1",
+                        "unit": "V",
+                        "range": [
+                            0,
+                            10
+                        ],
+                        "inputMin": "p05_24",
+                        "inputMax": "p05_26",
+                        "outputMin": "p05_25",
+                        "outputMax": "p05_27",
+                        "frequency": "p00_03"
+                    }
                 ]
             },
             {
@@ -1342,6 +1460,22 @@
                     "p00_12",
                     "p01_00",
                     "p01_08"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "ramp",
+                        "maxFrequency": "p00_03",
+                        "highSpeed": "p00_04",
+                        "lowSpeed": "p00_05",
+                        "accel": "p00_11",
+                        "decel": "p00_12",
+                        "stop": {
+                            "key": "p01_08",
+                            "coast": [
+                                1
+                            ]
+                        }
+                    }
                 ]
             },
             {
@@ -1354,6 +1488,43 @@
                     "p06_03",
                     "p06_04",
                     "p06_14"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "terminals",
+                        "inputs": [
+                            {
+                                "label": "S1",
+                                "key": "p05_01"
+                            },
+                            {
+                                "label": "S2",
+                                "key": "p05_02"
+                            },
+                            {
+                                "label": "S3",
+                                "key": "p05_03"
+                            },
+                            {
+                                "label": "S4",
+                                "key": "p05_04"
+                            }
+                        ],
+                        "outputs": [
+                            {
+                                "label": "RO1",
+                                "key": "p06_03"
+                            },
+                            {
+                                "label": "RO2",
+                                "key": "p06_04"
+                            },
+                            {
+                                "label": "AO1",
+                                "key": "p06_14"
+                            }
+                        ]
+                    }
                 ]
             },
             {
