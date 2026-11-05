@@ -1,71 +1,167 @@
 'use client'
 
+import { Fragment } from 'react'
+import { Cable, Copy, Move, MousePointer2, Save, SlidersHorizontal, type LucideIcon } from 'lucide-react'
+import { cn } from '@lib/utils'
 import { useTranslation, type TranslationKey } from '@/messages'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@components/ui/dialog'
 
-/** Сочетание — как его пишут на клавиатуре; мышь — словами из перевода. */
-const GROUPS: { title: TranslationKey; rows: [keys: string | TranslationKey, action: TranslationKey][] }[] = [
+/** Действие мышью: значок мыши с нужной кнопкой и подпись («щелчок», «тянуть»). */
+interface Gesture {
+    mouse: 'left' | 'right' | 'middle' | 'wheel'
+    label: TranslationKey
+}
+/** Клавиша — как написана на клавиатуре; ключ перевода — для слов вроде «Пробел». */
+type Cap = string
+/** Нажимается вместе: Ctrl + D, Ctrl + щелчок. */
+type Combo = (Cap | Gesture)[]
+
+interface Row {
+    action: TranslationKey
+    /** Варианты — через «или». */
+    keys: Combo[]
+}
+
+const click = (mouse: Gesture['mouse'] = 'left'): Gesture => ({ mouse, label: 'canvas.keys.m.click' })
+const drag = (mouse: Gesture['mouse'] = 'left'): Gesture => ({ mouse, label: 'canvas.keys.m.drag' })
+const ARROWS = '← ↑ → ↓'
+
+const GROUPS: { title: TranslationKey; icon: LucideIcon; rows: Row[] }[] = [
     {
-        title: 'canvas.keys.mouse',
+        title: 'canvas.keys.g.select',
+        icon: MousePointer2,
         rows: [
-            ['canvas.keys.k.drag', 'canvas.keys.move'],
-            ['canvas.keys.k.frame', 'canvas.keys.select'],
-            ['canvas.keys.k.ctrlClick', 'canvas.keys.addSelect'],
-            ['canvas.keys.k.pan', 'canvas.keys.pan'],
-            ['canvas.keys.k.wheel', 'canvas.keys.zoom'],
-            ['canvas.keys.k.port', 'canvas.keys.wire'],
-            ['canvas.keys.k.right', 'canvas.keys.menu'],
+            { action: 'canvas.keys.pick', keys: [[click()]] },
+            { action: 'canvas.keys.select', keys: [[drag()]] },
+            { action: 'canvas.keys.addSelect', keys: [['Ctrl', click()]] },
+            { action: 'canvas.keys.selectAll', keys: [['Ctrl', 'A']] },
+            { action: 'canvas.keys.deselect', keys: [['Esc']] },
         ],
     },
     {
-        title: 'canvas.keys.keyboard',
+        title: 'canvas.keys.g.view',
+        icon: Move,
         rows: [
-            ['Enter', 'canvas.keys.configure'],
-            ['F2', 'canvas.keys.rename'],
-            ['Ctrl + A', 'canvas.keys.selectAll'],
-            ['Esc', 'canvas.keys.deselect'],
-            ['Ctrl + C / Ctrl + V', 'canvas.keys.copy'],
-            ['Ctrl + D', 'canvas.keys.duplicate'],
-            ['← ↑ → ↓', 'canvas.keys.nudge'],
-            ['Shift + ← ↑ → ↓', 'canvas.keys.nudgeBig'],
-            ['Delete', 'canvas.keys.delete'],
-            ['Ctrl + Z / Ctrl + Y', 'canvas.keys.undo'],
-            ['Ctrl + S', 'canvas.keys.save'],
-            ['Ctrl + F', 'canvas.keys.search'],
-            ['F1 / ?', 'canvas.keys.help'],
+            { action: 'canvas.keys.move', keys: [[drag()]] },
+            { action: 'canvas.keys.nudge', keys: [[ARROWS]] },
+            { action: 'canvas.keys.nudgeBig', keys: [['Shift', ARROWS]] },
+            { action: 'canvas.keys.pan', keys: [[drag('middle')], ['canvas.keys.space', drag()]] },
+            { action: 'canvas.keys.zoom', keys: [[{ mouse: 'wheel', label: 'canvas.keys.m.wheel' }]] },
+        ],
+    },
+    {
+        title: 'canvas.keys.g.wires',
+        icon: Cable,
+        rows: [
+            { action: 'canvas.keys.wire', keys: [[drag()]] },
+            { action: 'canvas.keys.wireClick', keys: [[click()]] },
+            { action: 'canvas.keys.removeWire', keys: [['Delete']] },
+        ],
+    },
+    {
+        title: 'canvas.keys.g.devices',
+        icon: SlidersHorizontal,
+        rows: [
+            { action: 'canvas.keys.configure', keys: [['Enter']] },
+            { action: 'canvas.keys.rename', keys: [['F2']] },
+            { action: 'canvas.keys.protocol', keys: [[click()]] },
+            { action: 'canvas.keys.menu', keys: [[click('right')]] },
+        ],
+    },
+    {
+        title: 'canvas.keys.g.edit',
+        icon: Copy,
+        rows: [
+            { action: 'canvas.keys.copy', keys: [['Ctrl', 'C'], ['Ctrl', 'V']] },
+            { action: 'canvas.keys.duplicate', keys: [['Ctrl', 'D']] },
+            { action: 'canvas.keys.delete', keys: [['Delete']] },
+            { action: 'canvas.keys.undo', keys: [['Ctrl', 'Z'], ['Ctrl', 'Y']] },
+        ],
+    },
+    {
+        title: 'canvas.keys.g.project',
+        icon: Save,
+        rows: [
+            { action: 'canvas.keys.save', keys: [['Ctrl', 'S']] },
+            { action: 'canvas.keys.search', keys: [['Ctrl', 'F']] },
+            { action: 'canvas.keys.help', keys: [['F1'], ['?']] },
         ],
     },
 ]
 
+/** Шпаргалка схемы: карточки по задачам, клавиши — как на клавиатуре, мышь — значком с нужной кнопкой. */
 export function HotkeysDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
     const { t } = useTranslation()
-    const label = (k: string) => (k.startsWith('canvas.keys.') ? t(k as TranslationKey) : k)
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-lg">
+            <DialogContent className="max-h-[90vh] max-w-5xl overflow-y-auto sm:max-w-5xl">
                 <DialogHeader>
                     <DialogTitle>{t('canvas.keys.title')}</DialogTitle>
                     <DialogDescription>{t('canvas.keys.hint')}</DialogDescription>
                 </DialogHeader>
-                <div className="space-y-4">
-                    {GROUPS.map((g) => (
-                        <div key={g.title}>
-                            <div className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{t(g.title)}</div>
-                            <div className="divide-y divide-border/50 rounded-md border">
-                                {g.rows.map(([keys, action]) => (
-                                    <div key={action} className="flex items-center justify-between gap-4 px-3 py-1.5 text-sm">
-                                        <span>{t(action)}</span>
-                                        <kbd className="shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                                            {label(keys)}
-                                        </kbd>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {GROUPS.map(({ title, icon: Icon, rows }) => (
+                        <section key={title} className="rounded-lg border bg-card/40 p-3">
+                            <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
+                                <Icon className="h-4 w-4 text-primary" />
+                                {t(title)}
+                            </h3>
+                            <div className="space-y-1.5">
+                                {rows.map((row) => (
+                                    <div key={row.action} className="flex items-center justify-between gap-3">
+                                        <span className="text-xs text-muted-foreground">{t(row.action)}</span>
+                                        <span className="flex shrink-0 items-center gap-1">
+                                            {row.keys.map((combo, i) => (
+                                                <Fragment key={i}>
+                                                    {i > 0 && <span className="text-[10px] text-muted-foreground">{t('canvas.keys.or')}</span>}
+                                                    {combo.map((part, j) => (
+                                                        <Fragment key={j}>
+                                                            {j > 0 && <span className="text-[10px] text-muted-foreground">+</span>}
+                                                            {typeof part === 'string' ? (
+                                                                <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-b-2 bg-muted px-1.5 font-mono text-[11px] text-foreground">
+                                                                    {part.startsWith('canvas.keys.') ? t(part as TranslationKey) : part}
+                                                                </kbd>
+                                                            ) : (
+                                                                <span className="inline-flex h-6 items-center gap-1 rounded-md border bg-muted/50 px-1.5 text-[11px]">
+                                                                    <MouseGlyph button={part.mouse} />
+                                                                    {t(part.label)}
+                                                                </span>
+                                                            )}
+                                                        </Fragment>
+                                                    ))}
+                                                </Fragment>
+                                            ))}
+                                        </span>
                                     </div>
                                 ))}
                             </div>
-                        </div>
+                        </section>
                     ))}
                 </div>
             </DialogContent>
         </Dialog>
+    )
+}
+
+/** Мышь с подсвеченной кнопкой или колесом. */
+function MouseGlyph({ button }: { button: Gesture['mouse'] }) {
+    return (
+        <svg viewBox="0 0 12 18" className="h-4 w-3 shrink-0 text-muted-foreground" aria-hidden>
+            {button === 'left' && <path d="M6 0.75A5.25 5.25 0 0 0 0.75 6V7H6Z" className="fill-primary" />}
+            {button === 'right' && <path d="M6 0.75A5.25 5.25 0 0 1 11.25 6V7H6Z" className="fill-primary" />}
+            <rect x="0.75" y="0.75" width="10.5" height="16.5" rx="5.25" fill="none" stroke="currentColor" strokeWidth="1.2" />
+            <path d="M0.75 7H11.25M6 0.75V7" stroke="currentColor" strokeWidth="1" />
+            <rect
+                x="4.9"
+                y="2.4"
+                width="2.2"
+                height="3.4"
+                rx="1.1"
+                className={cn(button === 'middle' || button === 'wheel' ? 'fill-primary' : 'fill-background')}
+                stroke="currentColor"
+                strokeWidth="0.8"
+            />
+        </svg>
     )
 }
