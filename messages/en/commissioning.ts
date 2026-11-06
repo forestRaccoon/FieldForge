@@ -74,9 +74,7 @@ export const commissioningEn: Translations<typeof commissioningRu> = {
     'commissioning.d.unit.s': 's',
     'commissioning.d.nameplate': 'Motor nameplate',
     'commissioning.d.np.hint':
-        'A 230/400 V motor is connected in star on a 3×400 V supply and in delta on 3×230 V. Enter the voltage and current for your connection.',
-    'commissioning.d.np.star': 'At {voltage} V a 230/400 V motor is connected in star (Y): enter the star current.',
-    'commissioning.d.np.delta': 'At {voltage} V a 230/400 V motor is connected in delta (Δ): the delta current is higher.',
+        'The connection follows the nameplate and the supply, not the voltage alone: on a 3×400 V supply a 230/400 V motor is connected in star (Y), a 400/690 V motor in delta (Δ). Enter the voltage and current for your connection.',
     'commissioning.d.np.starLabel': 'Star (Y)',
     'commissioning.d.np.deltaLabel': 'Delta (Δ)',
     'commissioning.d.autotune': 'Autotuning',

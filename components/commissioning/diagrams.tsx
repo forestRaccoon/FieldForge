@@ -150,20 +150,10 @@ const PLATE: { role: CommissioningRole; label: string }[] = [
 function Nameplate({ env }: { env: DiagramEnv }) {
     const { t } = env
     const rows = PLATE.flatMap((r) => (env.roles[r.role] ? [{ ...r, key: env.roles[r.role]! }] : []))
-    const voltageKey = env.roles['motor.ratedVoltage']
-    const voltage = voltageKey ? env.valueOf(voltageKey) : undefined
-    // Двигатель 230/400 В: сеть 3×400 — звезда, 3×230 — треугольник
-    const scheme = voltage === undefined ? null : voltage >= 340 ? 'star' : voltage <= 260 ? 'delta' : null
 
+    // Схему соединения по напряжению не угадать: при 400 В двигатель 230/400 — звездой, 400/690 — треугольником
     return (
-        <Card
-            title={t('commissioning.d.nameplate')}
-            caption={
-                scheme && voltage !== undefined
-                    ? t(scheme === 'star' ? 'commissioning.d.np.star' : 'commissioning.d.np.delta', { voltage: num(env, voltage, 0) })
-                    : t('commissioning.d.np.hint')
-            }
-        >
+        <Card title={t('commissioning.d.nameplate')} caption={t('commissioning.d.np.hint')}>
             <div className="relative rounded-md border-2 border-zinc-500/50 bg-gradient-to-br from-zinc-500/20 to-zinc-800/30 px-4 py-3 font-mono">
                 {['left-1 top-1', 'right-1 top-1', 'bottom-1 left-1', 'bottom-1 right-1'].map((at) => (
                     <span key={at} className={cn('absolute h-1.5 w-1.5 rounded-full bg-zinc-400/60', at)} />
@@ -183,15 +173,15 @@ function Nameplate({ env }: { env: DiagramEnv }) {
                 </div>
             </div>
             <div className="mt-3 grid grid-cols-2 gap-2">
-                <WindingBox kind="star" on={scheme === 'star'} label={t('commissioning.d.np.starLabel')} />
-                <WindingBox kind="delta" on={scheme === 'delta'} label={t('commissioning.d.np.deltaLabel')} />
+                <WindingBox kind="star" label={t('commissioning.d.np.starLabel')} />
+                <WindingBox kind="delta" label={t('commissioning.d.np.deltaLabel')} />
             </div>
         </Card>
     )
 }
 
 /** Клеммная коробка двигателя: перемычки звезды (нижний ряд) или треугольника (три вертикальные). */
-function WindingBox({ kind, on, label }: { kind: 'star' | 'delta'; on: boolean; label: string }) {
+function WindingBox({ kind, label }: { kind: 'star' | 'delta'; label: string }) {
     const top = [
         { x: 22, name: 'U1' },
         { x: 50, name: 'V1' },
@@ -202,17 +192,16 @@ function WindingBox({ kind, on, label }: { kind: 'star' | 'delta'; on: boolean; 
         { x: 50, name: 'U2' },
         { x: 78, name: 'V2' },
     ]
-    const bar = cn(on ? C.line : C.axis)
     return (
-        <div className={cn('rounded-md border px-1 pb-1 pt-0.5 text-center', on ? 'border-sky-400/60 bg-sky-400/5' : 'opacity-50')}>
+        <div className="rounded-md border px-1 pb-1 pt-0.5 text-center">
             <svg viewBox="0 0 100 64" className="mx-auto w-full max-w-[140px]" aria-hidden>
                 {top.map((p) => (
                     <line key={p.name} x1={p.x} y1={2} x2={p.x} y2={12} className={C.axis} strokeWidth={1.2} />
                 ))}
                 {kind === 'star' ? (
-                    <line x1={22} y1={46} x2={78} y2={46} className={bar} strokeWidth={4} strokeLinecap="round" />
+                    <line x1={22} y1={46} x2={78} y2={46} className={C.line} strokeWidth={4} strokeLinecap="round" />
                 ) : (
-                    top.map((p) => <line key={p.name} x1={p.x} y1={20} x2={p.x} y2={46} className={bar} strokeWidth={4} strokeLinecap="round" />)
+                    top.map((p) => <line key={p.name} x1={p.x} y1={20} x2={p.x} y2={46} className={C.line} strokeWidth={4} strokeLinecap="round" />)
                 )}
                 {[...top.map((p) => ({ ...p, y: 20 })), ...bottom.map((p) => ({ ...p, y: 46 }))].map((p) => (
                     <g key={p.name}>
@@ -223,7 +212,7 @@ function WindingBox({ kind, on, label }: { kind: 'star' | 'delta'; on: boolean; 
                     </g>
                 ))}
             </svg>
-            <div className={cn('text-[11px]', on ? 'text-foreground' : 'text-muted-foreground')}>{label}</div>
+            <div className="text-[11px] text-foreground">{label}</div>
         </div>
     )
 }
