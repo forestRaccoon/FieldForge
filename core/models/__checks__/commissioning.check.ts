@@ -93,4 +93,29 @@ assert.ok(
     ).some((m) => m.includes('wiring.inputs'))
 )
 
+// Режим, защиты, линия (на профиле GD350A: есть digits и linkValues): разряд — только у digits, скорость и формат — только с linkValues
+const invt = JSON.parse(fs.readFileSync('examples/profiles/invt.gd350a@1.0.0.json', 'utf-8'))
+const invtMessages = (diagrams: unknown[]) => {
+    const r = parseProfileDocument({ ...invt, commissioning: { steps: [{ id: 'communication', fields: ['p14_00'], diagrams }] } })
+    return r.ok ? [] : r.issues.map((i) => i.message)
+}
+const control = { kind: 'control', mode: { key: 'p00_00', vf: [2] } }
+const protection = {
+    kind: 'protection',
+    items: [
+        { what: 'inputPhase', key: 'p11_00', digit: 2, off: [0] },
+        { what: 'link', key: 'p14_05', off: [1], timeout: 'p14_04', when: { p00_01: [2] } },
+    ],
+    reset: { count: 'p08_28', interval: 'p08_29' },
+}
+const link = { kind: 'link', address: 'p14_00', baudRate: 'p14_01', format: 'p14_02', timeout: 'p14_04', terminals: ['485+', '485-'] }
+assert.deepEqual(invtMessages([control, protection, link]), [])
+assert.ok(invtMessages([{ kind: 'control' }]).some((m) => m.includes('mode, load и/или motor')))
+assert.ok(invtMessages([{ kind: 'protection' }]).some((m) => m.includes('items и/или reset')))
+assert.ok(invtMessages([{ kind: 'protection', items: [{ what: 'link', key: 'p14_05', digit: 1 }] }]).some((m) => m.includes('не digits')))
+assert.ok(invtMessages([{ kind: 'protection', reset: { interval: 'p08_29' } }]).some((m) => m.includes('count или enable')))
+assert.ok(invtMessages([{ kind: 'protection', reset: { count: 'p14_05' } }]).some((m) => m.includes('должен быть numeric')))
+assert.ok(invtMessages([{ ...link, baudRate: 'p00_01' }]).some((m) => m.includes('нет linkValues')))
+assert.ok(invtMessages([{ ...link, address: 'p00_01' }]).some((m) => m.includes('должен быть numeric')))
+
 console.log('commissioning schema: ok')

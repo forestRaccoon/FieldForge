@@ -652,6 +652,24 @@ const WiringModeSchema = z
 
 const DiagramWhen = { when: CommissioningWhenSchema.optional() }
 
+/** Защиты, названия которых знает приложение. */
+export const PROTECTIONS = ['inputPhase', 'outputPhase', 'overvoltage', 'overload', 'signalLoss', 'link'] as const
+export type Protection = (typeof PROTECTIONS)[number]
+
+/** Строка списка защит: параметр включения или реакции; у digits — разряд. */
+const ProtectionItemSchema = z
+    .object({
+        what: z.enum(PROTECTIONS),
+        key: z.string().min(1),
+        digit: z.number().int().min(0).max(9).optional(),
+        /** Значения «защита не действует» (у digits — значения разряда). */
+        off: ValueSetSchema.optional(),
+        /** Время срабатывания (numeric): 0 — защита не действует. */
+        timeout: z.string().min(1).optional(),
+        ...DiagramWhen,
+    })
+    .strict()
+
 /**
  * Живые схемы шага. Рисует их приложение, профиль только говорит, какие параметры куда подставить:
  * у ПЧ разные параметры, а картинка одна. Параметры схемы читаются вместе с полями шага.
@@ -729,6 +747,49 @@ const CommissioningDiagramSchema = z.discriminatedUnion('kind', [
             outputs: z.array(TerminalSchema).optional(),
         })
         .strict(),
+    /** Режим управления, тип нагрузки и двигателя: что выбрано и что из этого следует. */
+    z
+        .object({
+            kind: z.literal('control'),
+            ...DiagramWhen,
+            mode: z
+                .object({ key: z.string().min(1), vf: ValueSetSchema.optional(), sensorless: ValueSetSchema.optional(), encoder: ValueSetSchema.optional() })
+                .strict()
+                .optional(),
+            load: z.object({ key: z.string().min(1), constant: ValueSetSchema.optional(), variable: ValueSetSchema.optional() }).strict().optional(),
+            motor: z.object({ key: z.string().min(1), induction: ValueSetSchema.optional(), synchronous: ValueSetSchema.optional() }).strict().optional(),
+        })
+        .strict(),
+    /** Защиты (включена ли, чем отвечает) и автосброс ошибок: число попыток или «да/нет» и срок. */
+    z
+        .object({
+            kind: z.literal('protection'),
+            ...DiagramWhen,
+            items: z.array(ProtectionItemSchema).optional(),
+            reset: z
+                .object({
+                    count: z.string().min(1).optional(),
+                    enable: z.object({ key: z.string().min(1), on: ValueSetSchema }).strict().optional(),
+                    interval: z.string().min(1).optional(),
+                    limit: z.string().min(1).optional(),
+                })
+                .strict()
+                .optional(),
+        })
+        .strict(),
+    /** Линия RS-485: адрес и настройки линии ПЧ (параметры с linkValues) против порта проекта, терминаторы. */
+    z
+        .object({
+            kind: z.literal('link'),
+            ...DiagramWhen,
+            address: z.string().min(1),
+            baudRate: z.string().min(1).optional(),
+            format: z.string().min(1).optional(),
+            timeout: z.string().min(1).optional(),
+            /** Клеммы линии на ПЧ, как на корпусе: «485+», «485−». */
+            terminals: z.tuple([z.string().min(1).max(16), z.string().min(1).max(16)]).optional(),
+        })
+        .strict(),
 ])
 export type CommissioningDiagram = z.infer<typeof CommissioningDiagramSchema>
 
@@ -778,8 +839,18 @@ export function getDiagramKeys(d: CommissioningDiagram): string[] {
         case 'terminals':
             keys.push(...[...(d.inputs ?? []), ...(d.outputs ?? [])].map((t) => t.key))
             break
+        case 'control':
+            keys.push(d.mode?.key, d.load?.key, d.motor?.key)
+            break
+        case 'protection':
+            for (const item of d.items ?? []) keys.push(item.key, item.timeout, ...Object.keys(item.when ?? {}))
+            keys.push(d.reset?.count, d.reset?.enable?.key, d.reset?.interval, d.reset?.limit)
+            break
+        case 'link':
+            keys.push(d.address, d.baudRate, d.format, d.timeout)
+            break
     }
-    return keys.filter((k): k is string => k !== undefined)
+    return [...new Set(keys.filter((k): k is string => k !== undefined))]
 }
 
 // =============================================================================
@@ -1217,6 +1288,44 @@ function checkCommissioning(c: Commissioning, byKey: Map<string, Located>, add: 
                 if (!d.inputs?.length && !d.outputs?.length) add(at, 'Клеммнику нужны inputs и/или outputs')
                 d.inputs?.forEach((t, i) => readable(t.key, [...at, 'inputs', i, 'key'], false))
                 d.outputs?.forEach((t, i) => readable(t.key, [...at, 'outputs', i, 'key'], false))
+                break
+            case 'control':
+                if (!d.mode && !d.load && !d.motor) add(at, 'Схеме режима нужны mode, load и/или motor')
+                for (const part of ['mode', 'load', 'motor'] as const) {
+                    const key = d[part]?.key
+                    if (key) readable(key, [...at, part, 'key'], false)
+                }
+                break
+            case 'protection':
+                if (!d.items?.length && !d.reset) add(at, 'Схеме защит нужны items и/или reset')
+                d.items?.forEach((item, i) => {
+                    const path: Path = [...at, 'items', i]
+                    readable(item.key, [...path, 'key'], false)
+                    if (item.digit !== undefined && byKey.get(item.key)?.parameter.valueType !== 'digits') {
+                        add([...path, 'digit'], `Разряд указан, а параметр "${item.key}" не digits`)
+                    }
+                    if (item.timeout) readable(item.timeout, [...path, 'timeout'], true)
+                    if (item.when) checkWhen(item.when, [...path, 'when'])
+                })
+                if (d.reset) {
+                    const r = d.reset
+                    if (!r.count && !r.enable) add([...at, 'reset'], 'Автосбросу нужен count или enable')
+                    if (r.count) readable(r.count, [...at, 'reset', 'count'], true)
+                    if (r.interval) readable(r.interval, [...at, 'reset', 'interval'], true)
+                    if (r.enable) readable(r.enable.key, [...at, 'reset', 'enable', 'key'], false)
+                    if (r.limit) readable(r.limit, [...at, 'reset', 'limit'], false)
+                }
+                break
+            case 'link':
+                readable(d.address, [...at, 'address'], true)
+                for (const slot of ['baudRate', 'format'] as const) {
+                    const key = d[slot]
+                    if (!key) continue
+                    readable(key, [...at, slot], false)
+                    const p = byKey.get(key)?.parameter
+                    if (p && !p.linkValues) add([...at, slot], `У параметра "${key}" нет linkValues: схема не узнает настройки линии`)
+                }
+                if (d.timeout) readable(d.timeout, [...at, 'timeout'], true)
                 break
         }
     }

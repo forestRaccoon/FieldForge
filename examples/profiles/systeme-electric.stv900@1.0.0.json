@@ -1173,6 +1173,42 @@
                     "p00_00",
                     "p00_17",
                     "p02_00"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "control",
+                        "mode": {
+                            "key": "p00_00",
+                            "sensorless": [
+                                0,
+                                1
+                            ],
+                            "vf": [
+                                2
+                            ],
+                            "encoder": [
+                                3
+                            ]
+                        },
+                        "load": {
+                            "key": "p00_17",
+                            "constant": [
+                                0
+                            ],
+                            "variable": [
+                                1
+                            ]
+                        },
+                        "motor": {
+                            "key": "p02_00",
+                            "induction": [
+                                0
+                            ],
+                            "synchronous": [
+                                1
+                            ]
+                        }
+                    }
                 ]
             },
             {
@@ -1583,6 +1619,56 @@
                             ]
                         }
                     }
+                ],
+                "diagrams": [
+                    {
+                        "kind": "protection",
+                        "items": [
+                            {
+                                "what": "inputPhase",
+                                "key": "p11_00",
+                                "digit": 0,
+                                "off": [
+                                    0
+                                ]
+                            },
+                            {
+                                "what": "inputPhase",
+                                "key": "p11_00",
+                                "digit": 2,
+                                "off": [
+                                    0
+                                ]
+                            },
+                            {
+                                "what": "outputPhase",
+                                "key": "p11_00",
+                                "digit": 1,
+                                "off": [
+                                    0
+                                ]
+                            },
+                            {
+                                "what": "overvoltage",
+                                "key": "p11_03",
+                                "off": [
+                                    0
+                                ]
+                            },
+                            {
+                                "what": "link",
+                                "key": "p14_05",
+                                "off": [
+                                    1
+                                ],
+                                "timeout": "p14_04"
+                            }
+                        ],
+                        "reset": {
+                            "count": "p08_28",
+                            "interval": "p08_29"
+                        }
+                    }
                 ]
             },
             {
@@ -1591,6 +1677,19 @@
                     "p14_00",
                     "p14_01",
                     "p14_02"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "link",
+                        "address": "p14_00",
+                        "baudRate": "p14_01",
+                        "format": "p14_02",
+                        "timeout": "p14_04",
+                        "terminals": [
+                            "485+",
+                            "485-"
+                        ]
+                    }
                 ]
             }
         ],

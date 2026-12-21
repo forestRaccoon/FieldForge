@@ -755,6 +755,20 @@
                 "id": "prepare",
                 "fields": [
                     "f0_01"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "control",
+                        "mode": {
+                            "key": "f0_01",
+                            "sensorless": [
+                                0
+                            ],
+                            "vf": [
+                                2
+                            ]
+                        }
+                    }
                 ]
             },
             {
@@ -1145,6 +1159,47 @@
                         }
                     },
                     "f9_47"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "protection",
+                        "items": [
+                            {
+                                "what": "overload",
+                                "key": "f9_00",
+                                "off": [
+                                    0
+                                ]
+                            },
+                            {
+                                "what": "inputPhase",
+                                "key": "f9_12",
+                                "off": [
+                                    0
+                                ]
+                            },
+                            {
+                                "what": "outputPhase",
+                                "key": "f9_13",
+                                "off": [
+                                    0
+                                ]
+                            },
+                            {
+                                "what": "link",
+                                "key": "f9_47",
+                                "digit": 4,
+                                "off": [
+                                    2
+                                ],
+                                "timeout": "fd_04"
+                            }
+                        ],
+                        "reset": {
+                            "count": "f9_09",
+                            "interval": "f9_11"
+                        }
+                    }
                 ]
             },
             {
@@ -1153,6 +1208,19 @@
                     "fd_02",
                     "fd_00",
                     "fd_01"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "link",
+                        "address": "fd_02",
+                        "baudRate": "fd_00",
+                        "format": "fd_01",
+                        "timeout": "fd_04",
+                        "terminals": [
+                            "RS+",
+                            "RS-"
+                        ]
+                    }
                 ]
             }
         ],

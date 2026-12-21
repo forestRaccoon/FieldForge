@@ -16,6 +16,7 @@ import {
     isConnectionParameter,
     isReadable,
     matchesCondition,
+    parseDeviceAddress,
     type CommissioningDiagram,
     type CommissioningPreset,
     type CommissioningRole,
@@ -36,7 +37,15 @@ import {
     type CommissioningWarning,
     type MotorData,
 } from '@core/values'
-import { findDevice, useDevice, useDeviceConnected, useDeviceProfile, useDeviceProtocol, useProjectStore } from '@lib/stores'
+import {
+    findDevice,
+    useDevice,
+    useDeviceConnected,
+    useDeviceEnvironment,
+    useDeviceProfile,
+    useDeviceProtocol,
+    useProjectStore,
+} from '@lib/stores'
 import { useDeviceActions } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation, type Translate } from '@/messages'
@@ -96,6 +105,7 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
     const profile = useDeviceProfile(deviceId)
     const protocol = useDeviceProtocol(deviceId)
     const connected = useDeviceConnected(deviceId)
+    const environment = useDeviceEnvironment(deviceId)
     const actions = useDeviceActions(deviceId)
     const family = protocol ? getProtocolFamily(protocol) : null
     const cells: DeviceCells = useProjectStore(
@@ -289,6 +299,10 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
             setPendingFocus(key)
         },
         canPick: (key) => fieldStep.has(key),
+        line:
+            environment?.kind === 'modbus-rtu'
+                ? { port: environment.link.port, serial: environment.link, slaveId: parseDeviceAddress('modbus-rtu', device.address)?.slaveId }
+                : undefined,
         t,
         locale,
     }

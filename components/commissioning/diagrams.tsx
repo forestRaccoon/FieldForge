@@ -1,7 +1,8 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import type { CommissioningDiagram, CommissioningRole, Locale, ProfileParameter, WiringTerminal } from '@core/models'
+import { matchesCondition } from '@core/models'
+import type { CommissioningDiagram, CommissioningRole, Locale, ProfileParameter, SerialFormat, VariantCondition, WiringTerminal } from '@core/models'
 import { formatValue, getUnit, localize, rampTimes } from '@core/values'
 import { cn } from '@lib/utils'
 import type { Translate } from '@/messages'
@@ -25,6 +26,8 @@ export interface DiagramEnv {
     hover: (key: string | null) => void
     pick: (key: string) => void
     canPick: (key: string) => boolean
+    /** Порт проекта, через который идёт обмен с ПЧ (линия Modbus RTU), и адрес ПЧ в проекте. */
+    line?: { port: string; serial: SerialFormat; slaveId?: number }
     t: Translate
     locale: Locale
 }
@@ -65,6 +68,12 @@ function Diagram({ d, env }: { d: CommissioningDiagram; env: DiagramEnv }) {
             return <Ramp d={d} env={env} />
         case 'terminals':
             return <Terminals d={d} env={env} />
+        case 'control':
+            return <Control d={d} env={env} />
+        case 'protection':
+            return <Protections d={d} env={env} />
+        case 'link':
+            return <Link d={d} env={env} />
     }
 }
 
@@ -132,6 +141,21 @@ function hotProps(env: DiagramEnv, k: string) {
 function valueClass(env: DiagramEnv, key: string | undefined, on: boolean): string {
     if (key && env.edited(key)) return C.edited
     return on ? C.textOn : C.text
+}
+
+/** Какому набору принадлежит значение: { vf: [2], sensorless: [0, 1] } и 1 → 'sensorless'. */
+function classify<K extends string>(v: number | undefined, sets: Partial<Record<K, number[]>>): K | null {
+    if (v === undefined) return null
+    for (const [name, values] of Object.entries(sets) as [K, number[] | undefined][]) if (values?.includes(v)) return name
+    return null
+}
+
+/** Условие показа, как у полей мастера: значение не известно — показываем. */
+function shownWhen(env: DiagramEnv, when: Record<string, VariantCondition> | undefined): boolean {
+    return Object.entries(when ?? {}).every(([key, condition]) => {
+        const v = env.valueOf(key)
+        return v === undefined || matchesCondition(v, condition)
+    })
 }
 
 // =============================================================================
@@ -746,5 +770,430 @@ function Strip({ title, items, env }: { title: string; items: { label: string; k
                 })}
             </div>
         </div>
+    )
+}
+
+// =============================================================================
+// РЕЖИМ УПРАВЛЕНИЯ, НАГРУЗКА, ДВИГАТЕЛЬ
+// =============================================================================
+
+type ControlDiagram = Extract<CommissioningDiagram, { kind: 'control' }>
+const MODES = ['vf', 'sensorless', 'encoder'] as const
+const MOTORS = ['induction', 'synchronous'] as const
+
+function Control({ d, env }: { d: ControlDiagram; env: DiagramEnv }) {
+    const { t } = env
+    const mode = d.mode ? classify(env.valueOf(d.mode.key), { vf: d.mode.vf, sensorless: d.mode.sensorless, encoder: d.mode.encoder }) : null
+    const load = d.load ? classify(env.valueOf(d.load.key), { constant: d.load.constant, variable: d.load.variable }) : null
+    const motor = d.motor ? classify(env.valueOf(d.motor.key), { induction: d.motor.induction, synchronous: d.motor.synchronous }) : null
+    const notes = [mode && t(`commissioning.d.ct.need.${mode}`), load && t(`commissioning.d.ct.load.${load}`)].filter((s): s is string => !!s)
+
+    return (
+        <Card title={t('commissioning.d.control')} caption={notes.length > 0 ? notes.join(' ') : t('commissioning.d.ct.unknown')}>
+            <div className="space-y-3">
+                {d.mode && (
+                    <Choice
+                        env={env}
+                        k={d.mode.key}
+                        active={mode}
+                        items={MODES.filter((m) => d.mode![m] !== undefined).map((m) => ({
+                            id: m,
+                            title: t(`commissioning.d.ct.mode.${m}`),
+                            sub: t(`commissioning.d.ct.for.${m}`),
+                        }))}
+                    />
+                )}
+                {d.load && <LoadCurves env={env} k={d.load.key} active={load} />}
+                {d.motor && (
+                    <Choice
+                        env={env}
+                        k={d.motor.key}
+                        active={motor}
+                        items={MOTORS.filter((m) => d.motor![m] !== undefined).map((m) => ({ id: m, title: t(`commissioning.d.ct.motor.${m}`) }))}
+                    />
+                )}
+            </div>
+        </Card>
+    )
+}
+
+/** Плитки вариантов одного параметра: выбранная подсвечена. */
+function Choice({ env, k, items, active }: { env: DiagramEnv; k: string; items: { id: string; title: string; sub?: string }[]; active: string | null }) {
+    const { className, ...hot } = hotProps(env, k)
+    return (
+        <div {...hot} className={cn(className, 'grid gap-1.5 p-0.5')} style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+            {items.map((item) => {
+                const on = item.id === active
+                return (
+                    <div key={item.id} className={cn('rounded-md border px-1.5 py-1.5 text-center', on ? 'border-sky-400 bg-sky-400/10' : 'opacity-50')}>
+                        <div className={cn('text-xs leading-tight', on ? (env.edited(k) ? 'text-status-warning' : 'text-foreground') : 'text-muted-foreground')}>
+                            {item.title}
+                        </div>
+                        {item.sub && <div className="mt-0.5 text-[10px] leading-tight text-muted-foreground">{item.sub}</div>}
+                    </div>
+                )
+            })}
+        </div>
+    )
+}
+
+/** Момент нагрузки от скорости: постоянный и квадратичный (вентилятор, насос); выбранный — сплошной линией. */
+function LoadCurves({ env, k, active }: { env: DiagramEnv; k: string; active: 'constant' | 'variable' | null }) {
+    const { t } = env
+    const X0 = 30
+    const X1 = 296
+    const Y0 = 82
+    const Y1 = 20
+    const quad = Array.from({ length: 25 }, (_, i) => {
+        const n = i / 24
+        return `${i === 0 ? 'M' : 'L'} ${X0 + n * (X1 - X0)} ${Y0 - n * n * (Y0 - Y1)}`
+    }).join(' ')
+    const stroke = (name: 'constant' | 'variable', on: boolean) =>
+        active === name
+            ? { className: on ? C.lineOn : C.line, strokeWidth: on ? 3 : 2 }
+            : { className: C.axis, strokeWidth: 1.2, strokeDasharray: '4 4', opacity: 0.6 }
+    const label = (name: 'constant' | 'variable') => (active === name ? (env.edited(k) ? C.edited : C.textOn) : C.text)
+    const n = 0.62
+    return (
+        <Hot env={env} k={k}>
+            {(on) => (
+                <svg viewBox="0 0 320 100" className="w-full" aria-hidden>
+                    <line x1={X0} y1={Y0} x2={X1 + 8} y2={Y0} className={C.axis} strokeWidth={1} />
+                    <line x1={X0} y1={Y0} x2={X0} y2={Y1 - 12} className={C.axis} strokeWidth={1} />
+                    <text x={X0 - 6} y={Y1 - 8} fontSize={9} textAnchor="end" className={C.text}>
+                        M
+                    </text>
+                    <text x={X1 + 8} y={Y0 + 12} fontSize={9} textAnchor="end" className={C.text}>
+                        n
+                    </text>
+                    <line x1={X0} y1={Y1} x2={X1} y2={Y1} strokeLinecap="round" {...stroke('constant', on)} />
+                    <path d={quad} fill="none" strokeLinecap="round" {...stroke('variable', on)} />
+                    <text x={X0 + 6} y={Y1 - 5} fontSize={9.5} className={label('constant')}>
+                        {t('commissioning.d.ct.curve.constant')}
+                    </text>
+                    <text x={X0 + n * (X1 - X0) + 6} y={Y0 - n * n * (Y0 - Y1) + 12} fontSize={9.5} className={label('variable')}>
+                        {t('commissioning.d.ct.curve.variable')}
+                    </text>
+                </svg>
+            )}
+        </Hot>
+    )
+}
+
+// =============================================================================
+// ЗАЩИТЫ И АВТОСБРОС
+// =============================================================================
+
+type ProtectionDiagram = Extract<CommissioningDiagram, { kind: 'protection' }>
+type ProtectionItem = NonNullable<ProtectionDiagram['items']>[number]
+
+/** Строка защиты: не прочитано, не действует или действует. Текст — значение (у digits — разряда), при тайм-ауте — с временем. */
+function protectionState(env: DiagramEnv, item: ProtectionItem): { state: 'unknown' | 'off' | 'on'; text: string } {
+    const p = env.param(item.key)
+    const v = env.valueOf(item.key)
+    if (!p || v === undefined) return { state: 'unknown', text: '—' }
+    let value = v
+    let text = formatValue(p, v, env.locale).text
+    if (item.digit !== undefined && p.valueType === 'digits') {
+        value = Math.floor(v / p.radix ** item.digit) % p.radix
+        const label = p.digits.find((s) => s.position === item.digit)?.values[String(value)]
+        text = label ? localize(label, env.locale) : String(value)
+    }
+    // выключена значением — видно чем («Игнорировать», «Продолжение работы»); две строки одного параметра различимы
+    if (item.off?.includes(value)) return { state: 'off', text }
+    const timeout = item.timeout ? env.valueOf(item.timeout) : undefined
+    if (timeout === 0) return { state: 'off', text: env.t('commissioning.d.pr.off') }
+    if (item.timeout && timeout !== undefined) text = env.t('commissioning.d.pr.after', { reaction: text, time: shownValue(env, item.timeout) })
+    return { state: 'on', text }
+}
+
+function Protections({ d, env }: { d: ProtectionDiagram; env: DiagramEnv }) {
+    const { t } = env
+    const items = (d.items ?? []).filter((item) => shownWhen(env, item.when))
+    return (
+        <Card title={t('commissioning.d.protection')}>
+            <div className="space-y-3">
+                {items.length > 0 && (
+                    <div className="overflow-hidden rounded-md border">
+                        {items.map((item, i) => {
+                            const s = protectionState(env, item)
+                            const edited = env.edited(item.key) || (item.timeout !== undefined && env.edited(item.timeout))
+                            const { className, ...hot } = hotProps(env, item.key)
+                            return (
+                                <div key={i} {...hot} className={cn(className, 'flex items-start gap-2 rounded-none border-b px-2 py-1.5 last:border-b-0')}>
+                                    <span
+                                        className={cn(
+                                            'mt-1 h-2.5 w-2.5 shrink-0 rounded-full',
+                                            s.state === 'on' ? 'bg-status-online' : s.state === 'off' ? 'bg-muted-foreground/40' : 'border border-muted-foreground/50'
+                                        )}
+                                    />
+                                    {/* значение под названием целиком: тексты разрядов длинные, по ним различаются строки одного параметра */}
+                                    <div className="min-w-0">
+                                        <div className="text-xs text-foreground">{t(`commissioning.d.pr.${item.what}`)}</div>
+                                        <div
+                                            className={cn(
+                                                'text-[11px] leading-snug',
+                                                edited ? 'text-status-warning' : s.state === 'off' ? 'text-muted-foreground/60' : 'text-muted-foreground'
+                                            )}
+                                        >
+                                            {s.text}
+                                        </div>
+                                    </div>
+                                </div>
+                            )
+                        })}
+                    </div>
+                )}
+                {d.reset && <Reset r={d.reset} env={env} />}
+            </div>
+        </Card>
+    )
+}
+
+/** Автосброс: авария → попытки через паузу → ручной сброс. Только «да/нет» без счётчика — попытки до предела времени. */
+function Reset({ r, env }: { r: NonNullable<ProtectionDiagram['reset']>; env: DiagramEnv }) {
+    const { t } = env
+    const count = r.count ? env.valueOf(r.count) : undefined
+    const enableValue = r.enable ? env.valueOf(r.enable.key) : undefined
+    const enabled = r.enable && enableValue !== undefined ? r.enable.on.includes(enableValue) : undefined
+    // null — попытки без счёта (до предела времени), undefined — ещё не прочитано
+    const attempts = enabled === false ? 0 : count !== undefined ? Math.max(0, Math.round(count)) : enabled ? null : undefined
+    const countKey = r.count ?? r.enable?.key
+    const labels =
+        attempts === null ? ['1', '2', '3'] : !attempts ? [] : attempts <= 5 ? Array.from({ length: attempts }, (_, i) => String(i + 1)) : ['1', '2', '3', '…', String(attempts)]
+
+    const X0 = 22
+    const XE = 248
+    const step = (XE - 16 - X0) / (labels.length + (attempts === null ? 1.5 : 1))
+    const xs = labels.map((_, i) => X0 + (i + 1) * step)
+
+    let caption: ReactNode
+    if (attempts === undefined) caption = t('commissioning.d.notRead')
+    else if (attempts === 0) caption = t('commissioning.d.rs.off')
+    else {
+        caption = (
+            <>
+                {attempts === null
+                    ? t('commissioning.d.rs.limit', { limit: shownValue(env, r.limit) })
+                    : t('commissioning.d.rs.count', { count: attempts, interval: shownValue(env, r.interval) })}
+                <span className="mt-1 block text-status-warning">{t('commissioning.d.rs.restart')}</span>
+            </>
+        )
+    }
+
+    return (
+        <div>
+            <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">{t('commissioning.d.rs.title')}</div>
+            <svg viewBox="0 0 320 60" className="w-full" aria-hidden>
+                <line x1={X0} y1={32} x2={XE} y2={32} className={C.axis} strokeWidth={1} />
+                <path d={`M ${X0} 21 L ${X0 + 8} 35 L ${X0 - 8} 35 Z`} className={C.error} />
+                <text x={X0} y={50} fontSize={9} textAnchor="middle" className={C.text}>
+                    {t('commissioning.d.rs.fault')}
+                </text>
+                {xs.length > 0 && r.interval && (
+                    <Hot env={env} k={r.interval}>
+                        {(on) => (
+                            <text x={(X0 + xs[0]) / 2} y={24} fontSize={9} textAnchor="middle" className={valueClass(env, r.interval, on)}>
+                                {shownValue(env, r.interval)}
+                            </text>
+                        )}
+                    </Hot>
+                )}
+                <Hot env={env} k={countKey}>
+                    {(on) => (
+                        <g>
+                            {labels.map((label, i) =>
+                                label === '…' ? (
+                                    <text key={i} x={xs[i]} y={32} fontSize={11} textAnchor="middle" dominantBaseline="central" className={C.text}>
+                                        …
+                                    </text>
+                                ) : (
+                                    <g key={i}>
+                                        <circle cx={xs[i]} cy={32} r={8} className={cn('fill-card', on ? C.lineOn : C.line)} strokeWidth={1.4} />
+                                        <text x={xs[i]} y={32} fontSize={8.5} textAnchor="middle" dominantBaseline="central" className={valueClass(env, countKey, on)}>
+                                            {label}
+                                        </text>
+                                    </g>
+                                )
+                            )}
+                            {attempts === null && (
+                                <text x={xs[xs.length - 1] + step * 0.8} y={32} fontSize={11} textAnchor="middle" dominantBaseline="central" className={C.text}>
+                                    …
+                                </text>
+                            )}
+                        </g>
+                    )}
+                </Hot>
+                <Hot env={env} k={attempts === null ? r.limit : undefined}>
+                    {(on) => (
+                        <>
+                            {attempts === null && r.limit && (
+                                <text x={XE + 66} y={14} fontSize={9} textAnchor="end" className={valueClass(env, r.limit, on)}>
+                                    {shownValue(env, r.limit)}
+                                </text>
+                            )}
+                            <rect x={XE} y={22} width={66} height={20} rx={4} className="fill-card stroke-status-error" strokeWidth={1.2} />
+                            <text x={XE + 33} y={32} fontSize={9} textAnchor="middle" dominantBaseline="central" className={C.textOn}>
+                                {t('commissioning.d.rs.manual')}
+                            </text>
+                        </>
+                    )}
+                </Hot>
+            </svg>
+            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{caption}</p>
+        </div>
+    )
+}
+
+// =============================================================================
+// ЛИНИЯ RS-485
+// =============================================================================
+
+type LinkDiagram = Extract<CommissioningDiagram, { kind: 'link' }>
+
+/** Настройки линии ПЧ по значениям параметров скорости и формата (linkValues профиля). */
+function driveSerial(env: DiagramEnv, d: LinkDiagram): Partial<SerialFormat> {
+    const out: Partial<SerialFormat> = {}
+    for (const key of [d.baudRate, d.format]) {
+        const v = key ? env.valueOf(key) : undefined
+        const patch = key && v !== undefined ? env.param(key)?.linkValues?.[String(v)] : undefined
+        if (patch) Object.assign(out, patch)
+    }
+    return out
+}
+
+/** «8E1» */
+function frameText(f: Partial<SerialFormat>): string | null {
+    return f.dataBits !== undefined && f.parity !== undefined && f.stopBits !== undefined ? `${f.dataBits}${f.parity[0].toUpperCase()}${f.stopBits}` : null
+}
+
+function lineText(f: Partial<SerialFormat>): string {
+    return [f.baudRate, frameText(f)].filter((s) => s !== undefined && s !== null).join(' ')
+}
+
+function Link({ d, env }: { d: LinkDiagram; env: DiagramEnv }) {
+    const { t } = env
+    const drive = driveSerial(env, d)
+    const address = env.valueOf(d.address)
+    const project = env.line?.serial
+    const slaveId = env.line?.slaveId
+    const baudDiff = project !== undefined && drive.baudRate !== undefined && drive.baudRate !== project.baudRate
+    const frameDiff = project !== undefined && frameText(drive) !== null && frameText(drive) !== frameText(project)
+    const addressDiff = address !== undefined && slaveId !== undefined && address !== slaveId
+    const timeout = d.timeout ? env.valueOf(d.timeout) : undefined
+    const [plus, minus] = d.terminals ?? ['A', 'B']
+    const textClass = (key: string | undefined, diff: boolean, on: boolean) => (key && env.edited(key) ? C.edited : diff ? C.error : on ? C.textOn : C.text)
+    const withAddress = (line: string, n: number | undefined) =>
+        [line, n !== undefined ? t('commissioning.d.ln.address', { n }) : ''].filter((s) => s !== '').join(', ')
+
+    // шина: два провода, слева мастер, к ПЧ — отвод, справа — остальные устройства (пунктир)
+    const A = 92
+    const B = 104
+    return (
+        <Card
+            title={t('commissioning.d.link')}
+            caption={
+                <>
+                    {t('commissioning.d.ln.hint')}
+                    {d.timeout && timeout !== undefined && (
+                        <span className="mt-1 block">
+                            {timeout === 0 ? t('commissioning.d.ln.noTimeout') : t('commissioning.d.ln.timeout', { time: shownValue(env, d.timeout) })}
+                        </span>
+                    )}
+                    {project && (baudDiff || frameDiff || addressDiff) && (
+                        <span className="mt-1 block text-status-warning">
+                            {t('commissioning.d.ln.mismatch', {
+                                drive: withAddress(lineText({ ...project, ...drive }), address),
+                                project: withAddress(lineText(project), slaveId),
+                            })}
+                            {(baudDiff || frameDiff) && ` ${t('commissioning.d.ln.port')}`}
+                            {/* адрес в проекте меняется сам, только если у параметра роль адреса Modbus */}
+                            {addressDiff &&
+                                ` ${t(env.param(d.address)?.connectionRole === 'modbus.slaveId' ? 'commissioning.d.ln.autoAddress' : 'commissioning.d.ln.manualAddress')}`}
+                        </span>
+                    )}
+                </>
+            }
+        >
+            <svg viewBox="0 0 320 134" className="w-full" aria-hidden>
+                {/* мастер и порт проекта */}
+                <rect x={6} y={6} width={84} height={38} rx={6} className="fill-card stroke-muted-foreground" strokeWidth={1.2} />
+                <text x={48} y={19} fontSize={10} textAnchor="middle" dominantBaseline="central" className={C.textOn}>
+                    {t('commissioning.d.ln.master')}
+                </text>
+                <text x={48} y={33} fontSize={8.5} textAnchor="middle" dominantBaseline="central" className={C.text}>
+                    {env.line?.port ?? '—'}
+                </text>
+                {project && (
+                    <text x={48} y={60} fontSize={9} textAnchor="middle" className={C.text}>
+                        {lineText(project)}
+                    </text>
+                )}
+                <line x1={20} y1={44} x2={20} y2={A} className={C.axis} strokeWidth={1.2} />
+                <line x1={80} y1={44} x2={80} y2={B} className={C.axis} strokeWidth={1.2} />
+
+                {/* ПЧ: адрес, скорость и формат из параметров */}
+                <rect x={158} y={6} width={116} height={52} rx={8} className="fill-card stroke-muted-foreground" strokeWidth={1.5} />
+                <text x={216} y={17} fontSize={9} textAnchor="middle" dominantBaseline="central" className={C.text}>
+                    {t('commissioning.d.src.drive')}
+                </text>
+                <Hot env={env} k={d.address}>
+                    {(on) => (
+                        <text x={216} y={32} fontSize={12} textAnchor="middle" dominantBaseline="central" className={textClass(d.address, addressDiff, on)}>
+                            {t('commissioning.d.ln.address', { n: address !== undefined ? address : '—' })}
+                        </text>
+                    )}
+                </Hot>
+                {d.baudRate && (
+                    <Hot env={env} k={d.baudRate}>
+                        {(on) => (
+                            <text x={d.format ? 212 : 216} y={48} fontSize={9.5} textAnchor={d.format ? 'end' : 'middle'} dominantBaseline="central" className={textClass(d.baudRate, baudDiff, on)}>
+                                {drive.baudRate ?? shownValue(env, d.baudRate)}
+                            </text>
+                        )}
+                    </Hot>
+                )}
+                {d.format && (
+                    <Hot env={env} k={d.format}>
+                        {(on) => (
+                            <text x={d.baudRate ? 220 : 216} y={48} fontSize={9.5} textAnchor={d.baudRate ? 'start' : 'middle'} dominantBaseline="central" className={textClass(d.format, frameDiff, on)}>
+                                {frameText(drive) ?? shownValue(env, d.format)}
+                            </text>
+                        )}
+                    </Hot>
+                )}
+                <line x1={190} y1={58} x2={190} y2={A} className={C.axis} strokeWidth={1.2} />
+                <line x1={242} y1={58} x2={242} y2={B} className={C.axis} strokeWidth={1.2} />
+                <text x={194} y={74} fontSize={8.5} className={C.textOn}>
+                    {plus}
+                </text>
+                <text x={246} y={74} fontSize={8.5} className={C.textOn}>
+                    {minus}
+                </text>
+
+                {/* провода линии и терминаторы на концах */}
+                {[A, B].map((y) => (
+                    <g key={y}>
+                        <line x1={12} y1={y} x2={274} y2={y} className={C.line} strokeWidth={2} />
+                        <line x1={274} y1={y} x2={308} y2={y} className={C.line} strokeWidth={2} strokeDasharray="4 4" />
+                    </g>
+                ))}
+                {[12, 308].map((x) => (
+                    <g key={x}>
+                        <line x1={x} y1={A} x2={x} y2={B} className={C.axis} strokeWidth={1.2} />
+                        <rect x={x - 3} y={A + 2} width={6} height={B - A - 4} className="fill-card stroke-status-warning" strokeWidth={1.2} />
+                    </g>
+                ))}
+                <text x={6} y={118} fontSize={8.5} className={C.text}>
+                    120 Ω
+                </text>
+                <text x={314} y={118} fontSize={8.5} textAnchor="end" className={C.text}>
+                    120 Ω
+                </text>
+                <text x={314} y={129} fontSize={8} textAnchor="end" className={C.text}>
+                    {t('commissioning.d.ln.last')}
+                </text>
+            </svg>
+        </Card>
     )
 }

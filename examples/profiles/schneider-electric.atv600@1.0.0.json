@@ -4192,6 +4192,34 @@
                 "fields": [
                     "ctt",
                     "bfr"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "control",
+                        "load": {
+                            "key": "ctt",
+                            "constant": [
+                                3,
+                                4
+                            ],
+                            "variable": [
+                                6
+                            ]
+                        },
+                        "motor": {
+                            "key": "ctt",
+                            "induction": [
+                                3,
+                                4,
+                                6,
+                                11
+                            ],
+                            "synchronous": [
+                                10,
+                                12
+                            ]
+                        }
+                    }
                 ]
             },
             {
@@ -4573,6 +4601,57 @@
                         }
                     },
                     "sll"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "protection",
+                        "items": [
+                            {
+                                "what": "inputPhase",
+                                "key": "ipl",
+                                "off": [
+                                    0
+                                ]
+                            },
+                            {
+                                "what": "outputPhase",
+                                "key": "opl",
+                                "off": [
+                                    0,
+                                    2
+                                ]
+                            },
+                            {
+                                "what": "signalLoss",
+                                "key": "lfl1",
+                                "off": [
+                                    0
+                                ],
+                                "when": {
+                                    "ai1t": [
+                                        2
+                                    ]
+                                }
+                            },
+                            {
+                                "what": "link",
+                                "key": "sll",
+                                "off": [
+                                    0
+                                ],
+                                "timeout": "tto"
+                            }
+                        ],
+                        "reset": {
+                            "enable": {
+                                "key": "atr",
+                                "on": [
+                                    1
+                                ]
+                            },
+                            "limit": "tar"
+                        }
+                    }
                 ]
             },
             {
@@ -4582,6 +4661,19 @@
                     "tbr",
                     "tfo",
                     "tto"
+                ],
+                "diagrams": [
+                    {
+                        "kind": "link",
+                        "address": "add",
+                        "baudRate": "tbr",
+                        "format": "tfo",
+                        "timeout": "tto",
+                        "terminals": [
+                            "D1 (4)",
+                            "D0 (5)"
+                        ]
+                    }
                 ]
             }
         ],
