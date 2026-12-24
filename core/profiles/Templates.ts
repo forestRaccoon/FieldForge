@@ -87,6 +87,7 @@ export function cleanTemplateValues(profile: Profile, values: Record<string, Par
     const invalid: string[] = []
     for (const p of profile.configuration.parameters) {
         if (isConnectionParameter(p)) continue // адрес, скорость, сеть у каждого устройства свои
+        if (p.action) continue // команда (сброс к заводским, автонастройка): запись шаблона повторила бы её
         const value = values[p.key]
         if (value === undefined || isDefaultValue(p, value)) continue
         if (validateValue(p, value)) invalid.push(p.key)

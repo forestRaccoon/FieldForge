@@ -22,6 +22,7 @@ export function templateValues(device: ProjectDevice, profile: Profile): Record<
     const out: Record<string, ParameterValue> = {}
     for (const p of profile.configuration.parameters) {
         if (isConnectionParameter(p)) continue // адрес, скорость, сеть у каждого устройства свои
+        if (p.action) continue // команда (сброс, автонастройка) — не настройка
         const value = effectiveValue(device.id, device, p.key)
         if (value !== undefined && !isDefaultValue(p, value)) out[p.key] = value
     }
@@ -30,11 +31,13 @@ export function templateValues(device: ProjectDevice, profile: Profile): Record<
 
 /**
  * Шаблон против текущих значений устройства. Параметры связи пропускаются (старые шаблоны могли их содержать):
- * адрес, скорость и сеть у каждого устройства свои.
+ * адрес, скорость и сеть у каждого устройства свои. Команд (сброс к заводским, автонастройка) из старых шаблонов
+ * в строках нет вовсе: их запись сбросила бы привод.
  */
 export function templateRows(template: ConfigTemplate, profile: Profile, deviceId: string, device: ProjectDevice): DiffRow[] {
     const byKey = new Map(profile.configuration.parameters.map((p) => [p.key, p]))
-    return Object.entries(template.values).map(([key, value]) => {
+    const entries = Object.entries(template.values).filter(([key]) => !byKey.get(key)?.action)
+    return entries.map(([key, value]) => {
         const parameter = byKey.get(key) ?? null
         if (!parameter) return { key, parameter, value, current: undefined, status: 'missing' }
         const current = effectiveValue(deviceId, device, key) ?? getParameterDefault(parameter)

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { parseProfileDocument } from '@core/models'
-import { diffConfiguration } from '@core/values'
+import { buildConfigurationSnapshot, diffConfiguration } from '@core/values'
 
 const parsed = parseProfileDocument(JSON.parse(fs.readFileSync('examples/profiles/acme.bx-200@1.0.0.json', 'utf-8')))
 assert.ok(parsed.ok)
@@ -29,5 +29,16 @@ assert.deepEqual(
 )
 assert.equal(result.same, 2)
 assert.equal(result.unread, 2, 'decel_time и speed_reference не прочитаны')
+
+// Команда (сброс к заводским) не сверяется и не сохраняется в проекте: «вернуть» её значит сбросить привод
+const withAction = {
+    ...profile,
+    configuration: {
+        ...profile.configuration,
+        parameters: profile.configuration.parameters.map((p) => (p.key === 'control_place' ? { ...p, action: true } : p)),
+    },
+}
+assert.deepEqual(diffConfiguration(withAction, { control_place: 3 }, { control_place: 1 }).rows, [])
+assert.deepEqual(buildConfigurationSnapshot(withAction, { control_place: 3 }, {}), {})
 
 console.log('drift: ok')

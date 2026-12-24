@@ -36,7 +36,7 @@ export function diffConfiguration(
     let same = 0
     let unread = 0
     for (const p of profile.configuration.parameters) {
-        if (!isReadable(p)) continue
+        if (!isReadable(p) || p.action) continue // команда — не настройка: «вернуть» её значит повторить сброс или автонастройку
         const device = read[p.key]
         if (device === undefined) {
             unread++
@@ -94,7 +94,7 @@ export function buildConfigurationSnapshot(
 ): Record<string, ParameterValue> {
     const snapshot: Record<string, ParameterValue> = {}
     for (const p of profile.configuration.parameters) {
-        if (!isReadable(p)) continue
+        if (!isReadable(p) || p.action) continue
         const value = read[p.key] ?? stored[p.key]
         if (value === undefined || isDefaultValue(p, value)) continue
         snapshot[p.key] = value

@@ -18,7 +18,7 @@ export const commissioningEn: Translations<typeof commissioningRu> = {
     'commissioning.write': 'Write ({count})',
     'commissioning.summary': 'Summary',
     'commissioning.summaryHint':
-        'What you entered is written as is. Skipped fields get the profile default: untick to keep the drive value. Communication parameters are not changed unless edited.',
+        'Only what you entered is written. Skipped fields keep the drive value; tick a row to reset it to the profile default. Communication parameters are not changed unless edited.',
     'commissioning.writtenHint':
         'Written. Save the setup as a template to apply it to identical drives.',
     'commissioning.col.parameter': 'Parameter',

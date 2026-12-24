@@ -49,6 +49,16 @@ async function main() {
     }
     assert.deepEqual(cleanTemplateValues(withLink, { motor_rated_current: 22.5, accel_time: 5 }), { motor_rated_current: 22.5 })
 
+    // Команда (сброс к заводским) в шаблон не попадает: запись шаблона сбросила бы привод
+    const withAction = {
+        ...profile,
+        configuration: {
+            ...profile.configuration,
+            parameters: profile.configuration.parameters.map((p) => (p.key === 'control_place' ? { ...p, action: true } : p)),
+        },
+    }
+    assert.deepEqual(cleanTemplateValues(withAction, { motor_rated_current: 22.5, control_place: 3 }), { motor_rated_current: 22.5 })
+
     // Недопустимое значение — ошибка, а не молчаливый пропуск
     await assert.rejects(saveTemplate(CODE, profile, { name: 'Плохой', profileVersion: '1.0.0', values: { max_frequency: 9999 } }), /Недопустимые/)
 

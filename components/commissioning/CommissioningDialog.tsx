@@ -120,7 +120,9 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
     )
     const [index, setIndex] = useState(0)
     const [visited, setVisited] = useState<Set<number>>(new Set([0]))
-    const [skipDefaults, setSkipDefaults] = useState<Set<string>>(new Set())
+    // Пропущенное поле получает значение по умолчанию только по отметке в итоге: иначе запись мастера
+    // возвращает к заводским и то, что на приводе уже настроено (источник команд, рампы, входы)
+    const [pickedDefaults, setPickedDefaults] = useState<Set<string>>(new Set())
     const [written, setWritten] = useState(false)
     const [templateOpen, setTemplateOpen] = useState(false)
 
@@ -182,7 +184,7 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
         if (!open) return
         setIndex(0)
         setVisited(new Set([0]))
-        setSkipDefaults(new Set())
+        setPickedDefaults(new Set())
         setWritten(false)
         setHoverKey(null)
         setFocusKey(null)
@@ -269,7 +271,7 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [steps, cells])
 
-    const toWrite = plan.filter((r) => r.kind === 'edited' || (r.kind === 'default' && !skipDefaults.has(r.field.parameter.key)))
+    const toWrite = plan.filter((r) => r.kind === 'edited' || (r.kind === 'default' && pickedDefaults.has(r.field.parameter.key)))
 
     const context = useMemo<ParameterContextValue | null>(
         () =>
@@ -421,9 +423,9 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
                                 {atSummary ? (
                                     <Summary
                                         plan={plan}
-                                        skip={skipDefaults}
+                                        picked={pickedDefaults}
                                         onToggle={(key) =>
-                                            setSkipDefaults((s) => {
+                                            setPickedDefaults((s) => {
                                                 const next = new Set(s)
                                                 if (next.has(key)) next.delete(key)
                                                 else next.add(key)
@@ -578,7 +580,7 @@ interface FieldRowProps {
     onFocusKey: (key: string | null) => void
 }
 
-/** Поле шага: название и описание, ячейка значения; под ней — значение по умолчанию (запишется, если поле пропустить). */
+/** Поле шага: название и описание, ячейка значения; под ней — значение по умолчанию (запишется, только если отметить его в итоге). */
 function FieldRow({ field, cells, active, onHover, onFocusKey }: FieldRowProps) {
     const { t, locale } = useTranslation()
     const p = field.parameter
@@ -644,7 +646,8 @@ function WarningList({ warnings }: { warnings: CommissioningWarning[] }) {
 
 interface SummaryProps {
     plan: PlanRow[]
-    skip: Set<string>
+    /** Пропущенные поля, которым по отметке записать значение по умолчанию. */
+    picked: Set<string>
     onToggle: (key: string) => void
     stepTitle: (step: CommissioningStep) => string
     warnings: CommissioningWarning[]
@@ -658,7 +661,7 @@ const KIND_STYLE: Record<PlanKind, string> = {
     keep: 'text-muted-foreground',
 }
 
-function Summary({ plan, skip, onToggle, stepTitle, warnings, written }: SummaryProps) {
+function Summary({ plan, picked, onToggle, stepTitle, warnings, written }: SummaryProps) {
     const { t, locale } = useTranslation()
     const text = (p: ProfileParameter, v: ParameterValue | undefined) => (v === undefined ? '—' : withUnit(p, v, locale, t))
     let lastStep: string | null = null
@@ -692,7 +695,7 @@ function Summary({ plan, skip, onToggle, stepTitle, warnings, written }: Summary
                                 </tr>
                             )
                         }
-                        const skipped = r.kind === 'default' && skip.has(p.key)
+                        const skipped = r.kind === 'default' && !picked.has(p.key)
                         rows.push(
                             <tr key={p.key} className={cn('border-b border-border/40', (r.kind === 'same' || r.kind === 'keep' || skipped) && 'opacity-60')}>
                                 <td className="py-1.5 pr-3">
@@ -700,13 +703,13 @@ function Summary({ plan, skip, onToggle, stepTitle, warnings, written }: Summary
                                 </td>
                                 <td className="py-1.5 pr-3 font-mono text-xs">{text(p, r.current)}</td>
                                 <td className="py-1.5 pr-3 font-mono text-xs">
-                                    {r.kind === 'edited' || r.kind === 'default' ? text(p, r.value) : '—'}
+                                    {r.kind === 'edited' || (r.kind === 'default' && !skipped) ? text(p, r.value) : '—'}
                                 </td>
                                 <td className={cn('py-1.5 text-xs', KIND_STYLE[r.kind])}>
                                     {r.kind === 'default' ? (
                                         <label className="flex cursor-pointer items-center gap-1.5">
                                             <input type="checkbox" checked={!skipped} onChange={() => onToggle(p.key)} className="accent-primary" />
-                                            {t('commissioning.kind.default')}
+                                            {t('commissioning.field.default', { value: text(p, r.value) })}
                                         </label>
                                     ) : r.kind === 'keep' && r.reason ? (
                                         t(`commissioning.reason.${r.reason}`)
