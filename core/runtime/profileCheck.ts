@@ -5,7 +5,6 @@ import {
     EnvironmentSchema,
     SECTION_NAMES,
     formatZodIssues,
-    getLinkResource,
     parseDeviceAddress,
     profileSupportsEnvironment,
     PROTOCOL_INFO,
@@ -71,11 +70,8 @@ export interface PreparedCheck {
     device: AttachedDevice
 }
 
-/**
- * Проверки до открытия порта: настройки линии и адрес, протокол есть в профиле, порт не занят открытым проектом.
- * busyResources — порты и адаптеры, которые держит открытый проект.
- */
-export function prepareProfileCheck(profile: Profile, input: unknown, busyResources: Set<string>): PreparedCheck {
+/** Проверки до открытия порта: настройки линии и адрес, протокол есть в профиле. Порт занимает маршрут (portClaims). */
+export function prepareProfileCheck(profile: Profile, input: unknown): PreparedCheck {
     const req = ProfileCheckRequestSchema.parse(input)
     const parsed = EnvironmentSchema.safeParse({ ...req.environment, id: randomUUID() })
     if (!parsed.success) {
@@ -87,12 +83,6 @@ export function prepareProfileCheck(profile: Profile, input: unknown, busyResour
     }
     const address = parseDeviceAddress(env.kind, req.address)
     if (!address) throw new AppError('bad-request', 'Неверный адрес устройства')
-    const resource = getLinkResource(env.link)
-    if (resource && busyResources.has(resource)) {
-        throw new AppError('conflict', 'Порт занят открытым проектом — отключите связь в проекте или закройте его', {
-            reason: 'port-busy',
-        })
-    }
     const device: AttachedDevice = {
         id: randomUUID(),
         name: profile.model,

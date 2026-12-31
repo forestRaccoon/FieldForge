@@ -37,7 +37,7 @@ import { Input } from '@components/ui/input'
 import { Button } from '@components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@components/ui/tabs'
 import { Tip } from '@components/ui/tip'
-import { DeviceStatusLamp, describeIndicator, getIndicator } from '@components/project/DeviceStatusLamp'
+import { DeviceStatusLamp, describeIndicator, getIndicator, useFaultText } from '@components/project/DeviceStatusLamp'
 import { openDeviceDialog } from '@components/project/DeviceDialogs'
 import { DeviceBlocked, type BlockReason } from './DeviceBlocked'
 import { ParameterContextProvider, type ParameterContextValue } from './ParameterContext'
@@ -100,6 +100,7 @@ export function ParameterView({ deviceId, editedOnly: initialEdited = false }: {
     const actions = useDeviceActions(deviceId)
     const showError = useErrorToast()
     const now = useNow(5000)
+    const faultText = useFaultText(deviceId, locale)
     const [query, setQuery] = useState('')
     const [editedOnly, setEditedOnly] = useState(initialEdited)
     /** Группа, к которой прокрутить список после раскрытия (выбор слева). */
@@ -323,7 +324,7 @@ export function ParameterView({ deviceId, editedOnly: initialEdited = false }: {
     }
 
     const kind = getIndicator(device, live, connected, env !== null)
-    const stateText = describeIndicator(kind, live, t, tp, now, locale)
+    const stateText = describeIndicator(kind, live, t, tp, now, locale, faultText)
     const section = view === 'favorites' ? null : data[view]
     const setGroups = (collapsed: boolean) =>
         section &&

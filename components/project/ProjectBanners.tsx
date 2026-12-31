@@ -2,9 +2,11 @@
 
 import { useEffect, useRef } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, Cable, Copy, Loader2, PackageX } from 'lucide-react'
+import { AlertTriangle, Cable, Loader2, Lock, PackageX } from 'lucide-react'
+import { describeLink } from '@core/models'
+import { runtimeApi } from '@lib/api'
 import { toast } from 'sonner'
-import { confirmAction, getLines, useProjectStore } from '@lib/stores'
+import { getLines, useProjectStore } from '@lib/stores'
 import { useProjectCommands } from '@lib/hooks'
 import { hasTranslation, useTranslation } from '@/messages'
 import { Banner } from '@components/ui/banner'
@@ -13,11 +15,7 @@ import { Button } from '@components/ui/button'
 /** Сколько устройств перечислять по именам в предупреждении о шине. */
 const MAX_LISTED = 5
 
-interface ProjectBannersProps {
-    onReopen: () => void
-}
-
-export function ProjectBanners({ onReopen }: ProjectBannersProps) {
+export function ProjectBanners() {
     const { t } = useTranslation()
     const streamState = useProjectStore((s) => s.streamState)
     const loadState = useProjectStore((s) => s.loadState)
@@ -25,7 +23,8 @@ export function ProjectBanners({ onReopen }: ProjectBannersProps) {
     const pending = useProjectStore((s) => s.pendingLinkPatch)
     const project = useProjectStore((s) => s.project)
     const patch = pending?.patch ?? null
-    const { applyLinkPatch, discardLinkPatch } = useProjectCommands()
+    const connections = useProjectStore((s) => s.connections)
+    const { applyLinkPatch, discardLinkPatch, takeOverPort } = useProjectCommands()
 
     // Уведомление, когда связь с сервером вернулась после обрыва
     const prevStream = useRef(streamState)
@@ -33,10 +32,6 @@ export function ProjectBanners({ onReopen }: ProjectBannersProps) {
         if (prevStream.current === 'lost' && streamState === 'open') toast.success(t('stream.restored'))
         prevStream.current = streamState
     }, [streamState, t])
-
-    async function handleReopen() {
-        if (await confirmAction({ title: t('project.reopen'), description: t('project.reopenConfirm') })) onReopen()
-    }
 
     const patchText = patch
         ? Object.entries(patch)
@@ -64,19 +59,6 @@ export function ProjectBanners({ onReopen }: ProjectBannersProps) {
 
     return (
         <>
-            {loadState === 'replaced' && (
-                <Banner
-                    tone="error"
-                    icon={Copy}
-                    title={t('project.replaced')}
-                    actions={
-                        <Button size="sm" variant="outline" onClick={() => void handleReopen()}>
-                            {t('project.reopen')}
-                        </Button>
-                    }
-                />
-            )}
-
             {loadState === 'closed' && <Banner tone="info" icon={Loader2} spin title={t('project.loading')} />}
 
             {streamState === 'lost' && loadState === 'ready' && (
@@ -108,6 +90,34 @@ export function ProjectBanners({ onReopen }: ProjectBannersProps) {
                     </span>
                 </Banner>
             )}
+
+            {project?.environments.map((env) => {
+                const c = connections[env.id]
+                const holder = c?.enabled ? c.busy : c?.takenBy
+                if (!holder) return null
+                const link = describeLink(env.link)
+                const waiting = c?.enabled === true
+                return (
+                    <Banner
+                        key={env.id}
+                        tone={waiting ? 'info' : 'warning'}
+                        icon={Lock}
+                        title={t(waiting ? 'connection.busy.title' : 'connection.takenBy.title', { link })}
+                        actions={
+                            <>
+                                <Button size="sm" variant="ghost" onClick={() => void runtimeApi.disconnect(env.id).catch(() => undefined)}>
+                                    {t(waiting ? 'connection.disconnectShort' : 'connection.hide')}
+                                </Button>
+                                <Button size="sm" onClick={() => void takeOverPort(env.id)}>
+                                    {t('connection.takeover')}
+                                </Button>
+                            </>
+                        }
+                    >
+                        {t(waiting ? 'connection.busy.text' : 'connection.takenBy.text', { name: holder.projectName })}
+                    </Banner>
+                )
+            })}
 
             {missing.length > 0 && (
                 <Banner

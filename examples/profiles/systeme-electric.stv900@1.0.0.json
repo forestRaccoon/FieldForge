@@ -37,7 +37,15 @@
         "data": [
             1,
             2
-        ]
+        ],
+        "fault": {
+            "source": "state",
+            "mode": "value",
+            "data": [
+                4
+            ],
+            "code": "p07_27"
+        }
     },
     "identification": {
         "modbus": {

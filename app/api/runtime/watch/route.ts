@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import { UuidSchema } from '@core/models'
-import { PARAMETER_VIEWS, projectRuntime } from '@core/runtime'
+import { PARAMETER_VIEWS } from '@core/runtime'
 import { ok, readJson, withErrorHandling } from '@/app/api/_lib/respond'
-import { checkProject } from '@/app/api/_lib/runtime'
+import { runtimeOf } from '@/app/api/_lib/runtime'
 
 // Видимых строк на экране — десятки; предел защищает шину от запроса «опросить всё»
 const BodySchema = z
@@ -12,17 +12,17 @@ const BodySchema = z
 /** Включить авто-обновление видимых параметров (одновременно активно одно); повторный вызов меняет ключи. */
 export async function PUT(request: Request) {
     return withErrorHandling(async () => {
-        checkProject(request)
+        const runtime = runtimeOf(request)
         const target = BodySchema.parse(await readJson(request))
-        projectRuntime.setWatch(target)
+        runtime.setWatch(target)
         return ok({ watch: target })
     })
 }
 
 export async function DELETE(request: Request) {
     return withErrorHandling(async () => {
-        checkProject(request)
-        projectRuntime.setWatch(null)
+        const runtime = runtimeOf(request)
+        runtime.setWatch(null)
         return ok({ watch: null })
     })
 }

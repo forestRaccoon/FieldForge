@@ -2,8 +2,13 @@ import type { Translations } from '../types'
 import type { workspaceRu } from '../ru/workspace'
 
 export const workspaceEn: Translations<typeof workspaceRu> = {
-    'shell.openProject': 'Open project',
     'shell.unsaved': 'Unsaved changes',
+    'shell.openProjects': 'Open projects',
+    'shell.project.background': 'in background, disconnected',
+    'shell.project.lines': 'lines {connected}/{total}',
+    'shell.project.devices': 'online {online}/{total}',
+    'shell.project.newWindow': 'Open in new window',
+    'shell.project.close': 'Close project',
     'shell.language': 'Language',
     'shell.theme.dark': 'Dark theme — switch to light',
     'shell.theme.light': 'Light theme — switch to dark',
@@ -28,8 +33,6 @@ export const workspaceEn: Translations<typeof workspaceRu> = {
     'project.export.asIs': 'Without saving',
     'project.missingProfiles.action': 'Open catalog',
     'project.renameHint': 'Click to rename',
-    'project.reopenConfirm':
-        'The project open in another tab will be closed. Its unsaved changes will be lost. Continue?',
 
     'tree.editsBadge': 'Not written to device: {count}',
     'tree.scanDisabled': 'Connect the equipment to start scanning',

@@ -73,6 +73,7 @@
       "electron/**",
       "scripts/**",
       "public/**",
+      "examples/profiles/**",
       ".next-prod/**/*",
       "!.next-prod/cache/**/*",
       "next.config.js",

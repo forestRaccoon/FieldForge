@@ -2,25 +2,36 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertTriangle, Download, FolderOpen, Loader2, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, AppWindow, Download, FolderOpen, Loader2, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { PROTOCOLS, PROTOCOL_COLORS, PROTOCOL_INFO, type EnvironmentKind } from '@core/models'
 import type { ProjectSummary } from '@core/projects/ProjectLoader'
+import type { OpenProjectSummary } from '@core/runtime/types'
 import { ProjectCover } from '@components/project/ProjectCover'
-import { api, downloadFile, runtimeApi } from '@lib/api'
-import { ask, confirmAction, countEdits, useProjectStore } from '@lib/stores'
+import { api, downloadFile } from '@lib/api'
+import { confirmAction, useOpenProjects, useProjectStore } from '@lib/stores'
 import { useErrorToast, useNow } from '@lib/hooks'
 import { formatAgo } from '@lib/i18n/time'
-import { cn } from '@lib/utils'
+import { cn, openProjectWindow } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Card, CardContent } from '@components/ui/card'
-import { Input } from '@components/ui/input'
+import { SearchInput } from '@components/ui/search-input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@components/ui/select'
 import { NewProjectDialog } from '@components/project/NewProjectDialog'
 
 interface ListResponse {
     projects: ProjectSummary[]
-    openProjectId: string | null
+}
+
+const SORTS = ['modified', 'name', 'devices'] as const
+type SortKey = (typeof SORTS)[number]
+
+const byName = (a: ProjectSummary, b: ProjectSummary) => a.name.localeCompare(b.name)
+const SORTERS: Record<SortKey, (a: ProjectSummary, b: ProjectSummary) => number> = {
+    modified: (a, b) => (b.modifiedAt ?? '').localeCompare(a.modifiedAt ?? '') || byName(a, b),
+    name: byName,
+    devices: (a, b) => b.deviceCount - a.deviceCount || byName(a, b),
 }
 
 interface ImportPreview {
@@ -43,7 +54,9 @@ export default function ProjectsPage() {
     const now = useNow(30_000)
 
     const [projects, setProjects] = useState<ProjectSummary[]>([])
-    const [openProjectId, setOpenProjectId] = useState<string | null>(null)
+    const open = useOpenProjects((s) => s.open)
+    const openById = useMemo(() => new Map(open.map((p) => [p.projectId, p])), [open])
+    const [sort, setSort] = useState<SortKey>('modified')
     const [loading, setLoading] = useState(true)
     const [importing, setImporting] = useState(false)
     const [query, setQuery] = useState('')
@@ -55,7 +68,6 @@ export default function ProjectsPage() {
         try {
             const data = await api.get<ListResponse>('/api/projects')
             setProjects(data.projects)
-            setOpenProjectId(data.openProjectId)
         } catch (e) {
             showError(e)
         } finally {
@@ -69,34 +81,12 @@ export default function ProjectsPage() {
 
     const filtered = useMemo(() => {
         const q = query.trim().toLowerCase()
-        return q ? projects.filter((p) => p.name.toLowerCase().includes(q)) : projects
-    }, [projects, query])
+        const list = q ? projects.filter((p) => p.name.toLowerCase().includes(q)) : projects
+        return [...list].sort(SORTERS[sort])
+    }, [projects, query, sort])
 
-    // ===========================================================================
-    // ОТКРЫТИЕ (с вопросом о несохранённых изменениях открытого проекта)
-    // ===========================================================================
-
-    async function openProject(projectId: string) {
-        const s = useProjectStore.getState()
-        const unsaved = s.project && s.projectId !== projectId && (s.dirty || countEdits(s.edits) > 0)
-        if (unsaved && s.project) {
-            const choice = await ask({
-                title: t('home.switch.title'),
-                description: t('home.switch.text', { name: s.project.meta.name }),
-                confirmText: t('home.switch.save'),
-                secondaryText: t('common.dontSave'),
-            })
-            if (choice === 'cancel') return
-            if (choice === 'confirm') {
-                try {
-                    await runtimeApi.save()
-                    useProjectStore.getState().setSaved(s.fileName ?? '')
-                } catch (e) {
-                    showError(e)
-                    return
-                }
-            }
-        }
+    // Другой проект не закрывается: остаётся открытым (в рельсе), его незаписанные правки — в памяти окна
+    function openProject(projectId: string) {
         router.push(`/projects/${encodeURIComponent(projectId)}`)
     }
 
@@ -225,10 +215,21 @@ export default function ProjectsPage() {
 
             <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={handleImport} />
 
-            {projects.length > 6 && (
-                <div className="relative mb-4 max-w-sm">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('home.search')} className="pl-9" />
+            {projects.length > 1 && (
+                <div className="mb-4 flex flex-wrap items-center gap-2">
+                    <SearchInput value={query} onChange={setQuery} placeholder={t('home.search')} className="w-72" />
+                    <Select value={sort} onValueChange={(v) => setSort(v as SortKey)}>
+                        <SelectTrigger className="w-48" aria-label={t('home.sort')}>
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {SORTS.map((key) => (
+                                <SelectItem key={key} value={key}>
+                                    {t(`home.sort.${key}`)}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                 </div>
             )}
 
@@ -239,14 +240,33 @@ export default function ProjectsPage() {
                 </div>
             ) : projects.length === 0 ? (
                 <Card>
-                    <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
+                    <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
                         <FolderOpen className="h-10 w-10 text-muted-foreground/50" />
                         <div className="font-medium">{t('home.empty.title')}</div>
                         <p className="max-w-md text-sm text-muted-foreground">{t('home.empty.text')}</p>
-                        <Button className="mt-2" onClick={() => setNewOpen(true)}>
-                            <Plus className="h-4 w-4" />
-                            {t('home.new')}
-                        </Button>
+                        {/* Как идёт работа — по шагам: это и есть порядок наладки */}
+                        <ol className="mt-3 grid w-full max-w-3xl gap-3 text-left sm:grid-cols-3">
+                            {(['scheme', 'offline', 'write'] as const).map((step, i) => (
+                                <li key={step} className="flex gap-3 rounded-md border bg-muted/30 p-3">
+                                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold tabular-nums text-primary">
+                                        {i + 1}
+                                    </span>
+                                    <span className="min-w-0">
+                                        <span className="block text-sm font-medium">{t(`home.step.${step}`)}</span>
+                                        <span className="block text-xs text-muted-foreground">{t(`home.step.${step}.text`)}</span>
+                                    </span>
+                                </li>
+                            ))}
+                        </ol>
+                        <div className="mt-3 flex gap-2">
+                            <Button onClick={() => setNewOpen(true)}>
+                                <Plus className="h-4 w-4" />
+                                {t('home.new')}
+                            </Button>
+                            <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={importing} title={t('home.importHint')}>
+                                {t('home.import')}
+                            </Button>
+                        </div>
                     </CardContent>
                 </Card>
             ) : filtered.length === 0 ? (
@@ -254,13 +274,14 @@ export default function ProjectsPage() {
             ) : (
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                     {filtered.map((p) => {
-                        const isOpen = p.projectId !== null && p.projectId === openProjectId
+                        const live = p.projectId ? openById.get(p.projectId) : undefined
                         const modified = formatAgo(p.modifiedAt, now, t, tp, locale)
                         return (
                             <Card key={p.fileName} className={cn('flex flex-col overflow-hidden', !p.supported && 'opacity-80')}>
                                 <ProjectCover
                                     projectId={p.projectId}
                                     imageUrl={p.imageUrl}
+                                    sketch={p.sketch}
                                     className="border-b"
                                     onChange={
                                         p.supported && p.projectId
@@ -281,11 +302,7 @@ export default function ProjectsPage() {
                                                 <div className="text-xs text-muted-foreground">{t('home.modified', { time: modified })}</div>
                                             )}
                                         </div>
-                                        {isOpen && (
-                                            <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-2xs font-medium text-primary">
-                                                {t('home.isOpen')}
-                                            </span>
-                                        )}
+                                        {live && <OpenBadge summary={live} />}
                                     </div>
 
                                     {p.supported ? (
@@ -322,10 +339,21 @@ export default function ProjectsPage() {
                                             size="sm"
                                             className="flex-1"
                                             disabled={!p.supported || !p.projectId}
-                                            onClick={() => p.projectId && void openProject(p.projectId)}
+                                            onClick={() => p.projectId && openProject(p.projectId)}
                                         >
                                             <FolderOpen className="h-4 w-4" />
                                             {t('home.open')}
+                                        </Button>
+                                        <Button
+                                            size="icon"
+                                            variant="ghost"
+                                            className="h-8 w-8"
+                                            disabled={!p.supported || !p.projectId}
+                                            onClick={() => p.projectId && openProjectWindow(p.projectId)}
+                                            title={t('shell.project.newWindow')}
+                                            aria-label={t('shell.project.newWindow')}
+                                        >
+                                            <AppWindow className="h-4 w-4" />
                                         </Button>
                                         <Button
                                             size="icon"
@@ -364,5 +392,29 @@ export default function ProjectsPage() {
                 }}
             />
         </div>
+    )
+}
+
+/** Проект открыт (в этом или другом окне): на связи ли его линии и устройства. */
+function OpenBadge({ summary }: { summary: OpenProjectSummary }) {
+    const { t } = useTranslation()
+    const background = summary.windows === 0
+    const detail = background
+        ? t('shell.project.background')
+        : summary.devices.total > 0
+          ? t('shell.project.devices', { online: summary.devices.online, total: summary.devices.total })
+          : t('shell.project.lines', { connected: summary.lines.connected, total: summary.lines.total })
+    return (
+        <span
+            className={cn(
+                'flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-2xs font-medium',
+                background ? 'bg-muted text-muted-foreground' : 'bg-primary/15 text-primary'
+            )}
+            title={detail}
+        >
+            {summary.dirty && <span className="h-1.5 w-1.5 rounded-full bg-status-warning" />}
+            {t('home.isOpen')}
+            <span className="font-normal opacity-80">{detail}</span>
+        </span>
     )
 }

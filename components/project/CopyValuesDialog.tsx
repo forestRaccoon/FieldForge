@@ -36,6 +36,9 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
     const devices = project?.devices ?? NO_DEVICES
 
     const [sourceId, setSourceId] = useState<string | null>(null)
+    /** Различия, которые не переносить (сняты отметки). */
+    const [skipped, setSkipped] = useState<Set<string>>(new Set())
+    useEffect(() => setSkipped(new Set()), [sourceId])
 
     const parameters = useMemo(
         () => (profile ? copyableParameters(profile.configuration.parameters) : []),
@@ -74,12 +77,21 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
         return env && d.address ? formatDeviceAddress(d.address, env) : ''
     }
 
+    const taken = rows.filter((r) => !skipped.has(r.key))
+
     function apply() {
         const store = useProjectStore.getState()
-        for (const r of rows) store.commitEdit(deviceId, r.parameter!, r.value)
-        toast.success(t('copy.done', { count: rows.length }))
+        for (const r of taken) store.commitEdit(deviceId, r.parameter!, r.value)
+        toast.success(t('copy.done', { count: taken.length }))
         onOpenChange(false)
     }
+
+    const toggle = (key: string) =>
+        setSkipped((prev) => {
+            const next = new Set(prev)
+            if (!next.delete(key)) next.add(key)
+            return next
+        })
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -124,7 +136,7 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
                         ) : (
                             <>
                                 <p className="text-xs text-muted-foreground">{t('copy.summary', { count: rows.length })}</p>
-                                <ValuesDiffTable rows={rows} valueLabel={t('copy.col.source')} />
+                                <ValuesDiffTable rows={rows} valueLabel={t('copy.col.source')} skipped={skipped} onToggle={toggle} />
                             </>
                         ))}
                 </div>
@@ -133,9 +145,9 @@ export function CopyValuesDialog({ open, onOpenChange, deviceId }: CopyValuesDia
                     <Button variant="outline" onClick={() => onOpenChange(false)}>
                         {t('common.cancel')}
                     </Button>
-                    <Button onClick={apply} disabled={rows.length === 0}>
+                    <Button onClick={apply} disabled={taken.length === 0}>
                         <Copy className="h-4 w-4" />
-                        {t('copy.apply', { count: rows.length })}
+                        {t('copy.apply', { count: taken.length })}
                     </Button>
                 </DialogFooter>
             </DialogContent>

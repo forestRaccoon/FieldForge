@@ -20,7 +20,7 @@ export const templateEn: Translations<typeof templateRu> = {
     'template.overwrite': 'Replace',
     'template.applyTitle': 'Apply template',
     'template.applyText':
-        'Template values become edits (yellow cells). Nothing is written to the drive — review the edits and press “Write”.',
+        'Checked template values become edits (yellow cells), unchecked keep the device value. Nothing is written to the drive: review the edits and press “Write”.',
     'template.noneForModel': 'No templates for {model} yet. Save a device of this model as a template.',
     'template.choose': 'Template',
     'template.paramCount': 'parameters: {count}',

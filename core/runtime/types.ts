@@ -13,7 +13,8 @@ import {
     type Project,
     type SectionName,
 } from '@core/models'
-import type { DriverStatus, IdentificationResult, ScanFound, ScanProgress } from '@core/protocols'
+import type { DriverStatus, IdentificationResult, LinkStatsSnapshot, ScanFound, ScanProgress } from '@core/protocols'
+import type { DetectAttempt, DetectResult } from '@core/protocols/modbus/detect'
 
 // =============================================================================
 // СОСТОЯНИЕ
@@ -30,6 +31,12 @@ export type LinkPatch = Record<string, number | string>
 export interface DeviceLiveState {
     link: LinkState
     run: RunState
+    /** Выполнено условие аварии профиля (status.fault); без связи — false. */
+    fault: boolean
+    /** Идёт запись пачкой: сколько параметров уже отправлено. */
+    writing: { done: number; total: number } | null
+    /** Итог последней записи — отметка на карточке схемы. */
+    lastWrite: { ok: number; failed: number; at: string } | null
     /** У профиля есть status — может быть «работает». */
     hasStatus: boolean
     profileState: ProfileState
@@ -54,6 +61,23 @@ export interface WatchTarget {
     keys: string[]
 }
 
+/** Открытый на сервере проект: рельс и главная показывают все открытые сразу. */
+export interface OpenProjectSummary {
+    projectId: string
+    name: string
+    dirty: boolean
+    /** Сколько окон (вкладок) показывают проект; 0 — проект в фоне, связь через 10 с отключается. */
+    windows: number
+    lines: { total: number; connected: number; busy: number }
+    devices: { total: number; online: number; offline: number }
+}
+
+/** Другой открытый проект, который держит порт линии. */
+export interface PortHolder {
+    projectId: string
+    projectName: string
+}
+
 export interface ConnectionInfo extends DriverStatus {
     /** Пользователь включил связь (Link). */
     enabled: boolean
@@ -61,6 +85,10 @@ export interface ConnectionInfo extends DriverStatus {
     scanning: boolean
     /** Драйвер протокола реализован. */
     available: boolean
+    /** Линия включена, но порт держит другой проект: подключится, когда он освободится. */
+    busy?: PortHolder | null
+    /** Порт забрал другой проект — линия отключена. */
+    takenBy?: PortHolder | null
 }
 
 /** Записан параметр шины — UI предлагает обновить настройки окружения. */
@@ -102,6 +130,8 @@ export interface RuntimeSnapshot {
     watch: WatchTarget | null
     pendingLinkPatch: PendingLinkPatch | null
     history: HistoryInfo
+    /** Счётчики обмена: линия → устройство (только с кем уже был обмен). */
+    diagnostics: Record<string, Record<string, LinkStatsSnapshot>>
     /**
      * Номер последнего разосланного события. Снимок из ответа на запрос может прийти
      * позже событий потока — клиент отбрасывает снимок старше уже полученных событий.
@@ -136,6 +166,8 @@ export type RuntimeEvent =
     | { type: 'pendingLinkPatch'; pending: PendingLinkPatch | null }
     | { type: 'history'; history: HistoryInfo }
     | { type: 'autosaved'; fileName: string }
+    /** Счётчики обмена устройств линии — раз в 2 с, если был обмен, и сразу после сброса. */
+    | { type: 'diagnostics'; environmentId: string; devices: Record<string, LinkStatsSnapshot> }
     | { type: 'closed' }
 
 // =============================================================================
@@ -185,6 +217,12 @@ export type ScanStreamEvent =
     | { type: 'progress'; progress: ScanProgress }
     | { type: 'found'; item: ScanResultItem }
     | { type: 'done'; items: ScanResultItem[]; cancelled: boolean }
+    | { type: 'error'; error: ErrorPayload }
+
+/** Автоопределение скорости и формата RS-485: каждая попытка, итог (null — никто не ответил). */
+export type DetectStreamEvent =
+    | { type: 'attempt'; attempt: DetectAttempt }
+    | { type: 'done'; result: DetectResult | null; cancelled: boolean }
     | { type: 'error'; error: ErrorPayload }
 
 // =============================================================================

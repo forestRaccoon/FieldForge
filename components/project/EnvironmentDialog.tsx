@@ -13,6 +13,7 @@ import { Button } from '@components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
 import { Tabs, TabsList, TabsTrigger } from '@components/ui/tabs'
 import { LinkFields } from '@components/setup/LinkFields'
+import { DetectFormat } from '@components/setup/DetectFormat'
 import { SettingsFields } from '@components/setup/SettingsFields'
 import {
     PROTOCOL_SETTINGS,
@@ -176,6 +177,13 @@ export function EnvironmentDialog({ target, onClose }: EnvironmentDialogProps) {
                                 resources={resources}
                                 onChange={(link) => setDraft((d) => (d ? { ...d, link } : d))}
                             />
+                            {environmentId && draft.kind === 'modbus-rtu' && draft.link.type === 'serial' && (
+                                <DetectFormat
+                                    environmentId={environmentId}
+                                    port={draft.link.port}
+                                    onFound={(format) => setDraft((d) => (d ? { ...d, link: { ...d.link, ...format } } : d))}
+                                />
+                            )}
                             {linkChanged && connected && (
                                 <div className="flex gap-2 rounded-md border border-status-warning/40 bg-status-warning/10 p-3 text-xs">
                                     <AlertTriangle className="h-4 w-4 shrink-0 text-status-warning" />

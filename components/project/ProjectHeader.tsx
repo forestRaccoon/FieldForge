@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
     ArrowLeft,
+    ClipboardCheck,
     Download,
+    LayoutDashboard,
     Link as LinkIcon,
     Loader2,
     MoreHorizontal,
@@ -14,10 +16,11 @@ import {
     Save,
     Undo2,
     Unlink,
+    Workflow,
 } from 'lucide-react'
 import { runtimeApi } from '@lib/api'
-import { ask, countEdits, useProjectStore } from '@lib/stores'
-import { useCtrlHotkey, useErrorToast, useProjectCommands } from '@lib/hooks'
+import { ask, countEdits, useProjectStore, useUIStore } from '@lib/stores'
+import { useCloseProject, useCtrlHotkey, useErrorToast, useProjectCommands } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
@@ -40,10 +43,14 @@ export function ProjectHeader() {
     const driftCheck = useProjectStore((s) => s.project?.meta.driftCheck ?? false)
     const { save, saving, exportProject, rename, travel, setAllConnections, switching } = useProjectCommands()
     const showError = useErrorToast()
+    const closeOpenProject = useCloseProject()
     const [closing, setClosing] = useState(false)
     const [menu, setMenu] = useState<{ id: 'more' | 'unwritten'; x: number; y: number; items: MenuEntry[]; title?: string } | null>(null)
 
-    /** Несохранённое перед закрытием: сохранить или нет — по выбору пользователя; false — остаться в проекте. */
+    /**
+     * Крестик окна при несохранённом: сохранить или нет — по выбору пользователя; false — окно остаётся.
+     * «Без сохранения» закрывает проект на сервере, иначе выход из приложения спросил бы о нём ещё раз.
+     */
     async function settleUnsaved(): Promise<boolean> {
         const s = useProjectStore.getState()
         if (!s.dirty && countEdits(s.edits) === 0) return true
@@ -54,7 +61,9 @@ export function ProjectHeader() {
             secondaryText: t('project.close.discard'),
         })
         if (choice === 'cancel') return false
-        return choice === 'secondary' || (await save())
+        if (choice === 'confirm') return save()
+        await runtimeApi.close().catch(() => undefined)
+        return true
     }
 
     // Крестик окна Windows: страница отменяет закрытие (beforeunload), и electron/main.cjs спрашивает её этим вызовом
@@ -69,17 +78,12 @@ export function ProjectHeader() {
         }
     }, [])
 
-    /** Закрытие проекта на сервере отключает все линии; несохранённое — по выбору пользователя. */
+    /** Закрытие проекта на сервере отключает его линии; несохранённое — по выбору пользователя. */
     async function closeProject() {
-        if (!(await settleUnsaved())) return
+        const s = useProjectStore.getState()
+        if (!s.projectId) return
         setClosing(true)
-        try {
-            await runtimeApi.close()
-            router.push('/')
-        } catch (e) {
-            showError(e)
-            setClosing(false)
-        }
+        if (!(await closeOpenProject({ projectId: s.projectId, name, dirty: s.dirty }))) setClosing(false)
     }
 
     // Ctrl+S: сохранить, если есть что сохранять (браузерное «Сохранить страницу» отключено всегда)
@@ -132,6 +136,7 @@ export function ProjectHeader() {
     function openMore(e: React.MouseEvent<HTMLElement>) {
         openMenuAt(e, 'more', [
             { label: t('project.menu.export'), icon: Download, disabled: !ready, onSelect: () => void exportProject() },
+            { label: t('report.menu'), icon: ClipboardCheck, disabled: !ready, onSelect: () => useUIStore.getState().setReportOpen(true) },
             'separator',
             { label: t('project.autosave.on'), checked: autosave, disabled: !ready, onSelect: () => void updateMeta({ autosave: !autosave }) },
             { label: t('project.driftCheck.on'), checked: driftCheck, disabled: !ready, onSelect: () => void updateMeta({ driftCheck: !driftCheck }) },
@@ -160,6 +165,8 @@ export function ProjectHeader() {
                     {dirty ? t('project.unsavedShort') : savedText}
                 </span>
             </div>
+
+            <ViewSwitch />
 
             <div className="ml-auto flex items-center gap-1">
                 {editsCount > 0 && (
@@ -317,3 +324,33 @@ function ProjectNameField({ name, onRename, disabled }: ProjectNameFieldProps) {
 }
 
 type WindowWithClose = Window & { fieldforgeConfirmClose?: () => Promise<boolean> }
+
+/** Схема или монитор: одна и та же связь и опрос, разный вид рабочей области. */
+function ViewSwitch() {
+    const { t } = useTranslation()
+    const view = useUIStore((s) => s.projectView)
+    const options = [
+        { id: 'canvas', label: t('monitor.view.canvas'), icon: Workflow },
+        { id: 'monitor', label: t('monitor.view.monitor'), icon: LayoutDashboard },
+    ] as const
+    return (
+        <div role="radiogroup" aria-label={t('monitor.view.label')} className="ml-3 flex shrink-0 items-center rounded-md border bg-muted/40 p-0.5">
+            {options.map((o) => (
+                <button
+                    key={o.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={view === o.id}
+                    onClick={() => useUIStore.getState().setProjectView(o.id)}
+                    className={cn(
+                        'flex h-6 items-center gap-1.5 rounded px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70',
+                        view === o.id ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                    )}
+                >
+                    <o.icon className="h-3.5 w-3.5" />
+                    {o.label}
+                </button>
+            ))}
+        </div>
+    )
+}

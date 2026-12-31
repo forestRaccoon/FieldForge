@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import { z } from 'zod'
 import { AppError } from '@core/models'
-import { projectRuntime } from '@core/runtime'
+import { projectRuntimes } from '@core/runtime'
 import { getRestartMarkerPath, getRunningAccess, readAppSettings, writeAppSettings } from '@core/system'
 import { isLocalClient } from '@/app/api/_lib/guard'
 import { ok, readJson, withErrorHandling } from '@/app/api/_lib/respond'
@@ -44,7 +44,7 @@ export async function PUT(request: Request) {
             // Ответ успевает уйти; линии закрываются, чтобы COM-порты освободились до нового запуска
             setTimeout(async () => {
                 await fs.writeFile(getRestartMarkerPath(), '').catch(() => undefined)
-                await projectRuntime.close().catch(() => undefined)
+                await projectRuntimes.closeAll().catch(() => undefined)
                 process.exit(0)
             }, 300)
         }

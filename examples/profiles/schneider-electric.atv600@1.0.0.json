@@ -37,7 +37,8 @@
     "status": {
         "source": "eta",
         "mode": "bit",
-        "data": [2]
+        "data": [2],
+        "fault": { "source": "eta", "mode": "bit", "data": [3], "code": "lft" }
     },
     "identification": {
         "modbus": {

@@ -17,6 +17,7 @@ import {
     type ProjectEnvironment,
     type SectionName,
 } from '@core/models'
+import type { LinkStatsSnapshot } from '@core/protocols'
 import type {
     ConnectionInfo,
     DeviceLiveState,
@@ -38,10 +39,9 @@ import type { ClientErrorInfo } from '@lib/api/client'
 
 /**
  * idle — ничего не открыто; loading — открываем; ready — работаем;
- * error — открыть не удалось; closed — проект закрыт на сервере;
- * replaced — в другой вкладке открыт другой проект.
+ * error — открыть не удалось; closed — проект закрыт на сервере.
  */
-export type LoadState = 'idle' | 'loading' | 'ready' | 'error' | 'closed' | 'replaced'
+export type LoadState = 'idle' | 'loading' | 'ready' | 'error' | 'closed'
 export type StreamState = 'idle' | 'connecting' | 'open' | 'lost'
 
 export interface SentValue {
@@ -70,6 +70,8 @@ interface ProjectData {
     watch: WatchTarget | null
     pendingLinkPatch: PendingLinkPatch | null
     history: HistoryInfo
+    /** Счётчики обмена: линия → устройство. */
+    diagnostics: Record<string, Record<string, LinkStatsSnapshot>>
     /** Время последнего автосохранения в этой сессии. */
     autosavedAt: string | null
     /** Номер последнего применённого события потока (см. RuntimeSnapshot.seq). */
@@ -132,6 +134,7 @@ const INITIAL: ProjectData = {
     watch: null,
     pendingLinkPatch: null,
     history: { undo: 0, redo: 0 },
+    diagnostics: {},
     autosavedAt: null,
     seq: 0,
     selectedDeviceId: null,
@@ -200,6 +203,7 @@ function snapshotPatch(s: ProjectData, snap: RuntimeSnapshot): Partial<ProjectDa
         watch: snap.watch,
         pendingLinkPatch: snap.pendingLinkPatch,
         history: snap.history,
+        diagnostics: snap.diagnostics,
         seq: snap.seq,
         // Незаписанные правки этого же проекта сохраняются (переход по страницам, переподключение)
         edits: prune(s.edits, ids),
@@ -235,14 +239,10 @@ function valuesPatch(
 }
 
 function applyRuntimeEvent(s: ProjectData, event: RuntimeEvent): Partial<ProjectData> {
-    // Пока открыт чужой проект, события относятся к нему — игнорируем
-    if (s.loadState === 'replaced' && event.type !== 'snapshot') return {}
-
     switch (event.type) {
         case 'snapshot':
-            if (s.projectId && event.snapshot.project.meta.projectId !== s.projectId) {
-                return s.project ? { loadState: 'replaced' } : {}
-            }
+            // У каждого проекта свой поток; снимок другого проекта — от прежней страницы, пропускаем
+            if (s.projectId && event.snapshot.project.meta.projectId !== s.projectId) return {}
             return snapshotPatch(s, event.snapshot)
         case 'project':
             if (!s.project || event.project.meta.projectId !== s.projectId) return {}
@@ -263,6 +263,8 @@ function applyRuntimeEvent(s: ProjectData, event: RuntimeEvent): Partial<Project
             return { history: event.history }
         case 'autosaved':
             return { autosavedAt: new Date().toISOString() }
+        case 'diagnostics':
+            return { diagnostics: { ...s.diagnostics, [event.environmentId]: event.devices } }
         case 'closed':
             return s.loadState === 'ready' ? { loadState: 'closed' } : {}
     }
@@ -271,6 +273,22 @@ function applyRuntimeEvent(s: ProjectData, event: RuntimeEvent): Partial<Project
 // =============================================================================
 // СТОР
 // =============================================================================
+
+type Parked = Pick<ProjectData, 'edits' | 'sent' | 'drift' | 'selectedDeviceId' | 'activeSection'>
+
+/** Правки окна по проектам: переключение между открытыми проектами в одном окне их не теряет. */
+const parked = new Map<string, Parked>()
+
+/** Незаписанные правки проекта, который сейчас в фоне этого окна. */
+export function countParkedEdits(projectId: string): number {
+    const p = parked.get(projectId)
+    return p ? countEdits(p.edits) : 0
+}
+
+/** Проект закрыт: его отложенные правки больше не нужны. */
+export function dropParked(projectId: string): void {
+    parked.delete(projectId)
+}
 
 export const useProjectStore = create<ProjectState>((set, get) => ({
     ...INITIAL,
@@ -281,7 +299,13 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
                 // Тот же проект: данные остаются на экране, пока приходит свежий снимок
                 return s.loadState === 'ready' ? {} : { loadState: 'loading', loadError: null }
             }
-            return { ...INITIAL, projectId, loadState: 'loading' }
+            if (s.projectId && s.project) {
+                const { edits, sent, drift, selectedDeviceId, activeSection } = s
+                parked.set(s.projectId, { edits, sent, drift, selectedDeviceId, activeSection })
+            }
+            const kept = parked.get(projectId)
+            parked.delete(projectId)
+            return { ...INITIAL, ...kept, projectId, loadState: 'loading' }
         }),
 
     loadFailed: (error) => set({ loadState: 'error', loadError: error }),
@@ -441,10 +465,15 @@ export function useDeviceEnvironment(deviceId: string | null): ProjectEnvironmen
     return useProjectStore((s) => getDeviceEnvironment(s, deviceId))
 }
 
+/** Линия включена и порт за ней: не ждёт, пока его освободит другой открытый проект. */
+export function isLineUp(c: ConnectionInfo | undefined): boolean {
+    return !!c?.enabled && !c.busy
+}
+
 /** Устройство на линии, и связь этой линии включена. */
 export function isDeviceConnected(s: ProjectData, deviceId: string | null): boolean {
     const env = getDeviceEnvironment(s, deviceId)
-    return env ? s.connections[env.id]?.enabled ?? false : false
+    return env ? isLineUp(s.connections[env.id]) : false
 }
 
 /** Протокол, по которому устройство работает: линии, провода, иначе первый из его протоколов. */

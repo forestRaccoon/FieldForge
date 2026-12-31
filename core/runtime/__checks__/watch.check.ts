@@ -27,7 +27,12 @@ async function main() {
     })
     const device = { id: '22222222-2222-4222-8222-222222222222', enabled: true, profileRef: 'acme.watch@1.0.0', name: 'D',
         address: { host: '127.0.0.1', port: 502, unitId: 1 }, values: {} } as unknown as AttachedDevice
-    const rt = new EnvironmentRuntime(env, [device], { emit() {}, onConfigValueChanged() {} }, () => profile)
+    const rt = new EnvironmentRuntime(
+        env,
+        [device],
+        { emit() {}, onConfigValueChanged() {}, project: () => ({ projectId: 'check', projectName: 'check' }) },
+        () => profile
+    )
 
     const reads: string[][] = []
     rt.driver = {
@@ -35,6 +40,9 @@ async function main() {
             reads.push(ps.map((p) => p.key))
             return new Map<string, ReadOutcome>(ps.map((p) => [p.key, { ok: true, value: 1 }]))
         },
+        getDiagnostics: () => null,
+        resetDiagnostics() {},
+        diagnosticsVersion: 0,
         getStatus: () => ({ state: 'connected' }),
     } as unknown as ProtocolDriver
     rt.enabled = true

@@ -11,6 +11,8 @@ export interface ComPortInfo {
     productId?: string
     /** Похоже на USB-CAN адаптер SLCAN: название адаптера. Определяется по VID/PID. */
     canAdapter?: string
+    /** Порт держит линия открытого проекта (или проверка профиля): её название для списка. */
+    busyBy?: string
 }
 
 /** Сетевой интерфейс с IPv4-адресом. */

@@ -33,6 +33,7 @@ import { planReadBlocks, splitBlock, type ReadBlock } from './blocks'
 import { DEVICE_ID_FIELDS, GATEWAY_EXCEPTIONS } from './constants'
 import { identifyModbusDevice } from './identification'
 import type { ModbusMaster } from './master'
+import type { LinkStatsSnapshot } from '../diagnostics'
 import { createModbusNetwork, getModbusUnit, isModbusEnvironment, type ModbusEnvironment, type ModbusNetwork } from './network'
 import { decodeRegisters, encodeRegisters } from './registers'
 import { ModbusScanRequestSchema, scanModbus } from './scan'
@@ -87,6 +88,18 @@ export class ModbusDriver implements ProtocolDriver {
 
     onStatusChange(listener: (status: DriverStatus) => void): () => void {
         return this.network.onStatusChange(listener)
+    }
+
+    getDiagnostics(address: DeviceAddress): LinkStatsSnapshot | null {
+        return this.network.getDiagnostics(address)
+    }
+
+    resetDiagnostics(): void {
+        this.network.stats.reset()
+    }
+
+    get diagnosticsVersion(): number {
+        return this.network.stats.version
     }
 
     applySettings(env: ProjectEnvironment): void {
@@ -241,6 +254,7 @@ export class ModbusDriver implements ProtocolDriver {
                     // Устройство перестало отвечать посреди пачки — остаток не пишем: состояние станет неполным
                     if (isFatal(error) || isProtocolError(error, 'timeout')) fatal = error
                 }
+                options.onWritten?.()
             }
         } finally {
             handle.release()

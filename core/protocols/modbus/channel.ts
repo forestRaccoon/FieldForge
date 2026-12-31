@@ -115,6 +115,11 @@ export abstract class ModbusChannel {
         this.backoffMs = 0
     }
 
+    /** Соединение открыто или открывается сейчас: время открытия не входит во время ответа (диагностика). */
+    ready(): Promise<void> {
+        return this.ensureOpen()
+    }
+
     /** Разрешает обмен и сразу открывает соединение. При ошибке канал остаётся включённым. */
     async start(): Promise<void> {
         this.enable()

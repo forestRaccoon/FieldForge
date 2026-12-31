@@ -4,6 +4,7 @@ import {
     ProjectSchema,
     checkTopology,
     getDeviceLines,
+    getWireRoute,
     removeNodeWires,
     upgradeProjectDocument,
     parseProjectDocument,
@@ -44,6 +45,12 @@ const lines = getDeviceLines(p)
 assert.equal(lines.get(D1), ENV)
 assert.equal(lines.get(D2), ENV)
 assert.equal(lines.has(D3), false, 'без провода к ПК устройство не опрашивается')
+
+// Путь записи ПК → D1 → D2: оба провода по порядку от ПК; провод, записанный от устройства к ПК, — reverse
+assert.deepEqual(getWireRoute(p, ENV, D2), [{ wireId: W(1), reverse: false }, { wireId: W(2), reverse: false }])
+const flipped = { ...p, canvas: { ...p.canvas, wires: [p.canvas.wires[0], { ...p.canvas.wires[1], a: D2, b: D1 }] } }
+assert.deepEqual(getWireRoute(flipped, ENV, D2), [{ wireId: W(1), reverse: false }, { wireId: W(2), reverse: true }])
+assert.deepEqual(getWireRoute(p, ENV, D3), [], 'без пути к ПК — пусто')
 
 // Устройства соединены между собой, но не с ПК — вне линии
 const island = project({

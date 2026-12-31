@@ -1,6 +1,11 @@
 export const workspaceRu = {
-    'shell.openProject': 'Открытый проект',
     'shell.unsaved': 'Есть несохранённые изменения',
+    'shell.openProjects': 'Открытые проекты',
+    'shell.project.background': 'в фоне, связь отключена',
+    'shell.project.lines': 'линии {connected}/{total}',
+    'shell.project.devices': 'на связи {online}/{total}',
+    'shell.project.newWindow': 'Открыть в новом окне',
+    'shell.project.close': 'Закрыть проект',
     'shell.language': 'Язык',
     'shell.theme.dark': 'Тёмная тема — переключить на светлую',
     'shell.theme.light': 'Светлая тема — переключить на тёмную',
@@ -26,8 +31,6 @@ export const workspaceRu = {
     'project.export.asIs': 'Без сохранения',
     'project.missingProfiles.action': 'Открыть каталог',
     'project.renameHint': 'Нажмите, чтобы переименовать',
-    'project.reopenConfirm':
-        'Проект, открытый в другой вкладке, будет закрыт. Его несохранённые изменения будут потеряны. Продолжить?',
 
     'tree.editsBadge': 'Не записано в устройство: {count}',
     'tree.scanDisabled': 'Подключите оборудование, чтобы начать сканирование',

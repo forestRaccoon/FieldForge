@@ -1,6 +1,6 @@
 import { AppError } from '@core/models'
 import { profileRegistry } from '@core/profiles'
-import { projectRuntime } from '@core/runtime'
+import { projectRuntimes } from '@core/runtime'
 import { ok, profileKeyParam, withErrorHandling } from '@/app/api/_lib/respond'
 
 export const dynamic = 'force-dynamic'
@@ -20,8 +20,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 export async function DELETE(_request: Request, ctx: Ctx) {
     return withErrorHandling(async () => {
         const key = profileKeyParam((await ctx.params).key)
-        const open = projectRuntime.getSnapshot()
-        if (open?.project.devices.some((d) => d.profileRef === key)) {
+        if (projectRuntimes.snapshots().some((open) => open.project.devices.some((d) => d.profileRef === key))) {
             throw new AppError('conflict', `Профиль ${key} используется открытым проектом`, { key, reason: 'in-use' })
         }
         if (!(await profileRegistry.remove(key))) {

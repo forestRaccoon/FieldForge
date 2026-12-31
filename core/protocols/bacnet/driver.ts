@@ -6,6 +6,7 @@ import {
     getBacnetValueClass,
     numberToIpv4,
     parseCidr,
+    parseDeviceAddress,
     type BacnetAddress,
     type BacnetIpAddress,
     type BacnetIpEnvironment,
@@ -27,6 +28,7 @@ import {
     timeoutError,
     toError,
 } from '../errors'
+import { LinkStats, measured, type LinkStatsSnapshot } from '../diagnostics'
 import { RequestQueue } from '../queue'
 import type {
     DeviceEvent,
@@ -113,6 +115,7 @@ export class BacnetDriver implements ProtocolDriver {
     private readonly client: UdpLink
     private readonly listener: UdpLink
     private readonly queue = new RequestQueue()
+    private readonly stats = new LinkStats()
     private readonly pending = new Map<number, Pending>()
     private readonly statusListeners = new Listeners<DriverStatus>()
     private readonly eventListeners = new Listeners<DeviceEvent>()
@@ -172,6 +175,25 @@ export class BacnetDriver implements ProtocolDriver {
 
     getStatus(): DriverStatus {
         return this.status
+    }
+
+    getDiagnostics(address: DeviceAddress): LinkStatsSnapshot | null {
+        const a = parseDeviceAddress('bacnet-ip', address)
+        return a ? this.stats.get(this.statsKey(a)) : null
+    }
+
+    resetDiagnostics(): void {
+        this.stats.reset()
+    }
+
+    get diagnosticsVersion(): number {
+        return this.stats.version
+    }
+
+    /** Устройство в счётчиках: адрес и порт, за маршрутизатором — ещё сеть и MAC. */
+    private statsKey(address: BacnetIpAddress): string {
+        const at = `${address.host}:${address.port ?? this.env.protocol.port}`
+        return address.route ? `${at}/${address.route.network}:${address.route.mac.toLowerCase()}` : at
     }
 
     onStatusChange(listener: (status: DriverStatus) => void): () => void {
@@ -247,6 +269,7 @@ export class BacnetDriver implements ProtocolDriver {
                 // Устройство перестало отвечать посреди пачки — остаток не пишем: состояние станет неполным
                 if (isFatal(error) || isProtocolError(error, 'timeout')) fatal = error
             }
+            options.onWritten?.()
         }
         return results
     }
@@ -387,8 +410,9 @@ export class BacnetDriver implements ProtocolDriver {
                     if (options.signal?.aborted) throw abortedError()
                     const id = this.nextInvokeId()
                     try {
-                        const apdu = await this.exchange(id, build(id, route), to, timeout, options.signal)
-                        return checkReply(apdu)
+                        return await measured(this.stats, this.statsKey(address), attempt > 0, async () =>
+                            checkReply(await this.exchange(id, build(id, route), to, timeout, options.signal))
+                        )
                     } catch (e) {
                         lastError = toError(e)
                         if (!isProtocolError(lastError, 'timeout')) throw lastError

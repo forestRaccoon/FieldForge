@@ -11,6 +11,7 @@ import { Button } from '@components/ui/button'
 import { Card, CardContent } from '@components/ui/card'
 import { SearchInput } from '@components/ui/search-input'
 import { ImportProfileDialog } from '@components/catalog/ImportProfileDialog'
+import { BundledProfilesPanel } from '@components/catalog/BundledProfilesPanel'
 import { VendorCard } from '@components/catalog/VendorCard'
 
 const SHOWN_ISSUES = 3
@@ -64,6 +65,8 @@ export default function CatalogPage() {
                     </Button>
                 </div>
             </div>
+
+            <BundledProfilesPanel onChanged={() => void load()} />
 
             {errors.length > 0 && (
                 <div className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 text-sm">

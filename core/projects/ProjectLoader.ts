@@ -12,6 +12,7 @@ import {
 import { getProjectFilePath, getProjectsDir, sanitizeFileName, PROJECT_FILE_EXT } from '@core/config/paths'
 import { createLogger } from '@core/utils/logger'
 import { loadProjectCover, projectCoverUrl } from './ProjectCover'
+import { sketchProject, type ProjectSketch } from './sketch'
 
 const log = createLogger('ProjectLoader')
 
@@ -29,6 +30,8 @@ export interface ProjectSummary {
     protocols: string[]
     /** Обложка проекта; null — показывается рисунок по умолчанию. */
     imageUrl: string | null
+    /** Миниатюра схемы для обложки без фото; null — схема пуста или файл не читается. */
+    sketch: ProjectSketch | null
     formatVersion: string | null
     /** false — формат не поддерживается, файл не откроется. */
     supported: boolean
@@ -71,6 +74,7 @@ export async function listProjectSummaries(): Promise<ProjectSummary[]> {
             deviceCount: 0,
             protocols: [],
             imageUrl: null,
+            sketch: null,
             formatVersion: null,
             supported: false,
             problem: null,
@@ -102,6 +106,8 @@ export async function listProjectSummaries(): Promise<ProjectSummary[]> {
                     summary.protocols = [...new Set(kinds)]
                 }
             }
+            const parsed = summary.supported ? parseProjectDocument(json) : null
+            if (parsed?.ok) summary.sketch = sketchProject(parsed.project)
         } catch (e) {
             summary.supported = false
             summary.problem = `Не удалось прочитать: ${(e as Error).message}`

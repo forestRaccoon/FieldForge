@@ -413,7 +413,7 @@ export interface ProjectsArchiveAnalysis {
     skipped: string[]
 }
 
-export async function analyzeProjectsArchive(archivePath: string, openProjectId: string | null): Promise<ProjectsArchiveAnalysis> {
+export async function analyzeProjectsArchive(archivePath: string, openProjectIds: ReadonlySet<string>): Promise<ProjectsArchiveAnalysis> {
     const { files, skipped } = await readArchive(archivePath, { root: 'projects' })
     const summaries = await listProjectSummaries()
     const planned: PlannedProjectItem[] = []
@@ -454,7 +454,7 @@ export async function analyzeProjectsArchive(archivePath: string, openProjectId:
 
         let conflict: string | null = null
         if (seenIds.has(id) || seenNames.has(nameKey)) conflict = 'В архиве несколько проектов с одним id или именем'
-        else if (id === openProjectId) conflict = 'Проект сейчас открыт — закройте его перед импортом'
+        else if (openProjectIds.has(id)) conflict = 'Проект сейчас открыт — закройте его перед импортом'
         else if (byName) conflict = `Имя "${project.meta.name}" занято другим проектом`
         seenIds.add(id)
         seenNames.add(nameKey)

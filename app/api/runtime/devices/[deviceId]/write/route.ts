@@ -1,7 +1,6 @@
 import { z } from 'zod'
-import { projectRuntime } from '@core/runtime'
 import { ok, readJson, withErrorHandling } from '@/app/api/_lib/respond'
-import { checkProject, deviceIdOf, type DeviceParams } from '@/app/api/_lib/runtime'
+import { runtimeOf, deviceIdOf, type DeviceParams } from '@/app/api/_lib/runtime'
 
 const BodySchema = z
     .object({
@@ -19,9 +18,9 @@ const BodySchema = z
  */
 export async function POST(request: Request, ctx: DeviceParams) {
     return withErrorHandling(async () => {
-        checkProject(request)
+        const runtime = runtimeOf(request)
         const deviceId = await deviceIdOf(ctx)
         const { values, force } = BodySchema.parse(await readJson(request))
-        return ok(await projectRuntime.write(deviceId, values, { force }))
+        return ok(await runtime.write(deviceId, values, { force }))
     })
 }

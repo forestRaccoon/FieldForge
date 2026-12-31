@@ -1,19 +1,18 @@
-import { projectRuntime } from '@core/runtime'
 import { ok, readJson, withErrorHandling } from '@/app/api/_lib/respond'
-import { checkProject, deviceIdOf, type DeviceParams } from '@/app/api/_lib/runtime'
+import { runtimeOf, deviceIdOf, type DeviceParams } from '@/app/api/_lib/runtime'
 
 /** { name?, enabled?, address?, notes? } */
 export async function PATCH(request: Request, ctx: DeviceParams) {
     return withErrorHandling(async () => {
-        checkProject(request)
+        const runtime = runtimeOf(request)
         const deviceId = await deviceIdOf(ctx)
-        return ok({ project: await projectRuntime.patchDevice(deviceId, await readJson(request)) })
+        return ok({ project: await runtime.patchDevice(deviceId, await readJson(request)) })
     })
 }
 
 export async function DELETE(request: Request, ctx: DeviceParams) {
     return withErrorHandling(async () => {
-        checkProject(request)
-        return ok({ project: await projectRuntime.removeDevice(await deviceIdOf(ctx)) })
+        const runtime = runtimeOf(request)
+        return ok({ project: await runtime.removeDevice(await deviceIdOf(ctx)) })
     })
 }

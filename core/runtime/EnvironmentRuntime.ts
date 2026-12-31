@@ -1,6 +1,8 @@
 import {
     AppError,
+    describeLink,
     getDeviceAddressKey,
+    getLinkResource,
     hasFamilyAddress,
     isReadable,
     type DeviceAddress,
@@ -10,14 +12,18 @@ import {
     type ProjectEnvironment,
 } from '@core/models'
 import { createProtocolDriver } from '@core/protocols/catalog'
-import type { ProtocolDriver, ScanCallbacks, ScanFound } from '@core/protocols'
+import type { LinkStatsSnapshot, ProtocolDriver, ScanCallbacks, ScanFound } from '@core/protocols'
 import { createLogger } from '@core/utils/logger'
 import { DeviceRuntime, type DeviceContext } from './DeviceRuntime'
 import { PeriodicLoop } from './loop'
+import { portClaims, type PortOwner } from './portClaims'
 import { diffDevices, diffEnvironment } from './reconcile'
-import type { ConnectionInfo, DeviceLiveState, LiveValue, RuntimeEvent, WatchTarget } from './types'
+import type { ConnectionInfo, DeviceLiveState, LiveValue, PortHolder, RuntimeEvent, WatchTarget } from './types'
 
 const log = createLogger('EnvironmentRuntime')
+
+/** Как часто счётчики обмена уходят в окно (если был обмен). */
+const DIAGNOSTICS_MS = 2000
 
 export function notConnectedError(): AppError {
     return new AppError('not-connected', 'Связь с оборудованием отключена')
@@ -27,6 +33,12 @@ export function notConnectedError(): AppError {
 export interface EnvironmentContext {
     emit(event: RuntimeEvent): void
     onConfigValueChanged(): void
+    /** Проект линии: кто держит порт — видно в других проектах. */
+    project(): { projectId: string; projectName: string }
+}
+
+function toHolder(owner: PortOwner | null): PortHolder | null {
+    return owner ? { projectId: owner.projectId, projectName: owner.projectName } : null
 }
 
 /**
@@ -43,8 +55,18 @@ export class EnvironmentRuntime {
     private readonly devices = new Map<string, DeviceRuntime>()
     private unsubscribeDriver: () => void
     private unsubscribeEvents: (() => void) | null = null
+    private readonly unsubscribeRelease: () => void
     private readonly statusLoop: PeriodicLoop
     private readonly watchLoop: PeriodicLoop
+    /** Порт (COM, CAN), который держит эта линия. */
+    private claimed: string | null = null
+    /** Линия включена, но порт держит другой проект — ждём освобождения. */
+    private busy: PortOwner | null = null
+    /** Порт забрал другой проект — линия отключена. */
+    private takenBy: PortOwner | null = null
+    private connecting: Promise<void> | null = null
+    private diagnosticsTimer: ReturnType<typeof setInterval> | null = null
+    private diagnosticsVersion = -1
 
     constructor(
         env: ProjectEnvironment,
@@ -61,6 +83,12 @@ export class EnvironmentRuntime {
 
         this.statusLoop = new PeriodicLoop('status', (s) => this.pollStatuses(s), () => this.env.protocol.statusIntervalMs)
         this.watchLoop = new PeriodicLoop('watch', (s) => this.pollWatch(s), () => this.env.protocol.watchIntervalMs)
+
+        // Порт освободился — ждущая линия подключается сама
+        this.unsubscribeRelease = portClaims.onRelease((resource) => {
+            if (!this.enabled || !this.busy || resource !== getLinkResource(this.env.link)) return
+            void this.connect().catch((e) => log.warn(`${describeLink(this.env.link)} не подключена: ${(e as Error).message}`))
+        })
     }
 
     // ===========================================================================
@@ -68,24 +96,74 @@ export class EnvironmentRuntime {
     // ===========================================================================
 
     getConnection(): ConnectionInfo {
-        return { ...this.driver.getStatus(), enabled: this.enabled, scanning: this.scanning, available: true }
+        return {
+            ...this.driver.getStatus(),
+            enabled: this.enabled,
+            scanning: this.scanning,
+            available: true,
+            busy: toHolder(this.busy),
+            takenBy: toHolder(this.takenBy),
+        }
     }
 
-    async connect(): Promise<void> {
-        if (this.enabled) return
+    /** Включена и порт за ней: можно обмениваться. */
+    get connected(): boolean {
+        return this.enabled && this.busy === null
+    }
+
+    requireConnected(): void {
+        if (this.busy) {
+            throw new AppError('port-busy', `${describeLink(this.env.link)} занят проектом «${this.busy.projectName}»`, {
+                projectId: this.busy.projectId,
+            })
+        }
+        if (!this.enabled) throw notConnectedError()
+    }
+
+    /** takeover — забрать порт у другого проекта (там линия отключится). */
+    connect(options: { takeover?: boolean } = {}): Promise<void> {
+        this.connecting ??= this.doConnect(options.takeover === true).finally(() => {
+            this.connecting = null
+        })
+        return this.connecting
+    }
+
+    private async doConnect(takeover: boolean): Promise<void> {
+        if (this.connected) return
         this.enabled = true
-        await this.driver.start()
-        this.statusLoop.start()
-        if (this.watch) this.watchLoop.start()
+        this.takenBy = null
+        if (await this.acquirePort(takeover)) {
+            await this.driver.start()
+            this.statusLoop.start()
+            if (this.watch) this.watchLoop.start()
+            this.diagnosticsTimer ??= setInterval(() => {
+                if (this.driver.diagnosticsVersion !== this.diagnosticsVersion) this.emitDiagnostics()
+            }, DIAGNOSTICS_MS)
+        }
         this.emitConnection()
     }
 
     async disconnect(): Promise<void> {
-        if (!this.enabled) return
+        if (!this.enabled) {
+            // Порт забрал другой проект: «Отключить» убирает напоминание об этом
+            if (this.takenBy) {
+                this.takenBy = null
+                this.emitConnection()
+            }
+            return
+        }
         this.enabled = false
+        if (this.busy) {
+            // Драйвер не запускался — порт ждали
+            this.busy = null
+            this.emitConnection()
+            return
+        }
         this.statusLoop.stop()
         this.setWatch(null)
         await this.driver.stop()
+        this.releasePort()
+        this.stopDiagnostics()
         for (const dev of this.devices.values()) dev.markDisconnected()
         this.emitConnection()
     }
@@ -93,9 +171,41 @@ export class EnvironmentRuntime {
     async dispose(): Promise<void> {
         this.statusLoop.stop()
         this.watchLoop.stop()
+        this.stopDiagnostics()
         this.unsubscribeDriver()
         this.unsubscribeEvents?.()
+        this.unsubscribeRelease()
         await this.driver.dispose()
+        this.releasePort()
+    }
+
+    /** Порт свободен или уже наш — true; держит другой проект — линия ждёт (busy). */
+    private async acquirePort(takeover: boolean): Promise<boolean> {
+        const resource = getLinkResource(this.env.link)
+        if (!resource) return true
+        const owner = this.portOwner()
+        if (takeover) await portClaims.takeOver(resource, owner)
+        this.busy = portClaims.claim(resource, owner, (taker) => this.yieldPort(taker))
+        if (this.busy) return false
+        this.claimed = resource
+        return true
+    }
+
+    private releasePort(): void {
+        if (this.claimed) portClaims.release(this.claimed, this.portOwner())
+        this.claimed = null
+    }
+
+    /** Порт забрал другой проект: линия отключается и помнит, кто забрал. */
+    private async yieldPort(taker: PortOwner): Promise<void> {
+        await this.disconnect()
+        this.takenBy = taker
+        this.emitConnection()
+        log.info(`${describeLink(this.env.link)}: порт забрал проект «${taker.projectName}»`)
+    }
+
+    private portOwner(): PortOwner {
+        return { ...this.ctx.project(), environmentId: this.env.id }
     }
 
     // ===========================================================================
@@ -112,20 +222,22 @@ export class EnvironmentRuntime {
             return
         }
 
-        // Сменился канал (порт, скорость, подсеть) — драйвер пересоздаётся
+        // Сменился канал (порт, скорость, подсеть) — драйвер пересоздаётся, порт прежнего канала освобождается
         const wasEnabled = this.enabled
         this.statusLoop.stop()
         this.watchLoop.stop()
         this.unsubscribeDriver()
         this.unsubscribeEvents?.()
         await this.driver.dispose()
+        this.releasePort()
+        this.busy = null
 
         this.driver = createProtocolDriver(next)
         this.unsubscribeDriver = this.driver.onStatusChange(() => this.emitConnection())
         this.subscribeDeviceEvents()
         for (const dev of this.devices.values()) dev.markDisconnected()
 
-        if (wasEnabled) {
+        if (wasEnabled && (await this.acquirePort(false))) {
             await this.driver.start()
             this.statusLoop.start()
             if (this.watch) this.watchLoop.start()
@@ -186,6 +298,34 @@ export class EnvironmentRuntime {
         return out
     }
 
+    /** Счётчики обмена по устройствам линии; устройства без обменов не попадают. */
+    getDiagnostics(): Record<string, LinkStatsSnapshot> {
+        const out: Record<string, LinkStatsSnapshot> = {}
+        for (const [id, dev] of this.devices) {
+            const stats = this.driver.getDiagnostics(dev.device.address)
+            if (stats) out[id] = stats
+        }
+        return out
+    }
+
+    resetDiagnostics(): void {
+        this.driver.resetDiagnostics()
+        this.emitDiagnostics()
+    }
+
+    private emitDiagnostics(): void {
+        this.diagnosticsVersion = this.driver.diagnosticsVersion
+        this.ctx.emit({ type: 'diagnostics', environmentId: this.env.id, devices: this.getDiagnostics() })
+    }
+
+    /** Последние счётчики уходят в окно: после отключения видно, чем закончился обмен. */
+    private stopDiagnostics(): void {
+        if (!this.diagnosticsTimer) return
+        clearInterval(this.diagnosticsTimer)
+        this.diagnosticsTimer = null
+        if (this.driver.diagnosticsVersion !== this.diagnosticsVersion) this.emitDiagnostics()
+    }
+
     getValues(): Record<string, Record<string, LiveValue>> {
         const out: Record<string, Record<string, LiveValue>> = {}
         for (const [id, dev] of this.devices) out[id] = dev.getLiveValues()
@@ -202,13 +342,13 @@ export class EnvironmentRuntime {
             if (!dev.isActive) {
                 throw new AppError('device-not-identified', 'Устройство не готово к опросу', { deviceId: target.deviceId })
             }
-            if (!this.enabled) throw notConnectedError()
+            this.requireConnected()
         }
         const changed = JSON.stringify(this.watch) !== JSON.stringify(target)
         const sameDevice = this.watch?.deviceId === target?.deviceId
         this.watch = target
         // Сменились только видимые ключи (прокрутка) — опрос не перезапускается, следующий цикл возьмёт новые
-        if (target && this.enabled) {
+        if (target && this.connected) {
             if (!sameDevice || !this.watchLoop.running) this.watchLoop.restart()
         } else this.watchLoop.stop()
         if (changed) this.ctx.emit({ type: 'watch', watch: target })
@@ -223,7 +363,7 @@ export class EnvironmentRuntime {
     }
 
     async scan(catalog: Profile[], request: unknown, signal: AbortSignal, callbacks: ScanCallbacks): Promise<ScanFound[]> {
-        if (!this.enabled) throw notConnectedError()
+        this.requireConnected()
         if (this.scanning) throw new AppError('scan-in-progress', 'Сканирование уже идёт')
         this.scanning = true
         this.emitConnection()

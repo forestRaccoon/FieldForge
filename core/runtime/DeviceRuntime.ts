@@ -8,6 +8,7 @@ import {
     getVariantSourceKeys,
     hasFamilyAddress,
     isReadable,
+    matchesStatusCondition,
     profileSupportsEnvironment,
     resolveParameter,
     roundTo,
@@ -91,6 +92,11 @@ export class DeviceRuntime {
     private generation = 0
     private link: LinkState = 'unknown'
     private runState: RunState = 'unknown'
+    /** Условие аварии профиля (status.fault) выполнено по последнему чтению. */
+    private faulted = false
+    private writeProgress: DeviceLiveState['writing'] = null
+    private lastWrite: DeviceLiveState['lastWrite'] = null
+    private progressEmittedAt = 0
     private lastError: ErrorPayload | null = null
     private lastSeenAt: string | null
     private failures = 0
@@ -207,6 +213,9 @@ export class DeviceRuntime {
         return {
             link: this.link,
             run: this.runState,
+            fault: this.faulted,
+            writing: this.writeProgress,
+            lastWrite: this.lastWrite,
             hasStatus: this.profile?.status !== undefined,
             profileState: this.profileState,
             lastError: this.lastError,
@@ -302,11 +311,22 @@ export class DeviceRuntime {
 
     async pollStatus(signal: AbortSignal): Promise<void> {
         const status = this.getStatusParameter()
-        // Избранное с карточки схемы — тем же запросом, пока устройство отвечает; молчащее только проверяется на связь
-        const card = this.link === 'online' ? this.getCardParameters().filter((p) => p.key !== status?.key) : []
-        const parameters = status ? [status, ...card] : card
+        // Авария и избранное с карточки схемы — тем же запросом, пока устройство отвечает; молчащее только проверяется на связь
+        const extra = this.link === 'online' ? [...this.getFaultParameters(), ...this.getCardParameters()] : []
+        const parameters = [...new Map([status, ...extra].flatMap((p) => (p ? [[p.key, p] as const] : []))).values()]
         if (parameters.length === 0) return
         await this.read(parameters, { priority: 'status', signal })
+    }
+
+    /** Источник аварии; код аварии — только пока она есть, чтобы не занимать шину лишним чтением. */
+    private getFaultParameters(): ProfileParameter[] {
+        const fault = this.profile?.status?.fault
+        if (!fault) return []
+        const keys = this.faulted && fault.code ? [fault.source, fault.code] : [fault.source]
+        return keys.flatMap((key) => {
+            const p = this.getParameter(key)
+            return p && isReadable(p) && hasFamilyAddress(p, this.family) ? [p] : []
+        })
     }
 
     /** Первые CARD_FAVORITES избранных, которые устройство может отдать. */
@@ -337,6 +357,7 @@ export class DeviceRuntime {
 
         const at = new Date().toISOString()
         const statusKey = this.profile?.status?.source
+        const faultKey = this.profile?.status?.fault?.source
         let responded = false
         let transportError: Error | null = null
         let configChanged = false
@@ -360,7 +381,10 @@ export class DeviceRuntime {
                 ) {
                     configChanged = true
                 }
-                if (key === statusKey && typeof outcome.value === 'number') this.updateRun(outcome.value)
+                if (typeof outcome.value === 'number') {
+                    if (key === statusKey) this.updateRun(outcome.value)
+                    if (key === faultKey) this.faulted = matchesStatusCondition(this.profile!.status!.fault!, outcome.value)
+                }
             } else {
                 const e = outcome.error
                 // Исключение — устройство на связи, просто не знает адрес
@@ -415,11 +439,7 @@ export class DeviceRuntime {
     private updateRun(value: number): void {
         const status = this.profile?.status
         if (!status) return
-        const running =
-            status.mode === 'bit'
-                ? status.data.some((bit) => Math.floor(value / 2 ** bit) % 2 === 1)
-                : status.data.includes(value)
-        this.runState = running ? 'running' : 'stopped'
+        this.runState = matchesStatusCondition(status, value) ? 'running' : 'stopped'
     }
 
     // ===========================================================================
@@ -434,8 +454,18 @@ export class DeviceRuntime {
             this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1)
         }
         this.writing++
+        this.writeProgress = { done: 0, total: items.length }
+        this.emitState()
+        const onWritten = () => {
+            if (!this.writeProgress) return
+            this.writeProgress = { ...this.writeProgress, done: this.writeProgress.done + 1 }
+            // Не чаще 5 раз в секунду: длинная пачка не засыпает клиент событиями
+            if (Date.now() - this.progressEmittedAt < 200) return
+            this.progressEmittedAt = Date.now()
+            this.emitState()
+        }
         try {
-            const results = await this.ctx.getDriver().writeMany(this.target, items, options)
+            const results = await this.ctx.getDriver().writeMany(this.target, items, { ...options, onWritten })
             let responded = false
             let transportError: Error | null = null
             for (const r of results.values()) {
@@ -444,11 +474,20 @@ export class DeviceRuntime {
             }
             if (responded) this.recordSuccess(new Date().toISOString())
             else if (transportError) this.recordFailure(transportError)
-            this.emitState()
             return results
         } finally {
             this.writing--
+            if (this.writing === 0) this.writeProgress = null
+            this.emitState()
         }
+    }
+
+    /** Итог записи с проверками значений — для отметки на карточке («записано» / число ошибок). */
+    markWritten(results: Record<string, { ok: boolean }>): void {
+        const all = Object.values(results)
+        const ok = all.filter((r) => r.ok).length
+        this.lastWrite = { ok, failed: all.length - ok, at: new Date().toISOString() }
+        this.emitState()
     }
 
     // ===========================================================================
@@ -459,6 +498,7 @@ export class DeviceRuntime {
         this.failures = 0
         this.link = 'unknown'
         this.runState = 'unknown'
+        this.faulted = false
         this.lastError = null
     }
 
@@ -475,6 +515,7 @@ export class DeviceRuntime {
         if (this.failures >= FAILURES_TO_OFFLINE) {
             this.link = 'offline'
             this.runState = 'unknown'
+            this.faulted = false
         }
     }
 

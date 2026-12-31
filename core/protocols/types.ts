@@ -8,6 +8,7 @@ import type {
     ProjectEnvironment,
     ProtocolFamily,
 } from '@core/models'
+import type { LinkStatsSnapshot } from './diagnostics'
 import type { Priority } from './queue'
 
 export interface RequestOptions {
@@ -15,6 +16,8 @@ export interface RequestOptions {
     signal?: AbortSignal
     timeout?: number
     retries?: number
+    /** writeMany: вызывается после каждого параметра пачки (прогресс записи). */
+    onWritten?: () => void
 }
 
 /** Устройство для обмена. Протокольные настройки (порядок байт и т. п.) драйвер выводит сам. */
@@ -135,4 +138,10 @@ export interface ProtocolDriver {
     scan(request: unknown, catalog: Profile[], signal: AbortSignal, callbacks?: ScanCallbacks): Promise<ScanFound[]>
 
     onDeviceEvent?(listener: (event: DeviceEvent) => void): () => void
+
+    /** Счётчики обмена с устройством (диагностика линии); null — обменов с ним ещё не было. */
+    getDiagnostics(address: DeviceAddress): LinkStatsSnapshot | null
+    resetDiagnostics(): void
+    /** Растёт с каждой попыткой обмена: есть ли что обновить в окне. */
+    readonly diagnosticsVersion: number
 }

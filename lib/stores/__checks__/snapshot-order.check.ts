@@ -17,6 +17,9 @@ const project = {
 const state = (link: 'unknown' | 'online') => ({
     link,
     run: 'unknown' as const,
+    fault: false,
+    writing: null,
+    lastWrite: null,
     hasStatus: false,
     profileState: 'ok' as const,
     lastError: null,
@@ -28,6 +31,7 @@ const snapshot = (seq: number, link: 'unknown' | 'online'): RuntimeSnapshot => (
     dirty: false,
     profiles: {},
     missingProfiles: [],
+    diagnostics: {},
     connections: {},
     devices: { [DEV]: state(link) },
     values: {},

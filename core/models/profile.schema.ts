@@ -374,17 +374,32 @@ export type ProfileIdentification = z.infer<typeof IdentificationSchema>
 // STATUS
 // =============================================================================
 
+const StatusConditionShape = {
+    /** key параметра, по которому определяется состояние. */
+    source: z.string().min(1),
+    /** bit — условие выполнено, если установлен любой из битов data; value — если значение входит в data. */
+    mode: z.enum(['bit', 'value']),
+    /** Канонические значения (после enumOffset). */
+    data: z.array(z.number().int()).min(1),
+}
+
 export const StatusSchema = z
     .object({
-        /** key параметра, по которому определяется «работает». */
-        source: z.string().min(1),
-        /** bit — работает, если установлен любой из битов data; value — если значение входит в data. */
-        mode: z.enum(['bit', 'value']),
-        /** Канонические значения (после enumOffset). */
-        data: z.array(z.number().int()).min(1),
+        ...StatusConditionShape,
+        /** Авария: условие того же вида; code — параметр с кодом текущей аварии (его варианты — расшифровка). */
+        fault: z
+            .object({ ...StatusConditionShape, code: z.string().min(1).optional() })
+            .strict()
+            .optional(),
     })
     .strict()
 export type ProfileStatus = z.infer<typeof StatusSchema>
+export type ProfileStatusCondition = Pick<ProfileStatus, 'source' | 'mode' | 'data'>
+
+/** Условие статуса выполнено для прочитанного значения источника. */
+export function matchesStatusCondition(c: ProfileStatusCondition, value: number): boolean {
+    return c.mode === 'bit' ? c.data.some((bit) => Math.floor(value / 2 ** bit) % 2 === 1) : c.data.includes(value)
+}
 
 // =============================================================================
 // ГРУППЫ
@@ -1457,36 +1472,45 @@ function checkProfile(profile: Profile, ctx: z.RefinementCtx): void {
 
     if (profile.commissioning) checkCommissioning(profile.commissioning, byKey, add)
 
-    // --- status ---
-    if (profile.status) {
-        const st = profile.status
+    // --- status (и status.fault — условие того же вида) ---
+    const checkStatusCondition = (path: (string | number)[], st: ProfileStatusCondition) => {
         const target = byKey.get(st.source)
         if (!target) {
-            add(['status', 'source'], `status.source="${st.source}" не найден среди параметров`)
-        } else {
-            const p = target.parameter
-            if (p.access === 'w') add(['status', 'source'], 'Параметр статуса должен читаться (access "r" или "rw")')
-            if (p.valueType !== 'enum' && p.valueType !== 'numeric' && p.valueType !== 'digits') {
-                add(['status', 'source'], 'Параметр статуса должен быть числовым (enum, numeric или digits)')
+            add([...path, 'source'], `${path.join('.')}.source="${st.source}" не найден среди параметров`)
+            return
+        }
+        const p = target.parameter
+        if (p.access === 'w') add([...path, 'source'], 'Параметр статуса должен читаться (access "r" или "rw")')
+        if (p.valueType !== 'enum' && p.valueType !== 'numeric' && p.valueType !== 'digits') {
+            add([...path, 'source'], 'Параметр статуса должен быть числовым (enum, numeric или digits)')
+        }
+        for (const f of families) {
+            if (!p.address[f]) {
+                add([...path, 'source'], `У параметра статуса нет адреса ${FAMILY_LABELS[f]}: по этому протоколу статус не определится`)
             }
-            for (const f of families) {
-                if (!p.address[f]) {
-                    add(['status', 'source'], `У параметра статуса нет адреса ${FAMILY_LABELS[f]}: по этому протоколу статус не определится`)
-                }
+        }
+        if (st.mode === 'bit') {
+            if (p.type.kind !== 'int' && p.type.kind !== 'bool') {
+                add([...path, 'mode'], `Режим bit требует целочисленный тип, получено ${describeType(p.type)}`)
+            } else {
+                const width = getTypeBitWidth(p.type)
+                st.data.forEach((bit, i) => {
+                    if (bit < 0 || bit >= width) add([...path, 'data', i], `Бит ${bit} вне диапазона 0…${width - 1} для ${describeType(p.type)}`)
+                })
             }
-            if (st.mode === 'bit') {
-                if (p.type.kind !== 'int' && p.type.kind !== 'bool') {
-                    add(['status', 'mode'], `Режим bit требует целочисленный тип, получено ${describeType(p.type)}`)
-                } else {
-                    const width = getTypeBitWidth(p.type)
-                    st.data.forEach((bit, i) => {
-                        if (bit < 0 || bit >= width) add(['status', 'data', i], `Бит ${bit} вне диапазона 0…${width - 1} для ${describeType(p.type)}`)
-                    })
-                }
-                if (p.address.bacnet && getBacnetValueClass(p.address.bacnet.objectType) === 'analog') {
-                    add(['status', 'mode'], 'Режим bit неприменим к analog-объекту BACnet')
-                }
+            if (p.address.bacnet && getBacnetValueClass(p.address.bacnet.objectType) === 'analog') {
+                add([...path, 'mode'], 'Режим bit неприменим к analog-объекту BACnet')
             }
+        }
+    }
+    if (profile.status) {
+        checkStatusCondition(['status'], profile.status)
+        const fault = profile.status.fault
+        if (fault) {
+            checkStatusCondition(['status', 'fault'], fault)
+            const code = fault.code ? byKey.get(fault.code)?.parameter : undefined
+            if (fault.code && !code) add(['status', 'fault', 'code'], `status.fault.code="${fault.code}" не найден среди параметров`)
+            else if (code?.access === 'w') add(['status', 'fault', 'code'], 'Параметр кода аварии должен читаться (access "r" или "rw")')
         }
     }
 

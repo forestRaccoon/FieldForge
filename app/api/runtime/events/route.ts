@@ -1,16 +1,19 @@
-import { projectRuntime } from '@core/runtime'
+import { projectRuntimes } from '@core/runtime'
+import { uuidParam } from '@/app/api/_lib/respond'
 import { sseResponse } from '@/app/api/_lib/sse'
 
 export const dynamic = 'force-dynamic'
 
 /**
- * Первое событие — snapshot (или closed), дальше изменения.
- * Пока поток открыт хотя бы в одной вкладке, связь с оборудованием держится.
+ * ?projectId= — поток событий проекта: первое — snapshot (или closed), дальше изменения.
+ * Пока поток открыт хотя бы в одном окне, связь проекта с оборудованием держится.
  */
 export function GET(request: Request): Response {
-    return sseResponse(request, (send) => {
-        const snapshot = projectRuntime.getSnapshot()
-        send(snapshot ? { type: 'snapshot', snapshot } : { type: 'closed' })
-        return projectRuntime.subscribe(send)
-    })
+    let projectId: string
+    try {
+        projectId = uuidParam(new URL(request.url).searchParams.get('projectId') ?? '', 'projectId')
+    } catch {
+        return new Response('projectId required', { status: 400 })
+    }
+    return sseResponse(request, (send) => projectRuntimes.subscribe(projectId, send))
 }

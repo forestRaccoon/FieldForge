@@ -3,7 +3,7 @@
 import { use } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertCircle, Loader2 } from 'lucide-react'
-import { countEdits, useProjectStore } from '@lib/stores'
+import { countEdits, useProjectStore, useUIStore } from '@lib/stores'
 import { useBeforeUnload, useProjectSession } from '@lib/hooks'
 import { describeError, describeErrorDetail } from '@lib/i18n/errors'
 import { useTranslation } from '@/messages'
@@ -14,6 +14,8 @@ import { DeviceProperties } from '@components/project/DeviceProperties'
 import { ProjectCanvas } from '@components/canvas/ProjectCanvas'
 import { AutoDriftCheck } from '@components/project/AutoDriftCheck'
 import { DeviceDialogsHost } from '@components/project/DeviceDialogs'
+import { ReportDialog } from '@components/project/ReportDialog'
+import { MonitorView } from '@components/project/MonitorView'
 
 export default function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
     const { projectId } = use(params)
@@ -21,7 +23,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
     // Пока грузится другой проект, данные прошлого на экран не попадают
     const hasProject = useProjectStore((s) => s.projectId === projectId && s.project !== null)
 
-    if (hasProject) return <ProjectWorkspace onReopen={() => void reopen()} />
+    if (hasProject) return <ProjectWorkspace />
     if (loadState === 'error') return <LoadError onRetry={() => void reopen()} />
     return <Loading />
 }
@@ -30,8 +32,9 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 // РАБОЧАЯ ОБЛАСТЬ: схема, справа — свойства выбранного устройства
 // =============================================================================
 
-function ProjectWorkspace({ onReopen }: { onReopen: () => void }) {
+function ProjectWorkspace() {
     const selectedId = useProjectStore((s) => s.selectedDeviceId)
+    const view = useUIStore((s) => s.projectView)
     const unsaved = useProjectStore((s) => s.dirty || countEdits(s.edits) > 0)
 
     // Переходы внутри приложения ничего не теряют (проект живёт на сервере), закрытие вкладки — может
@@ -40,13 +43,11 @@ function ProjectWorkspace({ onReopen }: { onReopen: () => void }) {
     return (
         <div className="flex h-full flex-col">
             <ProjectHeader />
-            <ProjectBanners onReopen={onReopen} />
+            <ProjectBanners />
             <AutoDriftCheck />
 
             <div className="flex min-h-0 flex-1">
-                <main className="min-w-0 flex-1 overflow-hidden">
-                    <ProjectCanvas />
-                </main>
+                <main className="min-w-0 flex-1 overflow-hidden">{view === 'monitor' ? <MonitorView /> : <ProjectCanvas />}</main>
 
                 {selectedId && (
                     <aside className="w-80 shrink-0 overflow-y-auto border-l bg-card">
@@ -59,6 +60,7 @@ function ProjectWorkspace({ onReopen }: { onReopen: () => void }) {
                 )}
             </div>
             <DeviceDialogsHost />
+            <ReportDialog />
         </div>
     )
 }

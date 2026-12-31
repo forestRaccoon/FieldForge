@@ -1,11 +1,11 @@
 import type { Localized, Profile, SchemaIssue, VendorDetails, VendorSummary } from '@core/models'
-import type { CatalogEntry, ConfigTemplate, Manual, ProfileLoadError } from '@core/profiles'
+import type { BundledProfile, CatalogEntry, ConfigTemplate, Manual, ProfileLoadError } from '@core/profiles'
 import type { ArchiveSummary } from '@core/system/archiveImport'
 import type { ProfileCheckStreamEvent } from '@core/runtime/profileCheck'
 import { api, postStream, sendFile } from './client'
 import { downloadFile } from './download'
 
-export type { CatalogEntry, ConfigTemplate, Manual, ProfileLoadError, ArchiveSummary }
+export type { BundledProfile, CatalogEntry, ConfigTemplate, Manual, ProfileLoadError, ArchiveSummary }
 
 export interface TemplateInput {
     name: string
@@ -60,6 +60,9 @@ function fileForm(file: File, extra: Record<string, string> = {}): FormData {
 }
 
 export const catalogApi = {
+    /** Профили-примеры приложения и их состояние в каталоге. */
+    bundled: () => api.get<{ profiles: BundledProfile[] }>('/api/profiles/bundled'),
+    installBundled: (keys: string[]) => api.post<{ written: string[] }>('/api/profiles/bundled', { keys }),
     vendors: () => api.get<{ vendors: VendorSummary[]; errors: ProfileLoadError[] }>('/api/profiles/vendors'),
     vendor: (code: string) => api.get<VendorDetails>(`/api/profiles/vendors/${enc(code)}`),
     deleteVendor: (code: string) => api.delete<{ deleted: true }>(`/api/profiles/vendors/${enc(code)}`),

@@ -39,16 +39,26 @@ import {
 } from '@core/models'
 import { pickAutoAssign } from '@core/identification'
 import { profileRegistry } from '@core/profiles'
-import { loadProjectById, resolveProjectProfiles, writeProjectFile } from '@core/projects'
+import {
+    appendWriteJournal,
+    loadProjectById,
+    readWriteJournal,
+    resolveProjectProfiles,
+    writeProjectFile,
+    type WriteJournalEntry,
+} from '@core/projects'
 import { isProtocolAvailable } from '@core/protocols/catalog'
 import { isProtocolError } from '@core/protocols/errors'
-import type { ScanFound, ScanProgress } from '@core/protocols'
+import type { LinkStatsSnapshot, ScanFound, ScanProgress } from '@core/protocols'
+import { RtuChannel } from '@core/protocols/modbus/channel'
+import { detectRtuFormat, type DetectAttempt, type DetectResult } from '@core/protocols/modbus/detect'
 import { buildConfigurationSnapshot } from '@core/values'
 import { Listeners } from '@core/utils/listeners'
 import { createLogger } from '@core/utils/logger'
 import type { DeviceRuntime } from './DeviceRuntime'
-import { EnvironmentRuntime, notConnectedError } from './EnvironmentRuntime'
+import { EnvironmentRuntime } from './EnvironmentRuntime'
 import { toErrorPayload } from './errors'
+import { portClaims } from './portClaims'
 import {
     AddDeviceRequestSchema,
     ByteOrderRequestSchema,
@@ -67,6 +77,7 @@ import {
     type IdentifyResponse,
     type LinkPatch,
     type LiveValue,
+    type OpenProjectSummary,
     type PendingLinkPatch,
     type ReadResponse,
     type RuntimeEvent,
@@ -80,6 +91,9 @@ import {
 import { prepareWrites } from './write'
 
 const log = createLogger('ProjectRuntime')
+
+/** Сколько адресов линии пробовать при автоопределении формата: каждый адрес — ещё 32 попытки. */
+const DETECT_UNITS = 4
 
 /** Через сколько после закрытия последней вкладки отключать оборудование. */
 const IDLE_DISCONNECT_MS = 10_000
@@ -144,6 +158,7 @@ class ProjectRuntimeImpl {
             if (this.state?.project.meta.projectId === projectId) {
                 this.idleDisconnected = false
                 await this.connectAll(this.state)
+                this.idleIfUnwatched()
                 return this.snapshot()
             }
 
@@ -172,6 +187,7 @@ class ProjectRuntimeImpl {
             await this.connectAll(s)
 
             log.info(`Открыт проект ${project.meta.name}: ${project.devices.length} устройств, ${s.envs.size} линий`)
+            this.idleIfUnwatched()
             const snapshot = this.snapshot()
             this.emit({ type: 'snapshot', snapshot })
             return snapshot
@@ -201,26 +217,55 @@ class ProjectRuntimeImpl {
         return this.state ? this.snapshot() : null
     }
 
-    /** projectId из запроса должен совпадать с открытым проектом. */
-    requireProject(projectId?: string): RuntimeSnapshot {
-        const s = this.require()
-        if (projectId && s.project.meta.projectId !== projectId) {
-            throw new AppError('project-mismatch', 'Открыт другой проект', { projectId })
-        }
+    requireSnapshot(): RuntimeSnapshot {
         return this.snapshot()
+    }
+
+    isOpen(): boolean {
+        return this.state !== null
+    }
+
+    get subscriberCount(): number {
+        return this.subscribers
+    }
+
+    /** Сводка для списка открытых проектов: рельс, главная. */
+    getSummary(): OpenProjectSummary | null {
+        const s = this.state
+        if (!s) return null
+        const connections = s.project.environments.map((env) => this.getConnection(s, env))
+        const states = Array.from(s.envs.values()).flatMap((rt) => Object.values(rt.getDeviceStates()))
+        return {
+            projectId: s.project.meta.projectId,
+            name: s.project.meta.name,
+            dirty: s.dirty,
+            windows: this.subscribers,
+            lines: {
+                total: connections.length,
+                connected: connections.filter((c) => c.enabled && !c.busy && c.state === 'connected').length,
+                busy: connections.filter((c) => c.busy).length,
+            },
+            devices: {
+                total: s.project.devices.length,
+                online: states.filter((d) => d.link === 'online').length,
+                offline: states.filter((d) => d.link === 'offline').length,
+            },
+        }
     }
 
     // ===========================================================================
     // СВЯЗЬ
     // ===========================================================================
 
-    /** Все линии; environmentId — одна. */
-    connect(environmentId?: string): Promise<void> {
+    /** Все линии; environmentId — одна. takeover — забрать порт линии у другого открытого проекта. */
+    connect(environmentId?: string, options: { takeover?: boolean } = {}): Promise<void> {
         return this.exclusive(async () => {
             const s = this.require()
             this.idleDisconnected = false
-            if (environmentId) await this.requireEnv(s, environmentId).connect()
+            if (environmentId) await this.requireEnv(s, environmentId).connect(options)
             else await this.connectAll(s)
+            // Окно закрылось, пока шло подключение, — без подписчиков порт не держим
+            this.idleIfUnwatched()
         })
     }
 
@@ -231,6 +276,59 @@ class ProjectRuntimeImpl {
             if (environmentId) await this.requireEnv(s, environmentId).disconnect()
             else for (const rt of s.envs.values()) await rt.disconnect()
         })
+    }
+
+    /** Обнулить счётчики обмена линии (диагностика). */
+    resetDiagnostics(environmentId: string): void {
+        this.requireEnv(this.require(), environmentId).resetDiagnostics()
+    }
+
+    /**
+     * Скорость и формат линии Modbus RTU перебором на порту port (порт из формы — его могли сменить, не сохранив).
+     * Линия на это время отключается, порт держится за перебором: ни эта линия, ни другой проект его не откроют.
+     * Адреса — устройств линии (до DETECT_UNITS), без устройств — 1.
+     */
+    async detectSerialFormat(
+        environmentId: string,
+        port: string,
+        signal: AbortSignal,
+        onAttempt: (attempt: DetectAttempt) => void
+    ): Promise<DetectResult | null> {
+        const s = this.require()
+        const rt = this.requireEnv(s, environmentId)
+        const env = rt.env
+        if (env.kind !== 'modbus-rtu') throw new AppError('bad-request', 'Скорость и формат определяются только у Modbus RTU')
+        if (rt.scanning) throw new AppError('conflict', 'Идёт сканирование линии')
+        await this.disconnect(environmentId)
+
+        const units = getAttachedDevices(s.project, getDeviceLines(s.project), env.id)
+            .flatMap((d) => {
+                const a = parseDeviceAddress('modbus-rtu', d.address)
+                return a ? [a.slaveId] : []
+            })
+            .slice(0, DETECT_UNITS)
+        const resource = `serial:${port}`
+        const owner = { projectId: s.project.meta.projectId, projectName: s.project.meta.name, environmentId: `${env.id}:detect` }
+        const stop = new AbortController()
+        const onAbort = () => stop.abort()
+        signal.addEventListener('abort', onAbort, { once: true })
+        // Порт забрал другой проект — перебор прекращается
+        const holder = portClaims.claim(resource, owner, async () => stop.abort())
+        if (holder) {
+            signal.removeEventListener('abort', onAbort)
+            throw new AppError('port-busy', `${port} занят проектом «${holder.projectName}»`, { projectId: holder.projectId })
+        }
+        try {
+            return await detectRtuFormat(
+                (format) => new RtuChannel({ path: port, ...format, interFrameDelay: env.protocol.interFrameDelay }),
+                units.length > 0 ? units : [1],
+                stop.signal,
+                onAttempt
+            )
+        } finally {
+            signal.removeEventListener('abort', onAbort)
+            portClaims.release(resource, owner)
+        }
     }
 
     // ===========================================================================
@@ -691,13 +789,19 @@ class ProjectRuntimeImpl {
         options: { force?: boolean; signal?: AbortSignal } = {}
     ): Promise<WriteResponse> {
         const dev = this.requireActive(deviceId)
+        // Что было на устройстве до записи — для журнала («было → стало» в акте)
+        const before = dev.getLiveValues()
         // Значения проверяются в масштабе устройства: источники вариантов читаются до проверки
         await dev.readVariantSources(Object.keys(values), { priority: 'user', signal: options.signal })
         const { items, errors } = prepareWrites(dev, values, options.force ?? false)
 
         const results: Record<string, WriteKeyResult> = {}
         for (const [key, error] of Object.entries(errors)) results[key] = { ok: false, error }
-        if (items.length === 0) return { results, connectionChanges: [] }
+        if (items.length === 0) {
+            dev.markWritten(results)
+            this.journal(dev, values, before, results)
+            return { results, connectionChanges: [] }
+        }
 
         const outcomes = await dev.write(items, { priority: 'user', signal: options.signal })
 
@@ -771,14 +875,46 @@ class ProjectRuntimeImpl {
             }
         }
 
+        // Устройство могло смениться (новый адрес) — итог ставится тому, что на схеме сейчас
+        const marked = current ?? dev
+        marked.markWritten(results)
+        this.journal(dev, values, before, results)
         return { results, connectionChanges }
+    }
+
+    /** Журнал записи проекта: строка на параметр, дописывается в фоне — запись в устройство не ждёт файла. */
+    private journal(
+        dev: DeviceRuntime,
+        values: Record<string, ParameterValue>,
+        before: Record<string, { value: ParameterValue }>,
+        results: Record<string, WriteKeyResult>
+    ): void {
+        const projectId = this.state?.project.meta.projectId
+        if (!projectId) return
+        const at = new Date().toISOString()
+        const entries: WriteJournalEntry[] = Object.entries(results).map(([key, r]) => ({
+            at,
+            deviceId: dev.id,
+            device: dev.device.name,
+            key,
+            value: values[key],
+            ...(before[key] !== undefined ? { before: before[key].value } : {}),
+            ok: r.ok,
+            ...(r.error ? { error: { code: r.error.code, message: r.error.message, params: r.error.params } } : {}),
+        }))
+        void appendWriteJournal(projectId, entries)
+    }
+
+    /** Журнал записи открытого проекта — для акта ПНР. */
+    getWriteJournal(): Promise<WriteJournalEntry[]> {
+        return readWriteJournal(this.require().project.meta.projectId)
     }
 
     /** 0x2B → fingerprint (Modbus) / 0x1018 (CANopen) / Device (BACnet). Одна модель — назначается сразу. */
     async identify(deviceId: string, signal?: AbortSignal): Promise<IdentifyResponse> {
         const s = this.require()
         const rt = this.requireDeviceLine(s, deviceId)
-        if (!rt.enabled) throw notConnectedError()
+        rt.requireConnected()
         const dev = rt.requireDevice(deviceId)
 
         await profileRegistry.ensureLoaded()
@@ -798,7 +934,7 @@ class ProjectRuntimeImpl {
     validateScanRequest(environmentId: string, input: unknown): unknown {
         const rt = this.requireEnv(this.require(), environmentId)
         const request = rt.validateScanRequest(input)
-        if (!rt.enabled) throw notConnectedError()
+        rt.requireConnected()
         if (rt.scanning) throw new AppError('scan-in-progress', 'Сканирование уже идёт')
         return request
     }
@@ -937,7 +1073,7 @@ class ProjectRuntimeImpl {
         if (!dev.device.enabled) {
             throw new AppError('conflict', 'Устройство отключено в проекте', { deviceId, reason: 'disabled' })
         }
-        if (!rt.enabled) throw notConnectedError()
+        rt.requireConnected()
         return dev
     }
 
@@ -1061,6 +1197,7 @@ class ProjectRuntimeImpl {
                 {
                     emit: (event) => this.emit(event),
                     onConfigValueChanged: () => this.markDirty(),
+                    project: () => ({ projectId: s.project.meta.projectId, projectName: s.project.meta.name }),
                 },
                 (key) => (key ? s.profiles.get(key) ?? null : null)
             )
@@ -1143,6 +1280,9 @@ class ProjectRuntimeImpl {
         return {
             link: 'unknown',
             run: 'unknown',
+            fault: false,
+            writing: null,
+            lastWrite: null,
             hasStatus: profile?.status !== undefined,
             profileState: d.profileRef === null ? 'none' : profile ? 'ok' : 'missing',
             lastError: null,
@@ -1164,10 +1304,12 @@ class ProjectRuntimeImpl {
 
         const devices: Record<string, DeviceLiveState> = {}
         const values: Record<string, Record<string, LiveValue>> = {}
+        const diagnostics: Record<string, Record<string, LinkStatsSnapshot>> = {}
         let watch: WatchTarget | null = null
         for (const rt of s.envs.values()) {
             Object.assign(devices, rt.getDeviceStates())
             Object.assign(values, rt.getValues())
+            diagnostics[rt.env.id] = rt.getDiagnostics()
             watch ??= rt.watch
         }
         for (const d of s.project.devices) devices[d.id] ??= this.getDetachedState(s, d)
@@ -1184,6 +1326,7 @@ class ProjectRuntimeImpl {
             watch,
             pendingLinkPatch: s.pendingLinkPatch,
             history: { undo: s.undo.length, redo: s.redo.length },
+            diagnostics,
             seq: this.seq,
         }
     }
@@ -1194,6 +1337,11 @@ class ProjectRuntimeImpl {
 
     private emit(event: RuntimeEvent): void {
         this.listeners.emit({ ...event, seq: ++this.seq })
+    }
+
+    /** Открыт, но окна нет (окно закрылось, не успев подписаться) — линии не держат порты вечно. */
+    private idleIfUnwatched(): void {
+        if (this.subscribers === 0) this.scheduleIdle()
     }
 
     private scheduleIdle(): void {
@@ -1217,21 +1365,102 @@ class ProjectRuntimeImpl {
 }
 
 // =============================================================================
-// СИНГЛТОН И ЗАВЕРШЕНИЕ ПРОЦЕССА
+// ОТКРЫТЫЕ ПРОЕКТЫ И ЗАВЕРШЕНИЕ ПРОЦЕССА
 // =============================================================================
 
-const RUNTIME_KEY = Symbol.for('field-forge.projectRuntime')
+/**
+ * Несколько проектов открыты одновременно: у каждого свой рантайм, линии и подписчики.
+ * Рантайм без открытого проекта живёт, только пока на него подписан поток (ждёт открытия).
+ */
+class ProjectRuntimeRegistry {
+    private readonly runtimes = new Map<string, ProjectRuntimeImpl>()
+
+    private entry(projectId: string): ProjectRuntimeImpl {
+        let rt = this.runtimes.get(projectId)
+        if (!rt) {
+            rt = new ProjectRuntimeImpl()
+            this.runtimes.set(projectId, rt)
+        }
+        return rt
+    }
+
+    private prune(projectId: string, rt: ProjectRuntimeImpl): void {
+        if (this.runtimes.get(projectId) === rt && !rt.isOpen() && rt.subscriberCount === 0) this.runtimes.delete(projectId)
+    }
+
+    /** Уже открытый — текущее состояние (несохранённое не теряется); другие открытые проекты не трогаются. */
+    async open(projectId: string): Promise<RuntimeSnapshot> {
+        const rt = this.entry(projectId)
+        try {
+            return await rt.open(projectId)
+        } finally {
+            this.prune(projectId, rt)
+        }
+    }
+
+    get(projectId: string): ProjectRuntimeImpl | null {
+        const rt = this.runtimes.get(projectId)
+        return rt?.isOpen() ? rt : null
+    }
+
+    require(projectId: string): ProjectRuntimeImpl {
+        const rt = this.get(projectId)
+        if (!rt) throw new AppError('no-project-open', 'Проект не открыт', { projectId })
+        return rt
+    }
+
+    isOpen(projectId: string): boolean {
+        return this.get(projectId) !== null
+    }
+
+    /** Первое событие — snapshot (или closed, если проект ещё не открыт), дальше изменения. */
+    subscribe(projectId: string, listener: (event: SequencedEvent) => void): () => void {
+        const rt = this.entry(projectId)
+        const snapshot = rt.getSnapshot()
+        listener(snapshot ? { type: 'snapshot', snapshot } : { type: 'closed' })
+        const unsubscribe = rt.subscribe(listener)
+        return () => {
+            unsubscribe()
+            this.prune(projectId, rt)
+        }
+    }
+
+    async close(projectId: string): Promise<void> {
+        const rt = this.runtimes.get(projectId)
+        if (!rt) return
+        await rt.close()
+        this.prune(projectId, rt)
+    }
+
+    async closeAll(): Promise<void> {
+        for (const [projectId, rt] of Array.from(this.runtimes)) {
+            await rt.close().catch((e) => log.warn(`Ошибка закрытия проекта: ${(e as Error).message}`))
+            this.prune(projectId, rt)
+        }
+    }
+
+    list(): OpenProjectSummary[] {
+        return Array.from(this.runtimes.values()).flatMap((rt) => rt.getSummary() ?? [])
+    }
+
+    /** Снимки всех открытых проектов: какие профили и порты заняты. */
+    snapshots(): RuntimeSnapshot[] {
+        return Array.from(this.runtimes.values()).flatMap((rt) => rt.getSnapshot() ?? [])
+    }
+}
+
+const REGISTRY_KEY = Symbol.for('field-forge.projectRuntimes')
 const SHUTDOWN_KEY = Symbol.for('field-forge.shutdownHook')
-const g = globalThis as unknown as { [RUNTIME_KEY]?: ProjectRuntimeImpl; [SHUTDOWN_KEY]?: boolean }
+const g = globalThis as unknown as { [REGISTRY_KEY]?: ProjectRuntimeRegistry; [SHUTDOWN_KEY]?: boolean }
 
-export const projectRuntime: ProjectRuntimeImpl = g[RUNTIME_KEY] ?? (g[RUNTIME_KEY] = new ProjectRuntimeImpl())
+export const projectRuntimes: ProjectRuntimeRegistry = g[REGISTRY_KEY] ?? (g[REGISTRY_KEY] = new ProjectRuntimeRegistry())
 
-/** Освобождаем COM-порт при остановке сервера (иначе на Windows он остаётся занятым). */
+/** Освобождаем COM-порты при остановке сервера (иначе на Windows они остаются занятыми). */
 if (!g[SHUTDOWN_KEY]) {
     g[SHUTDOWN_KEY] = true
     const shutdown = () => {
         const timer = setTimeout(() => process.exit(0), 3000)
-        void projectRuntime.close().finally(() => {
+        void projectRuntimes.closeAll().finally(() => {
             clearTimeout(timer)
             process.exit(0)
         })

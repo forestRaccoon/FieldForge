@@ -37,11 +37,15 @@ export async function downloadFile(url: string, fallbackName: string): Promise<v
         throw new ApiClientError('invalid-response', `Ошибка скачивания (${response.status})`, response.status)
     }
 
-    const blob = await response.blob()
+    saveBlob(await response.blob(), parseFileName(response.headers.get('content-disposition')) ?? fallbackName)
+}
+
+/** Отдать файл пользователю: браузер — в «Загрузки», приложение — окно «Сохранить как». */
+export function saveBlob(blob: Blob, fileName: string): void {
     const href = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = href
-    a.download = parseFileName(response.headers.get('content-disposition')) ?? fallbackName
+    a.download = fileName
     document.body.appendChild(a)
     a.click()
     a.remove()

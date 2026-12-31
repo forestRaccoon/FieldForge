@@ -9,6 +9,8 @@ export const deviceEn: Translations<typeof deviceRu> = {
     'device.state.online': 'Online',
     'device.state.offline': 'No response',
     'device.state.running': 'Running',
+    'device.state.fault': 'Fault',
+    'device.fault.code': 'Code: {code}',
     'device.state.stopped': 'Stopped',
     'device.state.disabled': 'Disabled in project',
     'device.state.detached': 'Not connected to the PC — not polled',

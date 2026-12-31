@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { ImagePlus, Loader2, X } from 'lucide-react'
-import { PROTOCOL_COLORS, PROTOCOLS } from '@core/models'
+import { PROTOCOL_COLORS, PROTOCOLS, type EnvironmentKind } from '@core/models'
+import type { ProjectSketch } from '@core/projects/sketch'
 import { api } from '@lib/api'
 import { useErrorToast } from '@lib/hooks'
 import { cn } from '@lib/utils'
@@ -11,13 +12,15 @@ import { useTranslation } from '@/messages'
 interface ProjectCoverProps {
     projectId: string | null
     imageUrl: string | null
+    /** Миниатюра схемы проекта — вместо рисунка по умолчанию, пока нет фото. */
+    sketch?: ProjectSketch | null
     /** Новая обложка (url) или null — вернулся рисунок по умолчанию. */
     onChange?: (imageUrl: string | null) => void
     className?: string
 }
 
-/** Обложка проекта: загруженное фото или схема по умолчанию; при наведении — сменить или убрать. */
-export function ProjectCover({ projectId, imageUrl, onChange, className }: ProjectCoverProps) {
+/** Обложка проекта: загруженное фото, миниатюра схемы или рисунок по умолчанию; при наведении — сменить или убрать. */
+export function ProjectCover({ projectId, imageUrl, sketch, onChange, className }: ProjectCoverProps) {
     const { t } = useTranslation()
     const showError = useErrorToast()
     const fileRef = useRef<HTMLInputElement>(null)
@@ -59,6 +62,8 @@ export function ProjectCover({ projectId, imageUrl, onChange, className }: Proje
             {imageUrl && !failed ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={imageUrl} alt="" onError={() => setFailed(true)} className="h-full w-full object-cover" />
+            ) : sketch ? (
+                <SchemeCover sketch={sketch} seed={projectId ?? ''} />
             ) : (
                 <DefaultCover seed={projectId ?? ''} />
             )}
@@ -100,6 +105,105 @@ function CoverButton({ children, ...props }: React.ButtonHTMLAttributes<HTMLButt
         >
             {children}
         </button>
+    )
+}
+
+// =============================================================================
+// МИНИАТЮРА СХЕМЫ: ПК, рамки линий, провода и устройства в цветах протоколов
+// =============================================================================
+
+const colorOf = (kind: string | null) => (kind ? PROTOCOL_COLORS[kind as EnvironmentKind] : undefined) ?? 'hsl(var(--muted-foreground))'
+
+function GridBackground({ seed }: { seed: string }) {
+    return (
+        <svg className="absolute inset-0 h-full w-full" aria-hidden>
+            <defs>
+                <pattern id={`grid-${seed}`} width="16" height="16" patternUnits="userSpaceOnUse">
+                    <path d="M16 0H0V16" fill="none" stroke="hsl(var(--border))" strokeWidth="0.6" opacity="0.6" />
+                </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="hsl(var(--card))" />
+            <rect width="100%" height="100%" fill={`url(#grid-${seed})`} />
+        </svg>
+    )
+}
+
+/** Узлы в координатах полотна; толщина линий — в пикселях обложки при любом масштабе схемы. */
+function SchemeCover({ sketch, seed }: { sketch: ProjectSketch; seed: string }) {
+    const { box, host } = sketch
+    return (
+        <div className="relative h-full w-full">
+            <GridBackground seed={seed} />
+            <svg
+                viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
+                preserveAspectRatio="xMidYMid meet"
+                className="absolute inset-0 h-full w-full p-1.5"
+                aria-hidden
+            >
+                {sketch.bands.map((b, i) => (
+                    <rect
+                        key={`b${i}`}
+                        x={b.x}
+                        y={b.y}
+                        width={b.w}
+                        height={b.h}
+                        rx={18}
+                        fill={colorOf(b.kind)}
+                        fillOpacity={0.07}
+                        stroke={colorOf(b.kind)}
+                        strokeOpacity={0.45}
+                        strokeDasharray="4 3"
+                        vectorEffect="non-scaling-stroke"
+                    />
+                ))}
+                {sketch.wires.map((w, i) => (
+                    <line
+                        key={`w${i}`}
+                        x1={w.x1}
+                        y1={w.y1}
+                        x2={w.x2}
+                        y2={w.y2}
+                        stroke={colorOf(w.kind)}
+                        strokeWidth={1.75}
+                        strokeLinecap="round"
+                        vectorEffect="non-scaling-stroke"
+                    />
+                ))}
+                <rect
+                    x={host.x}
+                    y={host.y}
+                    width={host.w}
+                    height={host.h}
+                    rx={14}
+                    fill="hsl(var(--background))"
+                    stroke="hsl(var(--muted-foreground))"
+                    strokeOpacity={0.6}
+                    vectorEffect="non-scaling-stroke"
+                />
+                {sketch.ports.map((p, i) => (
+                    <rect key={`p${i}`} x={p.x - 50} y={host.y + host.h - 34} width={100} height={22} rx={6} fill={colorOf(p.kind)} opacity={0.8} />
+                ))}
+                {sketch.devices.map((d, i) => (
+                    <g key={`d${i}`}>
+                        <rect
+                            x={d.x}
+                            y={d.y}
+                            width={d.w}
+                            height={d.h}
+                            rx={12}
+                            fill="hsl(var(--background))"
+                            stroke={colorOf(d.kind)}
+                            strokeOpacity={d.kind ? 0.9 : 0.5}
+                            strokeDasharray={d.kind ? undefined : '3 3'}
+                            vectorEffect="non-scaling-stroke"
+                        />
+                        <rect x={d.x + 16} y={d.y + 18} width={d.w * 0.55} height={16} rx={5} fill="hsl(var(--muted-foreground))" opacity={0.35} />
+                        <rect x={d.x + 16} y={d.y + 48} width={d.w - 32} height={10} rx={4} fill="hsl(var(--muted-foreground))" opacity={0.18} />
+                        <rect x={d.x + 16} y={d.y + 70} width={d.w * 0.4} height={10} rx={4} fill="hsl(var(--muted-foreground))" opacity={0.18} />
+                    </g>
+                ))}
+            </svg>
+        </div>
     )
 }
 

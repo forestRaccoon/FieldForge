@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { createProject, listProjectSummaries } from '@core/projects'
-import { projectRuntime } from '@core/runtime'
 import { created, ok, readJson, withErrorHandling } from '@/app/api/_lib/respond'
 
 export const dynamic = 'force-dynamic'
@@ -9,7 +8,6 @@ export async function GET() {
     return withErrorHandling(async () =>
         ok({
             projects: await listProjectSummaries(),
-            openProjectId: projectRuntime.getSnapshot()?.project.meta.projectId ?? null,
         })
     )
 }

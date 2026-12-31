@@ -75,55 +75,127 @@ function stopServer() {
     else server.kill('SIGTERM')
 }
 
+const WINDOW_OPTIONS = {
+    width: 1440,
+    height: 900,
+    title: 'FieldForge',
+    icon: path.join(__dirname, 'icon.ico'),
+    autoHideMenuBar: true,
+    backgroundColor: '#0b0f17',
+}
+
+let origin = null
+let quitConfirmed = false
+
 app.on('second-instance', () => {
-    if (!win) return
-    if (win.isMinimized()) win.restore()
-    win.focus()
+    const w = win ?? BrowserWindow.getAllWindows()[0]
+    if (!w) return
+    if (w.isMinimized()) w.restore()
+    w.focus()
 })
+
+/** Окно приложения: главное или проект «в новом окне» (window.open со своей страницы). */
+function setupWindow(w) {
+    // Ссылки наружу (руководства, сайты производителей) — в браузере; свои страницы — в новом окне приложения
+    w.webContents.setWindowOpenHandler(({ url }) => {
+        if (!origin || !url.startsWith(origin)) {
+            void shell.openExternal(url)
+            return { action: 'deny' }
+        }
+        return { action: 'allow', overrideBrowserWindowOptions: WINDOW_OPTIONS }
+    })
+    w.webContents.on('did-create-window', (child) => setupWindow(child))
+    // Несохранённый проект: страница отменяет закрытие — спрашиваем её диалогом «Сохранить / Не сохранять / Отмена»
+    w.webContents.on('will-prevent-unload', () => {
+        w.webContents
+            .executeJavaScript('window.fieldforgeConfirmClose ? window.fieldforgeConfirmClose() : true')
+            .then((close) => {
+                if (close && !w.isDestroyed()) w.destroy()
+            })
+            .catch(() => undefined)
+    })
+}
+
+/** Запрос к своему серверу (с ПК — без входа по паролю). */
+async function serverApi(method, route, projectId) {
+    const headers = { 'X-FieldForge': '1', 'Content-Type': 'application/json' }
+    if (projectId) headers['X-Project-Id'] = projectId
+    const res = await fetch(`${origin}${route}`, { method, headers, body: method === 'GET' ? undefined : '{}' })
+    return (await res.json())?.data
+}
+
+/**
+ * Окна закрыты, но в фоне могут остаться несохранённые проекты (открытые раньше в других окнах):
+ * сохранить, выйти без сохранения или остаться. false — остаться.
+ */
+async function confirmQuit() {
+    let dirty = []
+    try {
+        dirty = ((await serverApi('GET', '/api/runtime'))?.open ?? []).filter((p) => p.dirty)
+    } catch {
+        return true
+    }
+    if (dirty.length === 0) return true
+    const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        title: 'FieldForge',
+        message: 'Есть несохранённые проекты',
+        detail: dirty.map((p) => `• ${p.name}`).join('\n'),
+        buttons: ['Сохранить и выйти', 'Выйти без сохранения', 'Отмена'],
+        defaultId: 0,
+        cancelId: 2,
+        noLink: true,
+    })
+    if (response === 2) return false
+    if (response === 0) {
+        for (const p of dirty) await serverApi('POST', '/api/runtime/save', p.projectId).catch(() => undefined)
+    }
+    return true
+}
+
+async function createMainWindow() {
+    win = new BrowserWindow(WINDOW_OPTIONS)
+    setupWindow(win)
+    win.on('closed', () => {
+        win = null
+    })
+    if (origin) {
+        await win.loadURL(`${origin}/`)
+        return
+    }
+    // Пока Next готовится — заставка, а не пустое окно
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(SPLASH)}`)
+}
 
 app.whenReady().then(async () => {
     try {
         const port = await freePort()
         startServer(port)
-        win = new BrowserWindow({
-            width: 1440,
-            height: 900,
-            title: 'FieldForge',
-            icon: path.join(__dirname, 'icon.ico'),
-            autoHideMenuBar: true,
-            backgroundColor: '#0b0f17',
-        })
-        // Ссылки наружу (руководства, сайты производителей) — в браузере, не в окне приложения
-        win.webContents.setWindowOpenHandler(({ url }) => {
-            if (!url.startsWith(`http://127.0.0.1:${port}`)) void shell.openExternal(url)
-            return { action: url.startsWith(`http://127.0.0.1:${port}`) ? 'allow' : 'deny' }
-        })
-        // Несохранённый проект: страница отменяет закрытие — спрашиваем её диалогом «Сохранить / Не сохранять / Отмена»
-        win.webContents.on('will-prevent-unload', () => {
-            win.webContents
-                .executeJavaScript('window.fieldforgeConfirmClose ? window.fieldforgeConfirmClose() : true')
-                .then((close) => {
-                    if (!close || !win) return
-                    win.destroy()
-                    app.quit()
-                })
-                .catch(() => undefined)
-        })
-        win.on('closed', () => {
-            win = null
-        })
-        // Пока Next готовится — заставка, а не пустое окно
-        void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(SPLASH)}`)
+        await createMainWindow()
         await waitReady(`http://127.0.0.1:${port}/`)
-        await win.loadURL(`http://127.0.0.1:${port}/`)
+        origin = `http://127.0.0.1:${port}`
+        await win?.loadURL(`${origin}/`)
     } catch (e) {
         dialog.showErrorBox('FieldForge', e instanceof Error ? e.message : String(e))
+        quitConfirmed = true
         app.quit()
     }
 })
 
 app.on('window-all-closed', () => app.quit())
-app.on('before-quit', () => {
-    quitting = true
-    stopServer()
+app.on('before-quit', (e) => {
+    if (quitConfirmed || !origin || !server) {
+        quitting = true
+        stopServer()
+        return
+    }
+    e.preventDefault()
+    void confirmQuit().then((ok) => {
+        if (ok) {
+            quitConfirmed = true
+            app.quit()
+        } else if (BrowserWindow.getAllWindows().length === 0) {
+            void createMainWindow()
+        }
+    })
 })

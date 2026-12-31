@@ -346,6 +346,30 @@ export function getDeviceLines(project: TopologyInput): Map<string, string> {
     return lines
 }
 
+/**
+ * Провода от порта окружения envId до устройства — кратчайший путь, по порядку от ПК; нет пути — пусто.
+ * reverse — провод записан от устройства к ПК (a дальше от ПК): обмен к устройству идёт по нему от b к a.
+ */
+export function getWireRoute(project: TopologyInput, envId: string, deviceId: string): Array<{ wireId: string; reverse: boolean }> {
+    // Обход от устройства; prev — откуда пришли (на шаг ближе к устройству) и по какому проводу
+    const prev = new Map<string, { node: string; wire: Wire }>()
+    const queue = [deviceId]
+    const seen = new Set(queue)
+    while (queue.length > 0 && !prev.has(envId)) {
+        const at = queue.shift()!
+        for (const w of project.canvas.wires) {
+            const next = w.a === at ? w.b : w.b === at ? w.a : null
+            if (next === null || seen.has(next)) continue
+            seen.add(next)
+            prev.set(next, { node: at, wire: w })
+            queue.push(next)
+        }
+    }
+    const route: Array<{ wireId: string; reverse: boolean }> = []
+    for (let n = envId, step = prev.get(n); step; n = step.node, step = prev.get(n)) route.push({ wireId: step.wire.id, reverse: step.wire.a !== n })
+    return route
+}
+
 /** Устройства, подключённые к линии окружения envId. */
 export function getAttachedDevices(project: Project, lines: Map<string, string>, envId: string): AttachedDevice[] {
     return project.devices.filter((d): d is AttachedDevice => lines.get(d.id) === envId && d.address !== null)

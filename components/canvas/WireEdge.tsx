@@ -2,14 +2,20 @@
 
 import { memo, useSyncExternalStore } from 'react'
 import { BaseEdge, getSmoothStepPath, type Edge, type EdgeProps } from '@xyflow/react'
+import { cn } from '@lib/utils'
 
-/** ok — линия на связи, по проводу идёт обмен; fail — линия в ошибке или устройство на конце не отвечает. */
-export type WireFlow = 'none' | 'ok' | 'fail'
+/**
+ * ok — линия на связи, по проводу идёт обмен; poor — обмен идёт с потерями (диагностика: от 5 % попыток без ответа);
+ * fail — линия в ошибке или устройство на конце не отвечает; write — провод на пути записи в устройство.
+ */
+export type WireFlow = 'none' | 'ok' | 'poor' | 'fail' | 'write'
 
-export type WireEdgeType = Edge<{ flow: WireFlow }, 'wire'>
+/** reverse — провод нарисован от устройства к ПК: пакеты записи бегут против направления пути. */
+export type WireEdgeType = Edge<{ flow: WireFlow; reverse?: boolean }, 'wire'>
 
-/** Сбой — красный лампы «авария» темы. */
+/** Сбой — красный лампы «авария» темы, потери — жёлтый «отклонение». */
 const FAIL_COLOR = 'hsl(var(--status-error))'
+const POOR_COLOR = 'hsl(var(--status-warning))'
 
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 function subscribeMotion(onChange: () => void) {
@@ -51,11 +57,19 @@ export const WireEdge = memo(function WireEdge(props: EdgeProps<WireEdgeType>) {
             <BaseEdge
                 id={props.id}
                 path={path}
-                style={flow === 'fail' ? { ...props.style, stroke: FAIL_COLOR } : props.style}
+                style={flow === 'fail' ? { ...props.style, stroke: FAIL_COLOR } : flow === 'poor' ? { ...props.style, stroke: POOR_COLOR } : props.style}
                 interactionWidth={props.interactionWidth}
             />
             {/* Без анимации в системе пунктир не рисуется: обычный провод и есть «на связи», сбой виден по цвету и знаку */}
-            {flow === 'ok' && !reduced && <path d={path} fill="none" className="ff-wire-flow pointer-events-none" />}
+            {(flow === 'ok' || flow === 'poor') && !reduced && <path d={path} fill="none" className="ff-wire-flow pointer-events-none" />}
+            {/* Запись: крупные пакеты от ПК к устройству; без анимации — провод просто ярче */}
+            {flow === 'write' && (
+                <path
+                    d={path}
+                    fill="none"
+                    className={cn('ff-wire-write pointer-events-none', props.data?.reverse && 'ff-wire-write-reverse', reduced && 'ff-wire-still')}
+                />
+            )}
             {flow === 'fail' && (
                 <g className="pointer-events-none">
                     <circle r={7} strokeWidth={1.5} style={{ fill: 'hsl(var(--card))', stroke: FAIL_COLOR }} />

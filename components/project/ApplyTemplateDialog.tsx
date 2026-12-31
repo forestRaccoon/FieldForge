@@ -52,15 +52,25 @@ export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTempl
         [template, profile, device, deviceId]
     )
     const counts = useMemo(() => countRows(rows), [rows])
+    /** Различия, которые не переносить (сняты отметки). */
+    const [skipped, setSkipped] = useState<Set<string>>(new Set())
+    useEffect(() => setSkipped(new Set()), [selectedId])
+    const taken = rows.filter((r) => r.status === 'change' && r.parameter && !skipped.has(r.key))
+    const toggle = (key: string) =>
+        setSkipped((prev) => {
+            const next = new Set(prev)
+            if (!next.delete(key)) next.add(key)
+            return next
+        })
 
     if (!device || !profile) return null
 
     function apply() {
         const store = useProjectStore.getState()
-        for (const r of rows) if (r.status === 'change' && r.parameter) store.commitEdit(deviceId, r.parameter, r.value)
-        toast.success(t('template.applied', { count: counts.change }), {
+        for (const r of taken) store.commitEdit(deviceId, r.parameter!, r.value)
+        toast.success(t('template.applied', { count: taken.length }), {
             description: t('template.appliedResult', {
-                change: counts.change,
+                change: taken.length,
                 same: counts.same,
                 skipped: counts.missing + counts.invalid + counts.connection,
             }),
@@ -125,7 +135,7 @@ export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTempl
                                         skipped: counts.missing + counts.invalid + counts.connection,
                                     })}
                                 </p>
-                                <ValuesDiffTable rows={rows} valueLabel={t('template.col.template')} />
+                                <ValuesDiffTable rows={rows} valueLabel={t('template.col.template')} skipped={skipped} onToggle={toggle} />
                             </>
                         )}
                     </div>
@@ -135,9 +145,9 @@ export function ApplyTemplateDialog({ open, onOpenChange, deviceId }: ApplyTempl
                     <Button variant="outline" onClick={() => onOpenChange(false)}>
                         {t('common.cancel')}
                     </Button>
-                    <Button onClick={apply} disabled={!template || counts.change === 0}>
+                    <Button onClick={apply} disabled={!template || taken.length === 0}>
                         <FileInput className="h-4 w-4" />
-                        {t('template.apply', { count: counts.change })}
+                        {t('template.apply', { count: taken.length })}
                     </Button>
                 </DialogFooter>
             </DialogContent>

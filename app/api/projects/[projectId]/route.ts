@@ -1,5 +1,5 @@
 import { deleteProjectById } from '@core/projects'
-import { projectRuntime } from '@core/runtime'
+import { projectRuntimes } from '@core/runtime'
 import { ok, uuidParam, withErrorHandling } from '@/app/api/_lib/respond'
 
 type Ctx = { params: Promise<{ projectId: string }> }
@@ -8,7 +8,7 @@ type Ctx = { params: Promise<{ projectId: string }> }
 export async function DELETE(_request: Request, ctx: Ctx) {
     return withErrorHandling(async () => {
         const projectId = uuidParam((await ctx.params).projectId, 'projectId')
-        if (projectRuntime.getSnapshot()?.project.meta.projectId === projectId) await projectRuntime.close()
+        await projectRuntimes.close(projectId)
         await deleteProjectById(projectId)
         return ok({ projectId, deleted: true })
     })

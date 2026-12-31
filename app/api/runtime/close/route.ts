@@ -1,11 +1,11 @@
-import { projectRuntime } from '@core/runtime'
+import { projectRuntimes } from '@core/runtime'
 import { ok, withErrorHandling } from '@/app/api/_lib/respond'
-import { checkProject } from '@/app/api/_lib/runtime'
+import { projectIdOf } from '@/app/api/_lib/runtime'
 
+/** Закрыть проект вкладки; другие открытые проекты не трогаются. */
 export async function POST(request: Request) {
     return withErrorHandling(async () => {
-        if (projectRuntime.getSnapshot()) checkProject(request)
-        await projectRuntime.close()
+        await projectRuntimes.close(projectIdOf(request))
         return ok({ closed: true })
     })
 }

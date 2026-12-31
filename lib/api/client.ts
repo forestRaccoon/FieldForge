@@ -69,11 +69,14 @@ export function setApiProjectId(projectId: string | null): void {
 
 interface RequestOptions {
     signal?: AbortSignal
+    /** Команда другому открытому проекту (рельс: сохранить или закрыть проект в фоне). */
+    projectId?: string
 }
 
 async function send(method: string, url: string, body: unknown, options: RequestOptions = {}): Promise<Response> {
     const headers: Record<string, string> = { [CSRF_HEADER]: '1' }
-    if (currentProjectId) headers[PROJECT_HEADER] = currentProjectId
+    const projectId = options.projectId ?? currentProjectId
+    if (projectId) headers[PROJECT_HEADER] = projectId
 
     let payload: BodyInit | undefined
     if (body instanceof FormData) {

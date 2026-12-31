@@ -1,10 +1,13 @@
 import type { ByteOrder, ParameterValue, Project, SectionName } from '@core/models'
+import type { WriteJournalEntry } from '@core/projects/WriteJournal'
 import type {
     AddDeviceRequest,
     CanvasPatch,
     PasteRequest,
     RemoveNodesRequest,
     ConnectionInfo,
+    DetectStreamEvent,
+    OpenProjectSummary,
     DevicePatch,
     IdentifyResponse,
     MetaPatch,
@@ -24,16 +27,19 @@ export type ReadTarget = ({ section: SectionName } | { keys: string[] }) & { bac
 
 /** Команды к открытому проекту. Изменения затем приходят и через поток событий. */
 export const runtimeApi = {
-    snapshot: () => api.get<{ snapshot: RuntimeSnapshot | null }>(R),
+    /** Все открытые проекты (сводка); projectId у команд ниже — проект в фоне, не текущей вкладки. */
+    openProjects: () => api.get<{ open: OpenProjectSummary[] }>(R),
     open: (projectId: string) => api.post<RuntimeSnapshot>(`${R}/open`, { projectId }),
-    close: () => api.post<{ closed: true }>(`${R}/close`),
+    close: (projectId?: string) => api.post<{ closed: true }>(`${R}/close`, {}, { projectId }),
 
-    /** environmentId — одна линия; без него — все. */
-    connect: (environmentId?: string) =>
-        api.post<{ connections: Record<string, ConnectionInfo> }>(`${R}/connect`, { environmentId }),
+    /** environmentId — одна линия; без него — все. takeover — забрать порт линии у другого открытого проекта. */
+    connect: (environmentId?: string, takeover?: boolean) =>
+        api.post<{ connections: Record<string, ConnectionInfo> }>(`${R}/connect`, { environmentId, takeover }),
     disconnect: (environmentId?: string) =>
         api.post<{ connections: Record<string, ConnectionInfo> }>(`${R}/disconnect`, { environmentId }),
-    save: () => api.post<{ fileName: string }>(`${R}/save`),
+    resetDiagnostics: (environmentId: string) => api.post<{ reset: true }>(`${R}/diagnostics/reset`, { environmentId }),
+    journal: () => api.get<{ entries: WriteJournalEntry[] }>(`${R}/journal`),
+    save: (projectId?: string) => api.post<{ fileName: string }>(`${R}/save`, {}, { projectId }),
     undo: () => api.post<{ project: Project }>(`${R}/undo`),
     redo: () => api.post<{ project: Project }>(`${R}/redo`),
 
@@ -82,4 +88,8 @@ export const runtimeApi = {
         onEvent: (event: ScanStreamEvent) => void,
         signal?: AbortSignal
     ) => postStream<ScanStreamEvent>(`${R}/scan?environmentId=${environmentId}`, request, onEvent, signal),
+
+    /** Скорость и формат линии Modbus RTU перебором на порту port; отмена — abort() у signal. */
+    detectFormat: (environmentId: string, port: string, onEvent: (event: DetectStreamEvent) => void, signal?: AbortSignal) =>
+        postStream<DetectStreamEvent>(`${R}/detect?environmentId=${environmentId}`, { port }, onEvent, signal),
 }

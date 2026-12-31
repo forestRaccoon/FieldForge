@@ -20,6 +20,7 @@ import {
     type NodeChange,
 } from '@xyflow/react'
 import {
+    Activity,
     Binary,
     BookmarkPlus,
     Cable,
@@ -32,6 +33,7 @@ import {
     LayoutGrid,
     Layers,
     Link as LinkIcon,
+    Lock,
     Maximize,
     PackageSearch,
     PencilLine,
@@ -64,6 +66,7 @@ import {
     getDeviceLines,
     getDeviceWireKind,
     getLineBands,
+    getWireRoute,
     findFreeSpot,
     getProtocolFamily,
     isFree,
@@ -80,7 +83,7 @@ import {
 } from '@core/models'
 import { runtimeApi, systemApi, type ProtocolAvailability } from '@lib/api'
 import type { ConnectionInfo, PasteRequest } from '@core/runtime/types'
-import { confirmAction, getLines, isDeviceConnected, useProjectStore, useTheme, useUIStore } from '@lib/stores'
+import { confirmAction, getLines, isDeviceConnected, isLineUp, useProjectStore, useTheme, useUIStore } from '@lib/stores'
 import { useDeviceActions, useErrorToast, useProfileCatalog, useProjectCommands } from '@lib/hooks'
 import { cn, uuidV4 } from '@lib/utils'
 import { useTranslation } from '@/messages'
@@ -88,11 +91,16 @@ import { openConfigure, openDeviceDialog } from '@components/project/DeviceDialo
 import { EnvironmentDialog, type EnvironmentTarget } from '@components/project/EnvironmentDialog'
 import { ScanDialog } from '@components/project/ScanDialog'
 import { AttachDialog, type AttachRequest } from './AttachDialog'
+import { CanvasStatusBar } from './CanvasStatusBar'
+import { CommandPalette, lineLabel, type CanvasCommands } from './CommandPalette'
 import { CanvasToolbar } from './CanvasToolbar'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { HotkeysDialog } from './HotkeysDialog'
 import { NewDeviceDialog } from './NewDeviceDialog'
 import { Palette, type PaletteItem } from './Palette'
+import { linkQuality } from '@core/protocols/diagnostics'
+import { DiagnosticsDialog } from '@components/project/DiagnosticsDialog'
+import { Button } from '@components/ui/button'
 import { WireEdge, type WireFlow } from './WireEdge'
 import { CATEGORY_ICONS, UnknownIcon } from './icons'
 import { CanvasContext, DeviceNode, HostNode, NoteNode, type CanvasActions, type MenuTarget } from './nodes'
@@ -165,11 +173,6 @@ function makeClip(project: Project, ids: Set<string>): Clip | null {
 // ПРОЕКТ → УЗЛЫ И ПРОВОДА
 // =============================================================================
 
-/** Подпись линии: имя (если задано), протокол и канал — в поиске и на рамке линии. */
-function lineLabel(env: ProjectEnvironment): string {
-    return [env.name, PROTOCOL_INFO[env.kind].label, describeLink(env.link)].filter(Boolean).join(' · ')
-}
-
 function buildNodes(project: Project, selectedId: string | null): Node[] {
     return [
         { id: HOST_NODE_ID, type: 'host', position: project.canvas.host, data: {}, deletable: false },
@@ -185,18 +188,43 @@ function buildNodes(project: Project, selectedId: string | null): Node[] {
     ]
 }
 
-/** Обмен по проводу: линия подключена — идёт; линия в ошибке или устройство на конце не отвечает — сбой. */
-function wireFlow(wire: Wire, envId: string | undefined, connections: Record<string, ConnectionInfo>, offline: Set<string>): WireFlow {
+/**
+ * Обмен по проводу: линия подключена — идёт; линия в ошибке или устройство на конце не отвечает — сбой;
+ * провод на пути записи — запись.
+ */
+function wireFlow(
+    wire: Wire,
+    envId: string | undefined,
+    connections: Record<string, ConnectionInfo>,
+    offline: Set<string>,
+    lossy: Set<string>,
+    writing: Map<string, boolean>
+): WireFlow {
     const c = envId ? connections[envId] : undefined
-    if (!c?.enabled || (c.state !== 'connected' && c.state !== 'error')) return 'none'
-    return c.state === 'error' || offline.has(wire.a) || offline.has(wire.b) ? 'fail' : 'ok'
+    if (!c?.enabled || c.busy || (c.state !== 'connected' && c.state !== 'error')) return 'none'
+    if (c.state === 'error' || offline.has(wire.a) || offline.has(wire.b)) return 'fail'
+    if (writing.has(wire.id)) return 'write'
+    return lossy.has(wire.a) || lossy.has(wire.b) ? 'poor' : 'ok'
+}
+
+/** Провода от порта ПК до устройств, в которые идёт запись: id провода → пакеты бегут против направления пути. */
+function writeRoutes(project: Project, deviceIds: string[]): Map<string, boolean> {
+    const lines = getLines(project)
+    const out = new Map<string, boolean>()
+    for (const id of deviceIds) {
+        const envId = lines.get(id)
+        if (envId) for (const step of getWireRoute(project, envId, id)) out.set(step.wireId, step.reverse)
+    }
+    return out
 }
 
 function buildEdges(
     project: Project,
     selectedWire: string | null,
     connections: Record<string, ConnectionInfo>,
-    offline: Set<string>
+    offline: Set<string>,
+    lossy: Set<string>,
+    writing: Map<string, boolean>
 ): Edge[] {
     const envIds = new Set(project.environments.map((e) => e.id))
     const lines = getLines(project)
@@ -216,7 +244,12 @@ function buildEdges(
             target: b.node,
             targetHandle: b.handle,
             type: 'wire',
-            data: { flow: live ? wireFlow(w, envIds.has(w.a) ? w.a : envIds.has(w.b) ? w.b : lines.get(w.a), connections, offline) : 'none' },
+            data: {
+                flow: live
+                    ? wireFlow(w, envIds.has(w.a) ? w.a : envIds.has(w.b) ? w.b : lines.get(w.a), connections, offline, lossy, writing)
+                    : 'none',
+                reverse: writing.get(w.id) ?? false,
+            },
             selected,
             interactionWidth: 18,
             style: {
@@ -230,6 +263,54 @@ function buildEdges(
     })
 }
 
+
+/** Пустая схема: что сделать первым — линия, затем устройства (моделью из каталога или поиском на линии). */
+function EmptyCanvasHint({
+    lines,
+    lineUp,
+    onAddLine,
+    onScan,
+    onAddDevice,
+}: {
+    lines: ProjectEnvironment[]
+    lineUp: (environmentId: string) => boolean
+    onAddLine: (e: React.MouseEvent<HTMLButtonElement>) => void
+    onScan: (environmentId: string) => void
+    onAddDevice: () => void
+}) {
+    const { t } = useTranslation()
+    const scanLine = lines.find((e) => lineUp(e.id)) ?? lines[0]
+    return (
+        <div className="pointer-events-none absolute inset-x-0 bottom-16 z-10 flex justify-center px-4">
+            <div className="pointer-events-auto w-full max-w-md rounded-lg border bg-card p-4 shadow-float">
+                <div className="text-sm font-medium">{t('canvas.empty.title')}</div>
+                <p className="mt-1 text-xs text-muted-foreground">{t(lines.length === 0 ? 'canvas.empty.noLines' : 'canvas.empty.noDevices')}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                    {lines.length === 0 ? (
+                        <Button size="sm" onClick={onAddLine}>
+                            <Cable className="h-3.5 w-3.5" />
+                            {t('canvas.empty.addLine')}
+                        </Button>
+                    ) : (
+                        <Button
+                            size="sm"
+                            onClick={() => onScan(scanLine.id)}
+                            disabled={!lineUp(scanLine.id)}
+                            title={lineUp(scanLine.id) ? lineLabel(scanLine) : t('canvas.empty.scanOff')}
+                        >
+                            <Radar className="h-3.5 w-3.5" />
+                            {t('canvas.empty.scan')}
+                        </Button>
+                    )}
+                    <Button size="sm" variant="outline" onClick={onAddDevice}>
+                        <Plus className="h-3.5 w-3.5" />
+                        {t('canvas.empty.addDevice')}
+                    </Button>
+                </div>
+            </div>
+        </div>
+    )
+}
 
 function rectOf(n: Node) {
     return { ...n.position, w: n.measured?.width ?? 0, h: n.measured?.height ?? 0 }
@@ -261,7 +342,7 @@ function CanvasInner() {
     const selectedId = useProjectStore((s) => s.selectedDeviceId)
     const connections = useProjectStore((s) => s.connections)
     const minimap = useUIStore((s) => s.minimap)
-    const { toggleConnection, setAllConnections } = useProjectCommands()
+    const { toggleConnection, setAllConnections, takeOverPort } = useProjectCommands()
     const { identify } = useDeviceActions(null)
     const catalog = useProfileCatalog(true)
     const wrapRef = useRef<HTMLDivElement>(null)
@@ -279,11 +360,13 @@ function CanvasInner() {
     const dragging = useRef<Set<string>>(new Set())
 
     const [envTarget, setEnvTarget] = useState<EnvironmentTarget | null>(null)
+    const [diagEnv, setDiagEnv] = useState<string | null>(null)
     const [scanEnv, setScanEnv] = useState<string | null>(null)
     const [newDeviceAt, setNewDeviceAt] = useState<Point | null>(null)
     /** Окно «Добавить устройство»: точка схемы, куда оно встанет. */
     const [pickerAt, setPickerAt] = useState<Point | null>(null)
     const [findOpen, setFindOpen] = useState(false)
+    const [commandsOpen, setCommandsOpen] = useState(false)
     /** Пробел зажат: курсор «рука», схема тянется мышью. */
     const [hand, setHand] = useState(false)
     const [attach, setAttach] = useState<AttachRequest | null>(null)
@@ -338,9 +421,34 @@ function CanvasInner() {
             .sort()
             .join(',')
     )
+    // Устройства с потерями (диагностика линии) — тоже строкой: провод желтеет, пока потери не пройдут
+    const lossyKey = useProjectStore((s) =>
+        Object.values(s.diagnostics)
+            .flatMap((byDevice) => Object.entries(byDevice))
+            .filter(([, st]) => linkQuality(st) === 'poor' || linkQuality(st) === 'bad')
+            .map(([id]) => id)
+            .sort()
+            .join(',')
+    )
+    // Устройства, в которые идёт запись, — тоже строкой: по проводам до них бегут пакеты
+    const writingKey = useProjectStore((s) =>
+        Object.entries(s.devices)
+            .filter(([, d]) => d.writing)
+            .map(([id]) => id)
+            .sort()
+            .join(',')
+    )
     const edges = useMemo(
-        () => buildEdges(project, selectedWire, connections, new Set(offlineKey ? offlineKey.split(',') : [])),
-        [project, selectedWire, connections, offlineKey]
+        () =>
+            buildEdges(
+                project,
+                selectedWire,
+                connections,
+                new Set(offlineKey ? offlineKey.split(',') : []),
+                new Set(lossyKey ? lossyKey.split(',') : []),
+                writeRoutes(project, writingKey ? writingKey.split(',') : [])
+            ),
+        [project, selectedWire, connections, offlineKey, lossyKey, writingKey]
     )
     const shownNodes = useMemo(
         () => (blockedIds.size > 0 ? nodes.map((n) => (blockedIds.has(n.id) ? { ...n, className: 'ff-blocked' } : n)) : nodes),
@@ -385,6 +493,18 @@ function CanvasInner() {
                 zoom: Math.max(flow.getZoom(), 1),
                 duration: 300,
             })
+        },
+        [flow]
+    )
+
+    /** Строка состояния: устройства счётчика выделены и видны на экране. */
+    const pickDevices = useCallback(
+        (ids: string[]) => {
+            const set = new Set(ids)
+            setSelectedWire(null)
+            setNodes((prev) => prev.map((n) => ({ ...n, selected: set.has(n.id) })))
+            useProjectStore.getState().selectDevice(ids.length === 1 ? ids[0] : null)
+            void flow.fitView({ nodes: ids.map((id) => ({ id })), padding: 0.35, maxZoom: 1.2, duration: 300 })
         },
         [flow]
     )
@@ -739,6 +859,9 @@ function CanvasInner() {
                 if (e.code === 'KeyF') {
                     e.preventDefault()
                     setFindOpen(true)
+                } else if (e.code === 'KeyK') {
+                    e.preventDefault()
+                    setCommandsOpen(true)
                 } else if (e.code === 'KeyC' && selectedNodes.length > 0) {
                     e.preventDefault()
                     copyNodes(selectedNodes.map((n) => n.id))
@@ -866,6 +989,7 @@ function CanvasInner() {
                 if (!env) return []
                 const c = connections[env.id]
                 const enabled = c?.enabled ?? false
+                const holder = enabled ? c?.busy : c?.takenBy
                 return [
                     { label: t('canvas.menu.configureProtocol'), icon: Settings2, onSelect: () => setEnvTarget({ environmentId: env.id }) },
                     {
@@ -874,10 +998,12 @@ function CanvasInner() {
                         disabled: c?.available === false,
                         onSelect: () => void toggleConnection(env.id),
                     },
+                    ...(holder ? [{ label: t('connection.takeover'), icon: Lock, onSelect: () => void takeOverPort(env.id) }] : []),
+                    { label: t('diag.open'), icon: Activity, onSelect: () => setDiagEnv(env.id) },
                     {
                         label: t('canvas.menu.scan'),
                         icon: Radar,
-                        disabled: !enabled || (c?.scanning ?? false),
+                        disabled: !isLineUp(c) || (c?.scanning ?? false),
                         hint: enabled ? undefined : t('canvas.menu.needsConnection'),
                         onSelect: () => setScanEnv(env.id),
                     },
@@ -998,7 +1124,7 @@ function CanvasInner() {
                     { label: t('canvas.menu.removeWire'), icon: Trash2, danger: true, hint: 'Del', onSelect: () => void removeWire(target.wireId) },
                 ]
         }
-    }, [menu, project, connections, protocolItems, lineItems, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, onConnect, flow, t, hasClip, pasteNodes, editItems, selectedNodes, arrange])
+    }, [menu, project, connections, protocolItems, lineItems, addNote, saveNote, toggleConnection, takeOverPort, identify, apply, removeDevice, removeWire, onConnect, flow, t, hasClip, pasteNodes, editItems, selectedNodes, arrange])
 
     // ===========================================================================
     // ДОБАВИТЬ И НАЙТИ (окна с поиском)
@@ -1081,6 +1207,21 @@ function CanvasInner() {
         }
         return undefined
     }, [menu, project, t])
+
+    const commands = useMemo<CanvasCommands>(
+        () => ({
+            addDevice: () => setPickerAt(viewCenter(DEVICE_SIZE)),
+            addNote: () => void addNote(viewCenter({ w: NOTE_WIDTH, h: noteHeight('') })),
+            arrange: () => void arrange(),
+            fit: () => void flow.fitView({ padding: 0.2, duration: 300 }),
+            focusDevice,
+            diagnostics: setDiagEnv,
+            scan: setScanEnv,
+            lineSettings: (environmentId) => setEnvTarget({ environmentId }),
+            keys: () => setHotkeysOpen(true),
+        }),
+        [viewCenter, addNote, arrange, flow, focusDevice]
+    )
 
     const closeMenu = useCallback(() => setMenu(null), [])
     const actions = useMemo<CanvasActions>(
@@ -1216,6 +1357,19 @@ function CanvasInner() {
                     )}
                 </ReactFlow>
 
+                <CanvasStatusBar onPick={pickDevices} />
+                {project.devices.length === 0 && (
+                    <EmptyCanvasHint
+                        lines={project.environments}
+                        lineUp={(id) => isLineUp(connections[id])}
+                        onAddLine={(e) => {
+                            const r = e.currentTarget.getBoundingClientRect()
+                            openMenu({ preventDefault() {}, clientX: r.left, clientY: r.bottom + 4 }, { type: 'protocols' })
+                        }}
+                        onScan={setScanEnv}
+                        onAddDevice={() => setPickerAt(viewCenter(DEVICE_SIZE))}
+                    />
+                )}
                 <CanvasToolbar
                     onAddDevice={() => setPickerAt(viewCenter(DEVICE_SIZE))}
                     onAddNote={() => void addNote(viewCenter({ w: NOTE_WIDTH, h: noteHeight('') }))}
@@ -1230,6 +1384,7 @@ function CanvasInner() {
             <EnvironmentDialog target={envTarget} onClose={() => setEnvTarget(null)} />
             <HotkeysDialog open={hotkeysOpen} onOpenChange={setHotkeysOpen} />
             <ScanDialog environmentId={scanEnv} onClose={() => setScanEnv(null)} />
+            <DiagnosticsDialog environmentId={diagEnv} onClose={() => setDiagEnv(null)} />
             <NewDeviceDialog position={newDeviceAt} onClose={() => setNewDeviceAt(null)} />
             <AttachDialog request={attach} onClose={() => setAttach(null)} />
             <Palette
@@ -1246,6 +1401,7 @@ function CanvasInner() {
                     else void addProfiled(id, pickerAt)
                 }}
             />
+            <CommandPalette open={commandsOpen} onOpenChange={setCommandsOpen} commands={commands} />
             <Palette
                 open={findOpen}
                 onOpenChange={setFindOpen}

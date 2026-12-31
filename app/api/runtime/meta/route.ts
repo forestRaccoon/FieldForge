@@ -1,10 +1,9 @@
-import { projectRuntime } from '@core/runtime'
 import { ok, readJson, withErrorHandling } from '@/app/api/_lib/respond'
-import { checkProject } from '@/app/api/_lib/runtime'
+import { runtimeOf } from '@/app/api/_lib/runtime'
 
 export async function PATCH(request: Request) {
     return withErrorHandling(async () => {
-        checkProject(request)
-        return ok({ project: await projectRuntime.updateMeta(await readJson(request)) })
+        const runtime = runtimeOf(request)
+        return ok({ project: await runtime.updateMeta(await readJson(request)) })
     })
 }

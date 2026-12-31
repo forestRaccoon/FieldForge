@@ -1,7 +1,7 @@
 import { AppError } from '@core/models'
 import { assertSafeSegment } from '@core/config/paths'
 import { deleteVendorDirectory, profileRegistry } from '@core/profiles'
-import { projectRuntime } from '@core/runtime'
+import { projectRuntimes } from '@core/runtime'
 import { ok, withErrorHandling } from '@/app/api/_lib/respond'
 import { describeModel, describeVendor } from '@/app/api/_lib/catalog'
 
@@ -26,8 +26,8 @@ export async function GET(_request: Request, ctx: Ctx) {
 export async function DELETE(_request: Request, ctx: Ctx) {
     return withErrorHandling(async () => {
         const code = assertSafeSegment((await ctx.params).vendorCode, 'код производителя')
-        const open = projectRuntime.getSnapshot()
-        if (open?.project.devices.some((d) => d.profileRef?.startsWith(`${code}.`))) {
+        const inUse = projectRuntimes.snapshots().some((open) => open.project.devices.some((d) => d.profileRef?.startsWith(`${code}.`)))
+        if (inUse) {
             throw new AppError('conflict', `Профили ${code} используются открытым проектом`, { code, reason: 'in-use' })
         }
         if (!(await deleteVendorDirectory(code))) {

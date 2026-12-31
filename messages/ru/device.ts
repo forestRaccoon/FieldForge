@@ -6,6 +6,8 @@ export const deviceRu = {
     'device.state.online': 'На связи',
     'device.state.offline': 'Нет связи',
     'device.state.running': 'Работает',
+    'device.state.fault': 'Авария',
+    'device.fault.code': 'Код: {code}',
     'device.state.stopped': 'Остановлен',
     'device.state.disabled': 'Отключено в проекте',
     'device.state.detached': 'Не подключено к ПК — не опрашивается',

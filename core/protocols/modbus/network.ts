@@ -7,6 +7,7 @@ import {
     type ProjectEnvironment,
 } from '@core/models'
 import { Listeners } from '@core/utils/listeners'
+import { LinkStats, type LinkStatsSnapshot } from '../diagnostics'
 import { ProtocolError, closedError } from '../errors'
 import type { DriverStatus, EndpointStatus } from '../types'
 import { RtuChannel, TcpChannel } from './channel'
@@ -42,6 +43,9 @@ export interface ModbusNetwork {
     applyEnvironment(env: ProjectEnvironment): void
     getStatus(): DriverStatus
     onStatusChange(listener: (status: DriverStatus) => void): () => void
+    /** Счётчики обмена с устройством по адресу; null — обменов не было. */
+    getDiagnostics(address: DeviceAddress): LinkStatsSnapshot | null
+    readonly stats: LinkStats
 }
 
 export function createModbusNetwork(env: ModbusEnvironment): ModbusNetwork {
@@ -53,6 +57,7 @@ export function createModbusNetwork(env: ModbusEnvironment): ModbusNetwork {
 // =============================================================================
 
 class RtuNetwork implements ModbusNetwork {
+    readonly stats = new LinkStats()
     private readonly channel: RtuChannel
     private readonly master: ModbusMaster
     private readonly listeners = new Listeners<DriverStatus>()
@@ -67,7 +72,7 @@ class RtuNetwork implements ModbusNetwork {
             stopBits: env.link.stopBits,
             interFrameDelay: env.protocol.interFrameDelay,
         })
-        this.master = new ModbusMaster(this.channel, { timeout: env.protocol.timeout, retries: env.protocol.retries })
+        this.master = new ModbusMaster(this.channel, { timeout: env.protocol.timeout, retries: env.protocol.retries }, this.stats)
         this.unsubscribe = this.channel.onStatusChange(() => this.listeners.emit(this.getStatus()))
     }
 
@@ -114,6 +119,10 @@ class RtuNetwork implements ModbusNetwork {
     onStatusChange(listener: (status: DriverStatus) => void): () => void {
         return this.listeners.add(listener)
     }
+
+    getDiagnostics(address: DeviceAddress): LinkStatsSnapshot | null {
+        return this.stats.get(String(getModbusUnit(address)))
+    }
 }
 
 // =============================================================================
@@ -130,6 +139,7 @@ interface Endpoint {
 }
 
 class TcpNetwork implements ModbusNetwork {
+    readonly stats = new LinkStats()
     private readonly endpoints = new Map<string, Endpoint>()
     private readonly listeners = new Listeners<DriverStatus>()
     private running = false
@@ -235,10 +245,20 @@ class TcpNetwork implements ModbusNetwork {
         return this.listeners.add(listener)
     }
 
+    getDiagnostics(address: DeviceAddress): LinkStatsSnapshot | null {
+        const a = parseDeviceAddress('modbus-tcp', address)
+        return a ? this.stats.get(`${a.host}:${getDeviceTcpPort(a, this.env)}/${a.unitId}`) : null
+    }
+
     private createEndpoint(key: string, host: string, port: number): Endpoint {
         const channel = new TcpChannel({ host, port, connectTimeout: this.env.protocol.connectTimeout })
         if (this.running) channel.enable()
-        const master = new ModbusMaster(channel, { timeout: this.env.protocol.timeout, retries: this.env.protocol.retries })
+        const master = new ModbusMaster(
+            channel,
+            { timeout: this.env.protocol.timeout, retries: this.env.protocol.retries },
+            this.stats,
+            (unit) => `${key}/${unit}`
+        )
         const ep: Endpoint = { key, channel, master, refs: 0, persistent: false, unsubscribe: () => undefined }
         ep.unsubscribe = channel.onStatusChange(() => {
             if (ep.persistent) this.emit()

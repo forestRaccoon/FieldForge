@@ -7,13 +7,13 @@ import { useProjectStore } from '@lib/stores/project.store'
 const MAX_RETRY_MS = 15_000
 
 /**
- * Поток событий сервера. Пока он открыт, сервер держит связь с оборудованием.
+ * Поток событий проекта. Пока он открыт, сервер держит связь проекта с оборудованием.
  * Обрывы: EventSource переподключается сам; если браузер закрыл поток окончательно —
  * переподключаемся вручную с нарастающей паузой.
  */
-export function useRuntimeEvents(enabled: boolean): void {
+export function useRuntimeEvents(projectId: string | null): void {
     useEffect(() => {
-        if (!enabled) return
+        if (!projectId) return
 
         const store = useProjectStore.getState()
         let source: EventSource | null = null
@@ -24,7 +24,7 @@ export function useRuntimeEvents(enabled: boolean): void {
         const connect = () => {
             if (stopped) return
             store.setStreamState(attempt === 0 ? 'connecting' : 'lost')
-            source = new EventSource('/api/runtime/events')
+            source = new EventSource(`/api/runtime/events?projectId=${encodeURIComponent(projectId)}`)
 
             source.onopen = () => {
                 attempt = 0
@@ -59,5 +59,5 @@ export function useRuntimeEvents(enabled: boolean): void {
             source?.close()
             useProjectStore.getState().setStreamState('idle')
         }
-    }, [enabled])
+    }, [projectId])
 }

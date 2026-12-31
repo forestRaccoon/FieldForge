@@ -226,6 +226,32 @@
     }
 }
 
+/* Запись: крупные пакеты быстро бегут от ПК к устройству */
+.ff-canvas .ff-wire-write {
+    stroke: #fff;
+    stroke-opacity: 0.95;
+    stroke-width: 3;
+    stroke-dasharray: 6 14;
+    stroke-linecap: round;
+    animation: ff-wire-write 0.5s linear infinite;
+}
+
+.ff-canvas .ff-wire-write-reverse {
+    animation-direction: reverse;
+}
+
+.ff-canvas .ff-wire-still {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-opacity: 0.45;
+}
+
+@keyframes ff-wire-write {
+    to {
+        stroke-dashoffset: -20;
+    }
+}
+
 .ff-canvas .react-flow__edge:hover .react-flow__edge-path {
     stroke-width: 4px !important;
 }

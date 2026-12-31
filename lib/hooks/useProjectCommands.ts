@@ -2,6 +2,8 @@
 
 import { useCallback, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { describeLink } from '@core/models'
+import type { ConnectionInfo } from '@core/runtime/types'
 import { downloadFile, runtimeApi } from '@lib/api'
 import { ask } from '@lib/stores/confirm.store'
 import { useProjectStore } from '@lib/stores/project.store'
@@ -9,6 +11,16 @@ import { useTranslation } from '@/messages'
 import { useErrorToast } from './useErrorMessage'
 
 /** Команды уровня проекта: сохранение, связь, переименование, экспорт, настройки шины. */
+/** Линии, которые после подключения ждут порт: им отдельное сообщение, а не «подключено». */
+function linkOf(environmentId: string): string {
+    const env = useProjectStore.getState().project?.environments.find((e) => e.id === environmentId)
+    return env ? describeLink(env.link) : ''
+}
+
+function busyNames(connections: Record<string, ConnectionInfo>): string[] {
+    return [...new Set(Object.values(connections).flatMap((c) => (c.enabled && c.busy ? [c.busy.projectName] : [])))]
+}
+
 export function useProjectCommands() {
     const { t } = useTranslation()
     const showError = useErrorToast()
@@ -47,6 +59,10 @@ export function useProjectCommands() {
                 if (connection) useProjectStore.getState().applyEvent({ type: 'connection', environmentId, connection })
                 if (enabled) {
                     toast.info(t('connection.disconnected'))
+                } else if (connection?.busy) {
+                    toast.warning(t('connection.busy.title', { link: linkOf(environmentId) }), {
+                        description: t('connection.busy.text', { name: connection.busy.projectName }),
+                    })
                 } else if (connection?.state === 'error') {
                     toast.error(t('connection.connectFailed'), connection.error ? { description: connection.error } : undefined)
                 } else {
@@ -71,13 +87,30 @@ export function useProjectCommands() {
                     useProjectStore.getState().applyEvent({ type: 'connection', environmentId, connection })
                 }
                 const failed = Object.values(connections).filter((c) => c.enabled && c.state === 'error')
+                const busy = busyNames(connections)
                 if (!connect) toast.info(t('connection.disconnected'))
+                else if (busy.length > 0) toast.warning(t('connection.busy.text', { name: busy.join('», «') }))
                 else if (failed.length > 0) toast.error(t('connection.connectFailed'), failed[0].error ? { description: failed[0].error } : undefined)
                 else toast.success(t('connection.connected'))
             } catch (e) {
                 showError(e)
             } finally {
                 setSwitching(false)
+            }
+        },
+        [showError, t]
+    )
+
+    /** Забрать порт линии у другого открытого проекта: там линия отключится. */
+    const takeOverPort = useCallback(
+        async (environmentId: string) => {
+            try {
+                const { connections } = await runtimeApi.connect(environmentId, true)
+                const connection = connections[environmentId]
+                if (connection) useProjectStore.getState().applyEvent({ type: 'connection', environmentId, connection })
+                toast.success(t('connection.takeover.done', { link: linkOf(environmentId) }))
+            } catch (e) {
+                showError(e)
             }
         },
         [showError, t]
@@ -156,5 +189,5 @@ export function useProjectCommands() {
         [showError, t]
     )
 
-    return { save, saving, toggleConnection, setAllConnections, switching, rename, exportProject, applyLinkPatch, discardLinkPatch, travel }
+    return { save, saving, toggleConnection, setAllConnections, takeOverPort, switching, rename, exportProject, applyLinkPatch, discardLinkPatch, travel }
 }

@@ -56,7 +56,7 @@ import { ContextMenu } from '@components/canvas/ContextMenu'
 import { CATEGORY_ICONS, UnknownIcon } from '@components/canvas/icons'
 import { formatByteOrder } from './ByteOrderDialog'
 import { openConfigure, openDeviceDialog } from './DeviceDialogs'
-import { DeviceStatusLamp, describeIndicator, getIndicator } from './DeviceStatusLamp'
+import { DeviceStatusLamp, describeIndicator, getIndicator, useFaultText } from './DeviceStatusLamp'
 
 const NO_DEVICES: ProjectDevice[] = []
 
@@ -73,6 +73,7 @@ export function DeviceProperties({ deviceId, onClose }: { deviceId: string; onCl
     const connected = useDeviceConnected(deviceId)
     const { identify, identifying } = useDeviceActions(deviceId)
     const now = useNow(5000)
+    const faultText = useFaultText(deviceId, locale)
 
     const [name, setName] = useState(device?.name ?? '')
     const [notes, setNotes] = useState(device?.notes ?? '')
@@ -153,7 +154,7 @@ export function DeviceProperties({ deviceId, onClose }: { deviceId: string; onCl
     }
 
     const kind = getIndicator(device, live, connected, env !== null)
-    const stateLines = describeIndicator(kind, live, t, tp, now, locale).split('\n')
+    const stateLines = describeIndicator(kind, live, t, tp, now, locale, faultText).split('\n')
     const isModbus = device.protocols.some((p) => getProtocolFamily(p) === 'modbus')
     const Icon = profile ? CATEGORY_ICONS[profile.category] : UnknownIcon
     const offHint = connected ? undefined : t('canvas.menu.needsConnection')

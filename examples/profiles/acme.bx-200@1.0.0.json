@@ -31,7 +31,12 @@
             ]
         }
     },
-    "status": { "source": "run_state", "mode": "value", "data": [1] },
+    "status": {
+        "source": "run_state",
+        "mode": "value",
+        "data": [1],
+        "fault": { "source": "fault", "mode": "value", "data": [1] }
+    },
 
     "configuration": {
         "groups": [

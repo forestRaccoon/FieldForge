@@ -81,6 +81,7 @@ export function SerialPortField({
                                     {p.path}
                                     {p.manufacturer ? ` — ${p.manufacturer}` : ''}
                                     {p.canAdapter ? ` · ${t('setup.port.canAdapter')}` : ''}
+                                    {p.busyBy ? ` · ${t('setup.port.busyBy', { name: p.busyBy })}` : ''}
                                 </SelectItem>
                             ))}
                         </SelectContent>

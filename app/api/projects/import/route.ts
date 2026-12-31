@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AppError } from '@core/models'
 import { analyzePackage, applyPackage } from '@core/projects'
-import { projectRuntime } from '@core/runtime'
+import { projectRuntimes } from '@core/runtime'
 import { ok, readJson, withErrorHandling } from '@/app/api/_lib/respond'
 
 const BodySchema = z
@@ -23,7 +23,7 @@ export async function POST(request: Request) {
         const analysis = await analyzePackage(body.package)
         const projectId = analysis.project.meta.projectId
 
-        if (projectRuntime.getSnapshot()?.project.meta.projectId === projectId) {
+        if (projectRuntimes.isOpen(projectId)) {
             throw new AppError('conflict', 'Этот проект сейчас открыт — закройте его перед импортом', {
                 projectId,
                 reason: 'open',

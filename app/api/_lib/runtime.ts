@@ -1,15 +1,21 @@
-import { projectRuntime, type RuntimeSnapshot } from '@core/runtime'
+import { AppError } from '@core/models'
+import { projectRuntimes, type ProjectRuntime } from '@core/runtime'
 import { uuidParam } from './respond'
 
 export const PROJECT_HEADER = 'x-project-id'
 
 /**
- * Команды выполняются над открытым проектом. Клиент передаёт X-Project-Id —
- * вкладка, где открыт другой проект, не изменит чужой проект по ошибке.
+ * Открыто может быть несколько проектов: команда идёт в проект вкладки из заголовка X-Project-Id,
+ * поэтому вкладка с одним проектом не изменит другой.
  */
-export function checkProject(request: Request): RuntimeSnapshot {
+export function runtimeOf(request: Request): ProjectRuntime {
+    return projectRuntimes.require(projectIdOf(request))
+}
+
+export function projectIdOf(request: Request): string {
     const id = request.headers.get(PROJECT_HEADER)
-    return projectRuntime.requireProject(id ? uuidParam(id, 'X-Project-Id') : undefined)
+    if (!id) throw new AppError('bad-request', 'Не указан проект (X-Project-Id)')
+    return uuidParam(id, 'X-Project-Id')
 }
 
 export type DeviceParams = { params: Promise<{ deviceId: string }> }

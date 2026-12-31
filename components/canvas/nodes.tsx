@@ -2,7 +2,7 @@
 
 import { createContext, memo, useContext, useEffect, useRef, useState } from 'react'
 import { Handle, Position, useConnection, type NodeProps } from '@xyflow/react'
-import { Link as LinkIcon, Loader2, PencilLine, Plus, Settings2, Unlink } from 'lucide-react'
+import { Check, Link as LinkIcon, Loader2, Lock, OctagonAlert, PencilLine, Plus, Settings2, Unlink, X } from 'lucide-react'
 import {
     DEVICE_SIZE,
     HOST_H,
@@ -19,11 +19,11 @@ import {
     type ProjectEnvironment,
 } from '@core/models'
 import type { ConnectionInfo } from '@core/runtime/types'
-import { getDeviceEnvironment, useDevice, useDeviceProfile, useDriftCount, useProjectStore } from '@lib/stores'
+import { getDeviceEnvironment, isLineUp, useDevice, useDeviceProfile, useDriftCount, useProjectStore } from '@lib/stores'
 import { useNow } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
-import { DeviceStatusLamp, describeIndicator, getIndicator } from '@components/project/DeviceStatusLamp'
+import { DeviceStatusLamp, describeIndicator, getIndicator, useFaultText } from '@components/project/DeviceStatusLamp'
 import { openConfigure, openDeviceDialog } from '@components/project/DeviceDialogs'
 import { CATEGORY_ICONS, PcIcon, UnknownIcon } from './icons'
 import { getCardRows, type CardTone } from './card-values'
@@ -174,13 +174,18 @@ function HostPort({ env, onContextMenu }: { env: ProjectEnvironment; onContextMe
     const { configurePort, togglePort, setHoverKind } = useContext(CanvasContext)
     const { kind: active } = useActiveKind()
     const connection = useProjectStore((s) => s.connections[env.id])
-    const state = connection?.enabled ? connection.state : connection?.available === false ? 'error' : 'stopped'
+    // Ждёт порт у другого проекта — «подключение…»: подключится сама, как только порт освободят
+    const busy = connection?.enabled ? connection.busy : null
+    const state = busy ? 'connecting' : connection?.enabled ? connection.state : connection?.available === false ? 'error' : 'stopped'
     const color = PROTOCOL_COLORS[env.kind]
     const label = PROTOCOL_INFO[env.kind].label
+    const holder = busy ?? connection?.takenBy
     const title = [
         label,
         describeLink(env.link),
         connection?.available === false ? t('canvas.port.unavailable') : t(`connection.state.${state}`),
+        busy ? t('connection.busy', { link: describeLink(env.link), name: busy.projectName }) : '',
+        !busy && holder ? t('connection.takenBy', { name: holder.projectName }) : '',
         connection?.error ?? '',
         t('canvas.port.configureHint'),
     ]
@@ -208,6 +213,7 @@ function HostPort({ env, onContextMenu }: { env: ProjectEnvironment; onContextMe
                 <span className={cn('h-2 w-2 shrink-0 rounded-full', CONNECTION_DOT[state])} />
                 <span className="min-w-0 flex-1 truncate text-xs font-semibold">{label}</span>
                 {connection?.scanning && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />}
+                {holder && <Lock className={cn('h-3 w-3 shrink-0', busy ? 'text-muted-foreground' : 'text-status-warning')} />}
                 <button
                     type="button"
                     disabled={connection?.available === false}
@@ -251,8 +257,14 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
     const device = useDevice(id)
     const profile = useDeviceProfile(id)
     const env = useProjectStore((s) => getDeviceEnvironment(s, id))
-    const connected = useProjectStore((s) => (env ? s.connections[env.id]?.enabled ?? false : false))
+    const connected = useProjectStore((s) => (env ? isLineUp(s.connections[env.id]) : false))
     const live = useProjectStore((s) => s.devices[id])
+    // Строкой: карточка не перерисовывается от каждого события счётчиков, только когда меняется текст
+    const quality = useProjectStore((s) => {
+        const st = env ? s.diagnostics[env.id]?.[id] : undefined
+        if (!st || st.recent.total === 0) return ''
+        return `${Math.round(((st.recent.total - st.recent.failed) / st.recent.total) * 100)}|${st.avgMs ?? '—'}`
+    })
     const values = useProjectStore((s) => s.values[id])
     const edits = useProjectStore((s) => s.edits[id])
     const wired = useProjectStore((s) => (s.project ? getDeviceWireKind(s.project, id) : null))
@@ -260,11 +272,19 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
     const { setHoverKind } = useContext(CanvasContext)
     const { kind: active, dragging } = useActiveKind()
     const now = useNow(5000)
+    const faultText = useFaultText(id, locale)
 
     if (!device) return null
     const attached = env !== null
     const kind = getIndicator(device, live, connected, attached)
-    const stateText = describeIndicator(kind, live, t, tp, now, locale)
+    const [answered, ms] = quality.split('|')
+    const stateText =
+        describeIndicator(kind, live, t, tp, now, locale, faultText) +
+        (quality && connected ? `\n${t('diag.card', { percent: answered, ms })}` : '')
+    const fault = kind === 'fault'
+    const writing = live?.writing ?? null
+    // Итог записи виден несколько секунд после неё (часы карточки идут раз в 5 с)
+    const lastWrite = live?.lastWrite && !writing && now - Date.parse(live.lastWrite.at) < WRITE_RESULT_MS ? live.lastWrite : null
     const n = device.protocols.length
     const Icon = profile ? CATEGORY_ICONS[profile.category] : UnknownIcon
     // Модель — второй строкой, если её нет в имени («ПЧ насоса 1» — модель нужна, «STV900 №2» — уже видна)
@@ -272,6 +292,8 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
     const showModel = !device.name.toLowerCase().includes(model.toLowerCase())
     const unwritten = Object.keys(edits ?? {}).length
     const rows = profile ? getCardRows(profile, device, values, edits, connected && live?.link === 'online', locale) : []
+    // Авария — первой строкой вместо третьего избранного
+    const shownRows = fault ? rows.slice(0, CARD_ROWS_WITH_FAULT) : rows
 
     return (
         <div
@@ -279,7 +301,7 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
             className={cn(
                 nodeClass,
                 'group/node overflow-visible transition-[border-color,opacity]',
-                selected ? 'border-primary ring-2 ring-primary/25' : 'border-foreground/20',
+                selected ? 'border-primary ring-2 ring-primary/25' : fault ? 'border-status-error ring-2 ring-status-error/20' : 'border-foreground/20',
                 !attached && 'border-dashed',
                 !device.enabled && 'opacity-60',
                 // Провод тянут по протоколу, которого у устройства нет, — оно гаснет
@@ -304,13 +326,23 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
                             <span className={cn('min-w-0 flex-1 truncate text-2xs text-muted-foreground', env && device.address && 'font-mono')}>
                                 {env && device.address ? formatDeviceAddress(device.address, env) : t('canvas.detached')}
                             </span>
+                            {lastWrite && <WriteResult result={lastWrite} />}
                             <DeviceBadges id={id} unwritten={unwritten} drift={drift} />
                         </div>
                     </div>
                 </div>
-                {rows.length > 0 && (
+                {(fault || shownRows.length > 0) && (
                     <div className="mt-1">
-                        {rows.map((r) => (
+                        {fault && (
+                            <div
+                                title={stateText}
+                                className="mb-px flex items-center gap-1 rounded-[4px] bg-status-error/15 px-1 text-2xs font-medium leading-[14px] text-status-error"
+                            >
+                                <OctagonAlert className="h-2.5 w-2.5 shrink-0" />
+                                <span className="truncate">{faultText ?? t('canvas.card.fault')}</span>
+                            </div>
+                        )}
+                        {shownRows.map((r) => (
                             <div
                                 key={r.key}
                                 title={`${r.name} — ${r.text}${r.tone === 'none' ? '' : ` (${t(`canvas.card.${r.tone}`)})`}`}
@@ -323,6 +355,23 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
                     </div>
                 )}
             </div>
+            {/* Запись пачкой: полоса прогресса по нижнему краю карточки */}
+            {writing && (
+                <div
+                    role="progressbar"
+                    aria-label={t('canvas.write.progress', { done: writing.done, total: writing.total })}
+                    aria-valuemin={0}
+                    aria-valuemax={writing.total}
+                    aria-valuenow={writing.done}
+                    title={t('canvas.write.progress', { done: writing.done, total: writing.total })}
+                    className="absolute inset-x-0 bottom-0 h-[3px] overflow-hidden rounded-b-md bg-primary/15"
+                >
+                    <div
+                        className="h-full bg-primary transition-[width] duration-200"
+                        style={{ width: `${Math.max(4, (writing.done / Math.max(1, writing.total)) * 100)}%` }}
+                    />
+                </div>
+            )}
             {device.protocols.map((p, i) => {
                 // Порт, которым устройство не подключено, — только при наведении на карточку: на схеме видна линия, а не возможности
                 const hidden = wired !== null && wired !== p
@@ -350,6 +399,30 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
         </div>
     )
 })
+
+const WRITE_RESULT_MS = 8000
+const CARD_ROWS_WITH_FAULT = 2
+
+/** Итог последней записи: галочка с числом записанных или крестик с числом ошибок. */
+function WriteResult({ result }: { result: { ok: number; failed: number } }) {
+    const { t } = useTranslation()
+    const failed = result.failed > 0
+    const label = failed ? t('canvas.write.failed', { count: result.failed }) : t('canvas.write.ok', { count: result.ok })
+    return (
+        <span
+            role="status"
+            title={label}
+            aria-label={label}
+            className={cn(
+                'flex shrink-0 items-center gap-0.5 rounded-[4px] border px-1 font-mono text-2xs leading-[14px] animate-in fade-in',
+                failed ? 'border-status-error/50 bg-status-error/15 text-status-error' : 'border-status-online/50 bg-status-online/15 text-status-online'
+            )}
+        >
+            {failed ? <X className="h-2.5 w-2.5" /> : <Check className="h-2.5 w-2.5" />}
+            {failed ? result.failed : result.ok}
+        </span>
+    )
+}
 
 const CARD_TONE: Record<CardTone, string> = {
     edit: 'text-status-warning',

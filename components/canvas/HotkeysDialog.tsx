@@ -86,6 +86,7 @@ const GROUPS: { title: TranslationKey; icon: LucideIcon; rows: Row[] }[] = [
         rows: [
             { action: 'canvas.keys.save', keys: [['Ctrl', 'S']] },
             { action: 'canvas.keys.search', keys: [['Ctrl', 'F']] },
+            { action: 'canvas.keys.commands', keys: [['Ctrl', 'K']] },
             { action: 'canvas.keys.addDevice', keys: [[click('right')]] },
             { action: 'canvas.keys.help', keys: [['F1'], ['?']] },
         ],

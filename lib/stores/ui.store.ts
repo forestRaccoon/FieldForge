@@ -19,6 +19,14 @@ interface UIState {
     /** Мини-карта в углу схемы. */
     minimap: boolean
     toggleMinimap: () => void
+
+    /** Окно «Акт ПНР» открытого проекта (не сохраняется). */
+    reportOpen: boolean
+    setReportOpen: (open: boolean) => void
+
+    /** Рабочая область проекта: схема или монитор (плитки устройств). */
+    projectView: 'canvas' | 'monitor'
+    setProjectView: (view: 'canvas' | 'monitor') => void
 }
 
 /**
@@ -41,6 +49,12 @@ export const useUIStore = create<UIState>()(
 
             minimap: false,
             toggleMinimap: () => set((s) => ({ minimap: !s.minimap })),
+
+            reportOpen: false,
+            setReportOpen: (reportOpen) => set({ reportOpen }),
+
+            projectView: 'canvas',
+            setProjectView: (projectView) => set({ projectView }),
         }),
         {
             name: 'field-forge-ui',

@@ -12,8 +12,7 @@ import { useRuntimeEvents } from './useRuntimeEvents'
  */
 export function useProjectSession(projectId: string) {
     const loadState = useProjectStore((s) => s.loadState)
-    // Поток держим, пока на экране есть проект (в том числе в состоянии «заменён»),
-    // иначе сервер решит, что вкладок нет, и отключит оборудование.
+    // Поток держим, пока на экране есть проект, иначе сервер решит, что окон нет, и отключит оборудование
     const streamEnabled = useProjectStore((s) => s.projectId === projectId && s.project !== null)
     const opening = useRef(false)
 
@@ -42,7 +41,7 @@ export function useProjectSession(projectId: string) {
 
     useEffect(() => () => setApiProjectId(null), [])
 
-    useRuntimeEvents(streamEnabled)
+    useRuntimeEvents(streamEnabled ? projectId : null)
 
     return { loadState, reopen: open }
 }

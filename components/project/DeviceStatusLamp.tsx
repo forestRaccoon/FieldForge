@@ -1,17 +1,19 @@
 'use client'
 
-import { Activity, AlertTriangle, CircleDashed, Unplug } from 'lucide-react'
+import { Activity, AlertTriangle, CircleDashed, OctagonAlert, Unplug } from 'lucide-react'
 import type { ProjectDevice } from '@core/models'
 import type { DeviceLiveState } from '@core/runtime/types'
+import { formatValue } from '@core/values'
+import { getDeviceParameter, getDeviceProfile, useProjectStore } from '@lib/stores/project.store'
 import { cn } from '@lib/utils'
 import { describeError } from '@lib/i18n/errors'
 import { formatAgo } from '@lib/i18n/time'
-import type { Translate, TranslatePlural, TranslationKey } from '@/messages'
+import type { Locale, Translate, TranslatePlural, TranslationKey } from '@/messages'
 
 /**
  * Что показывает лампа:
  *   серая — нет связи / ждём ответа; красная — связь была и пропала;
- *   зелёная — на связи; зелёная с пульсом — работает (по status профиля).
+ *   зелёная — на связи; зелёная с пульсом — работает (по status профиля); красный знак — авария (status.fault).
  */
 export type IndicatorKind =
     | 'disconnected'
@@ -23,6 +25,7 @@ export type IndicatorKind =
     | 'offline'
     | 'online'
     | 'running'
+    | 'fault'
 
 export function getIndicator(
     device: ProjectDevice,
@@ -39,6 +42,7 @@ export function getIndicator(
     if (!connectionEnabled) return 'disconnected'
     if (!live || live.link === 'unknown') return 'unknown'
     if (live.link === 'offline') return 'offline'
+    if (live.fault) return 'fault'
     return live.run === 'running' ? 'running' : 'online'
 }
 
@@ -46,6 +50,8 @@ function labelKey(kind: IndicatorKind, live: DeviceLiveState | undefined): Trans
     switch (kind) {
         case 'running':
             return 'device.state.running'
+        case 'fault':
+            return 'device.state.fault'
         case 'online':
             // Профиль умеет определять «работает» — значит, сейчас остановлен
             return live?.hasStatus ? 'device.state.stopped' : 'device.state.online'
@@ -73,9 +79,12 @@ export function describeIndicator(
     t: Translate,
     tp: TranslatePlural,
     now: number,
-    locale: string
+    locale: string,
+    /** Расшифровка кода аварии (useFaultText). */
+    faultText?: string | null
 ): string {
     const lines = [t(labelKey(kind, live))]
+    if (kind === 'fault' && faultText) lines.push(t('device.fault.code', { code: faultText }))
     if (live?.lastError && (kind === 'offline' || kind === 'unknown')) {
         lines.push(t('device.lastError', { error: describeError(live.lastError, t) }))
     }
@@ -94,6 +103,9 @@ export function DeviceStatusLamp({ kind, title, className }: { kind: IndicatorKi
     switch (kind) {
         case 'running':
             content = <Activity className="h-3.5 w-3.5 animate-pulse text-status-online" />
+            break
+        case 'fault':
+            content = <OctagonAlert className="h-3.5 w-3.5 text-status-error" />
             break
         case 'online':
             content = <span className={cn(dot, 'bg-status-online')} />
@@ -130,4 +142,14 @@ export function DeviceStatusLamp({ kind, title, className }: { kind: IndicatorKi
             {content}
         </span>
     )
+}
+/** Расшифровка кода текущей аварии (status.fault.code) по последнему прочитанному значению; строкой — для селектора. */
+export function useFaultText(deviceId: string, locale: Locale): string | null {
+    return useProjectStore((s) => {
+        if (!s.devices[deviceId]?.fault) return null
+        const code = getDeviceProfile(s, deviceId)?.status?.fault?.code
+        const value = code ? s.values[deviceId]?.[code]?.value : undefined
+        const p = code && value !== undefined ? getDeviceParameter(s, deviceId, code) : null
+        return p && value !== undefined ? formatValue(p, value, locale).text : null
+    })
 }

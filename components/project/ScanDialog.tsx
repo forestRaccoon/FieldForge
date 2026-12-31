@@ -15,7 +15,7 @@ import {
 import type { ScanProgress } from '@core/protocols'
 import type { AddDeviceRequest, ScanResultItem, ScanStreamEvent } from '@core/runtime/types'
 import { catalogApi, isAbortError, runtimeApi } from '@lib/api'
-import { useEnvironment, useProjectStore } from '@lib/stores'
+import { isLineUp, useEnvironment, useProjectStore } from '@lib/stores'
 import { useErrorToast } from '@lib/hooks'
 import { describeError } from '@lib/i18n/errors'
 import { cn } from '@lib/utils'
@@ -55,7 +55,7 @@ export function ScanDialog({ environmentId, onClose }: ScanDialogProps) {
     const open = environmentId !== null
     const onOpenChange = (v: boolean) => !v && onClose()
     const env = useEnvironment(environmentId)
-    const connected = useProjectStore((s) => (environmentId ? s.connections[environmentId]?.enabled ?? false : false))
+    const connected = useProjectStore((s) => (environmentId ? isLineUp(s.connections[environmentId]) : false))
 
     const [phase, setPhase] = useState<Phase>('setup')
     const [from, setFrom] = useState(1)

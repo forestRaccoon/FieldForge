@@ -1,5 +1,6 @@
 import { MODBUS_MAX_ADDRESS, MODBUS_MAX_READ_BITS, MODBUS_MAX_READ_REGISTERS, isBitArea, type ModbusArea } from '@core/models'
 import { createLogger } from '@core/utils/logger'
+import { measured, type LinkStats } from '../diagnostics'
 import { ProtocolError, abortedError, closedError, isProtocolError } from '../errors'
 import { RequestQueue } from '../queue'
 import type { RequestOptions } from '../types'
@@ -47,9 +48,12 @@ export class ModbusMaster {
     private readonly queue = new RequestQueue()
     private options: ModbusMasterOptions
 
+    /** stats — счётчики линии; keyOf — ключ устройства в них по адресу на шине. */
     constructor(
         readonly channel: ModbusChannel,
-        options: ModbusMasterOptions
+        options: ModbusMasterOptions,
+        private readonly stats?: LinkStats,
+        private readonly keyOf: (unit: number) => string = String
     ) {
         this.options = { ...options }
     }
@@ -81,8 +85,13 @@ export class ModbusMaster {
             for (let attempt = 0; ; attempt++) {
                 if (signal?.aborted) throw abortedError()
                 try {
-                    const response = await this.channel.transact(unit, pdu, timeout)
-                    return checkResponse(pdu[0], response)
+                    return await measured(
+                        this.stats,
+                        this.keyOf(unit),
+                        attempt > 0,
+                        async () => checkResponse(pdu[0], await this.channel.transact(unit, pdu, timeout)),
+                        () => this.channel.ready()
+                    )
                 } catch (e) {
                     if (isProtocolError(e) && e.retryable && attempt < retries) {
                         log.debug(

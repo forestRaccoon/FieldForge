@@ -1,5 +1,5 @@
 import { AppError } from '@core/models'
-import { projectRuntime } from '@core/runtime'
+import { projectRuntimes } from '@core/runtime'
 import { withUploadedArchive } from '@core/system/archive'
 import { analyzeProjectsArchive, applyProjectsArchive, summarizeProjectsArchive } from '@core/system/archiveImport'
 import { rejectReason } from '@/app/api/_lib/guard'
@@ -12,8 +12,8 @@ export async function POST(request: Request) {
         if (reason) throw new AppError('forbidden', reason)
         const query = new URL(request.url).searchParams
         return withUploadedArchive(request.body, async (archive) => {
-            const openId = projectRuntime.getSnapshot()?.project.meta.projectId ?? null
-            const analysis = await analyzeProjectsArchive(archive, openId)
+            const openIds = new Set(projectRuntimes.list().map((p) => p.projectId))
+            const analysis = await analyzeProjectsArchive(archive, openIds)
             if (query.get('mode') !== 'apply') return ok(summarizeProjectsArchive(analysis))
             return ok(await applyProjectsArchive(analysis, { overwrite: query.get('overwrite') === 'true' }))
         })
