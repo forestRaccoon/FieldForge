@@ -107,7 +107,7 @@ export function ByteOrderDialog({ open, onOpenChange, deviceId }: ByteOrderDialo
                                     <span className="flex items-center gap-2">
                                         <span className="font-mono text-sm font-medium">{o.id}</span>
                                         {o.id === fromProfile && (
-                                            <span className="rounded bg-muted px-1.5 text-[10px] text-muted-foreground">
+                                            <span className="rounded bg-muted px-1.5 text-2xs text-muted-foreground">
                                                 {t('byteOrder.profile')}
                                             </span>
                                         )}

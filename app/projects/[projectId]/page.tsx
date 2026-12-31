@@ -2,7 +2,7 @@
 
 import { use } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertCircle, Loader2, X } from 'lucide-react'
+import { AlertCircle, Loader2 } from 'lucide-react'
 import { countEdits, useProjectStore } from '@lib/stores'
 import { useBeforeUnload, useProjectSession } from '@lib/hooks'
 import { describeError, describeErrorDetail } from '@lib/i18n/errors'
@@ -13,6 +13,7 @@ import { ProjectBanners } from '@components/project/ProjectBanners'
 import { DeviceProperties } from '@components/project/DeviceProperties'
 import { ProjectCanvas } from '@components/canvas/ProjectCanvas'
 import { AutoDriftCheck } from '@components/project/AutoDriftCheck'
+import { DeviceDialogsHost } from '@components/project/DeviceDialogs'
 
 export default function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
     const { projectId } = use(params)
@@ -30,7 +31,6 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 // =============================================================================
 
 function ProjectWorkspace({ onReopen }: { onReopen: () => void }) {
-    const { t } = useTranslation()
     const selectedId = useProjectStore((s) => s.selectedDeviceId)
     const unsaved = useProjectStore((s) => s.dirty || countEdits(s.edits) > 0)
 
@@ -49,20 +49,16 @@ function ProjectWorkspace({ onReopen }: { onReopen: () => void }) {
                 </main>
 
                 {selectedId && (
-                    <aside className="relative w-80 shrink-0 overflow-y-auto border-l bg-background">
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="absolute right-2 top-2 h-7 w-7"
-                            onClick={() => useProjectStore.getState().selectDevice(null)}
-                            title={t('common.close')}
-                        >
-                            <X className="h-4 w-4" />
-                        </Button>
-                        <DeviceProperties key={selectedId} deviceId={selectedId} />
+                    <aside className="w-80 shrink-0 overflow-y-auto border-l bg-card">
+                        <DeviceProperties
+                            key={selectedId}
+                            deviceId={selectedId}
+                            onClose={() => useProjectStore.getState().selectDevice(null)}
+                        />
                     </aside>
                 )}
             </div>
+            <DeviceDialogsHost />
         </div>
     )
 }

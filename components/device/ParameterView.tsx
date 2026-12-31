@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ChevronsDownUp, ChevronsUpDown, Hash, Rocket, Search, StarOff, X } from 'lucide-react'
+import { ChevronsDownUp, ChevronsUpDown, Hash, PencilLine, Rocket, Search, StarOff, X } from 'lucide-react'
 import {
     PROTOCOL_INFO,
     SECTION_NAMES,
@@ -17,6 +17,7 @@ import {
     type SectionName,
 } from '@core/models'
 import type { ParameterView as ViewName } from '@core/runtime/types'
+import { localize } from '@core/values'
 import { runtimeApi } from '@lib/api'
 import {
     confirmAction,
@@ -35,8 +36,9 @@ import { useTranslation, type TranslationKey } from '@/messages'
 import { Input } from '@components/ui/input'
 import { Button } from '@components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@components/ui/tabs'
+import { Tip } from '@components/ui/tip'
 import { DeviceStatusLamp, describeIndicator, getIndicator } from '@components/project/DeviceStatusLamp'
-import { CommissioningDialog } from '@components/commissioning/CommissioningDialog'
+import { openDeviceDialog } from '@components/project/DeviceDialogs'
 import { DeviceBlocked, type BlockReason } from './DeviceBlocked'
 import { ParameterContextProvider, type ParameterContextValue } from './ParameterContext'
 import { GroupHeader } from './ParameterGroup'
@@ -78,7 +80,8 @@ type ListItem =
     | { kind: 'title'; key: string; section: SectionName; count: number }
     | { kind: 'row'; key: string; parameter: ProfileParameter; section: SectionName; groupItem: number | null }
 
-export function ParameterView({ deviceId }: { deviceId: string }) {
+/** editedOnly — открыть сразу с фильтром «Только изменённые» (из панели устройства, со значка на схеме). */
+export function ParameterView({ deviceId, editedOnly: initialEdited = false }: { deviceId: string; editedOnly?: boolean }) {
     const { t, tp, locale } = useTranslation()
     const device = useDevice(deviceId)
     const profile = useDeviceProfile(deviceId)
@@ -98,7 +101,9 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     const showError = useErrorToast()
     const now = useNow(5000)
     const [query, setQuery] = useState('')
-    const [commissioning, setCommissioning] = useState(false)
+    const [editedOnly, setEditedOnly] = useState(initialEdited)
+    /** Группа, к которой прокрутить список после раскрытия (выбор слева). */
+    const [jumpTo, setJumpTo] = useState<string | null>(null)
     // Ctrl+F — поиск параметра, а не поиск браузера по странице
     useCtrlHotkey('KeyF', () => (document.getElementById('parameter-search') as HTMLInputElement | null)?.select())
     const scrollRef = useRef<HTMLDivElement>(null)
@@ -151,14 +156,18 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     }, [data, favoriteKeys])
     const favoriteSet = useMemo(() => new Set(favoriteKeys), [favoriteKeys])
 
+    // Поиск и «Только изменённые» — по всем разделам сразу, с заголовком раздела над его строками
+    const edits = cells.edits
     const search = useMemo(() => {
         const q = query.trim().toLowerCase()
-        if (!q || !data || !family) return null
+        if ((!q && !editedOnly) || !data || !family) return null
         return SECTION_NAMES.map((section) => ({
             section,
-            parameters: data[section].parameters.filter((p) => matchesQuery(p, q, family, addressFormat)),
+            parameters: data[section].parameters.filter(
+                (p) => (!q || matchesQuery(p, q, family, addressFormat)) && (!editedOnly || (edits !== undefined && p.key in edits))
+            ),
         })).filter((r) => r.parameters.length > 0)
-    }, [query, data, family, addressFormat])
+    }, [query, editedOnly, edits, data, family, addressFormat])
 
     const collapsePrefix = `${device?.profileRef}|`
 
@@ -181,7 +190,8 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
         const out: ListItem[] = []
         for (const group of data[view].groups) {
             const collapseKey = `${collapsePrefix}${view}|${group.id}`
-            const collapsed = collapsedGroups[collapseKey] ?? true
+            // Группы раскрыты, пока их не свернули: слева есть список групп для перехода
+            const collapsed = collapsedGroups[collapseKey] ?? false
             const at = out.length
             out.push({ kind: 'group', key: `g:${group.id}`, group, collapseKey, collapsed })
             if (!collapsed) for (const p of group.parameters) out.push(row(p, view, at))
@@ -197,6 +207,14 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
         overscan: 6,
     })
     const virtualItems = virtualizer.getVirtualItems()
+
+    // Группа выбрана слева: раскрыта — список прокручивается к её заголовку
+    useEffect(() => {
+        if (!jumpTo) return
+        const index = items.findIndex((it) => it.kind === 'group' && it.group.id === jumpTo)
+        if (index >= 0) virtualizer.scrollToIndex(index, { align: 'start' })
+        setJumpTo(null)
+    }, [jumpTo, items, virtualizer])
 
     // Авто-обновление опрашивает только читаемые параметры на экране
     const onScreenKeys = useMemo(
@@ -326,7 +344,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
             count={it.group.parameters.length}
             edited={editedIn(it.group.parameters)}
             collapsed={it.collapsed}
-            onToggle={() => useUIStore.getState().toggleGroup(it.collapseKey, true)}
+            onToggle={() => useUIStore.getState().toggleGroup(it.collapseKey, false)}
         />
     )
 
@@ -335,7 +353,13 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     const startItem = items[startIndex]
     const pinned = startItem?.kind === 'row' && startItem.groupItem !== null ? items[startItem.groupItem] : null
 
-    const emptyText = search
+    const currentGroup =
+        startItem?.kind === 'group' ? startItem.group.id : pinned?.kind === 'group' ? pinned.group.id : null
+    const totalEdited = edits ? Object.keys(edits).length : 0
+
+    const emptyText = editedOnly && !query.trim()
+        ? t('parameter.editedEmpty')
+        : search
         ? t('parameter.nothingFound')
         : view === 'favorites'
             ? t('parameter.favoritesEmpty')
@@ -344,18 +368,23 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
     return (
         <ParameterContextProvider value={context}>
             <div className="flex h-full flex-col">
-                {/* --- шапка устройства --- */}
-                <div className="shrink-0 border-b bg-card px-4 pb-2 pt-3">
-                    <div className="mb-3 flex items-start gap-3">
-                        <DeviceStatusLamp kind={kind} title={stateText} className="mt-1" />
+                {/* --- шапка: устройство и инструменты списка (справа — место под крестик окна) --- */}
+                <div className="shrink-0 border-b px-4 pb-2.5 pt-3">
+                    <div className="mb-2.5 flex items-center gap-3 pr-10">
+                        <DeviceStatusLamp kind={kind} title={stateText} />
                         <div className="min-w-0 flex-1">
-                            <h2 className="truncate font-medium">{device.name}</h2>
+                            <h2 className="truncate font-semibold leading-snug">{device.name}</h2>
                             <p className="truncate text-xs text-muted-foreground" title={stateText}>
                                 {profile.vendor} {profile.model} · v{profile.version} · {stateText.split('\n')[0]}
                             </p>
                         </div>
                         {profile.commissioning && (
-                            <Button variant="outline" size="sm" className="h-8 shrink-0 px-2" onClick={() => setCommissioning(true)}>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="shrink-0"
+                                onClick={() => openDeviceDialog({ type: 'commissioning', deviceId })}
+                            >
                                 <Rocket className="h-3.5 w-3.5" />
                                 {t('commissioning.button')}
                             </Button>
@@ -363,7 +392,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                         <Button
                             variant="outline"
                             size="sm"
-                            className="h-8 shrink-0 px-2"
+                            className="shrink-0"
                             onClick={toggleAddressFormat}
                             title={t('parameter.addressFormat')}
                         >
@@ -372,8 +401,8 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                         </Button>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-3">
-                        <div className="relative w-full max-w-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative w-full max-w-72">
                             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                             <Input
                                 id="parameter-search"
@@ -381,7 +410,7 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                                 onChange={(e) => setQuery(e.target.value)}
                                 onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
                                 placeholder={t('parameter.search')}
-                                className="h-8 pl-8 pr-8 text-sm"
+                                className="pl-8 pr-8"
                             />
                             {query && (
                                 <button
@@ -415,25 +444,41 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                             </Tabs>
                         )}
 
-                        {!search && view === 'favorites' && favoriteKeys.length > 0 && (
-                            <Button variant="ghost" size="sm" className="ml-auto h-8 px-2 text-xs" onClick={() => void clearFavorites()}>
-                                <StarOff className="h-3.5 w-3.5" />
-                                {t('parameter.favoritesClear')}
-                            </Button>
-                        )}
+                        <button
+                            type="button"
+                            aria-pressed={editedOnly}
+                            onClick={() => setEditedOnly((v) => !v)}
+                            title={t('parameter.editedOnlyHint')}
+                            className={cn(
+                                'flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-sm transition-colors',
+                                editedOnly
+                                    ? 'border-status-warning/60 bg-status-warning/15 text-foreground'
+                                    : 'border-input text-muted-foreground hover:bg-accent hover:text-foreground'
+                            )}
+                        >
+                            <PencilLine className={cn('h-3.5 w-3.5', totalEdited > 0 && 'text-status-warning')} />
+                            {t('parameter.editedOnly')}
+                            {totalEdited > 0 && <span className="font-mono text-xs text-status-warning">{totalEdited}</span>}
+                        </button>
 
-                        {!search && section && section.groups.length > 0 && (
-                            <div className="ml-auto flex gap-1">
-                                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setGroups(false)}>
-                                    <ChevronsUpDown className="h-3.5 w-3.5" />
-                                    {t('parameter.expandAll')}
+                        <div className="ml-auto flex items-center gap-0.5">
+                            {!search && view === 'favorites' && favoriteKeys.length > 0 && (
+                                <Button variant="ghost" size="sm" onClick={() => void clearFavorites()}>
+                                    <StarOff className="h-3.5 w-3.5" />
+                                    {t('parameter.favoritesClear')}
                                 </Button>
-                                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setGroups(true)}>
-                                    <ChevronsDownUp className="h-3.5 w-3.5" />
-                                    {t('parameter.collapseAll')}
-                                </Button>
-                            </div>
-                        )}
+                            )}
+                            {!search && section && section.groups.length > 0 && (
+                                <>
+                                    <ListIcon label={t('parameter.expandAll')} onClick={() => setGroups(false)}>
+                                        <ChevronsUpDown className="h-4 w-4" />
+                                    </ListIcon>
+                                    <ListIcon label={t('parameter.collapseAll')} onClick={() => setGroups(true)}>
+                                        <ChevronsDownUp className="h-4 w-4" />
+                                    </ListIcon>
+                                </>
+                            )}
+                        </div>
                     </div>
                 </div>
 
@@ -466,68 +511,113 @@ export function ParameterView({ deviceId }: { deviceId: string }) {
                     }}
                 />
 
-                {/* --- таблица: шапка вне прокрутки, место под полосу прокрутки зарезервировано с обеих сторон --- */}
-                <div
-                    className={cn(
-                        ROW_GRID,
-                        'h-8 shrink-0 items-center overflow-y-hidden border-b bg-muted/80 px-4 text-[11px] font-medium uppercase tracking-wide text-muted-foreground [scrollbar-gutter:stable]'
-                    )}
-                >
-                    <span>{t('parameter.col.key')}</span>
-                    <span>{t('parameter.col.address')}</span>
-                    <span>{t('parameter.col.name')}</span>
-                    <span>{t('parameter.col.value')}</span>
-                </div>
-
-                <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
-                    {pinned?.kind === 'group' && (
-                        <div className="sticky top-0 z-10 h-0 overflow-visible">{groupHeader(pinned)}</div>
-                    )}
-
-                    {items.length === 0 ? (
-                        <div className="p-8 text-center text-sm text-muted-foreground">{emptyText}</div>
-                    ) : (
-                        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-                            {virtualItems.map((v) => {
-                                const it = items[v.index]
+                <div className="flex min-h-0 flex-1">
+                    {/* --- группы раздела: переход к группе, число правок --- */}
+                    {!search && section && section.groups.length > 1 && (
+                        <nav aria-label={t('parameter.groups')} className="w-60 shrink-0 overflow-y-auto border-r bg-background/40 p-1.5">
+                            {section.groups.map((g) => {
+                                const edited = editedIn(g.parameters)
                                 return (
-                                    <div
-                                        key={v.key}
-                                        data-index={v.index}
-                                        ref={virtualizer.measureElement}
-                                        className="absolute left-0 top-0 w-full"
-                                        style={{ transform: `translateY(${v.start}px)` }}
-                                    >
-                                        {it.kind === 'group' ? (
-                                            groupHeader(it)
-                                        ) : it.kind === 'title' ? (
-                                            <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-1.5 text-xs font-medium uppercase tracking-wide">
-                                                <span>{t(VIEW_LABEL[it.section])}</span>
-                                                <span className="text-muted-foreground">{it.count}</span>
-                                            </div>
-                                        ) : (
-                                            <ParameterRow
-                                                parameter={it.parameter}
-                                                section={it.section}
-                                                favorite={favoriteSet.has(it.parameter.key)}
-                                                {...cellState(cells, it.parameter.key)}
-                                            />
+                                    <button
+                                        key={g.id}
+                                        type="button"
+                                        aria-current={currentGroup === g.id ? 'true' : undefined}
+                                        onClick={() => {
+                                            useUIStore.getState().setGroups([`${collapsePrefix}${view}|${g.id}`], false)
+                                            setJumpTo(g.id)
+                                        }}
+                                        className={cn(
+                                            'flex w-full items-center gap-2 rounded-[4px] px-2 py-1 text-left text-sm transition-colors',
+                                            currentGroup === g.id ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
                                         )}
-                                    </div>
+                                    >
+                                        <span className="w-9 shrink-0 font-mono text-2xs">{g.id}</span>
+                                        <span className="min-w-0 flex-1 truncate">{localize(g.name, locale)}</span>
+                                        {edited > 0 && <span className="shrink-0 font-mono text-2xs text-status-warning">{edited}</span>}
+                                    </button>
                                 )
                             })}
-                        </div>
+                        </nav>
                     )}
 
-                    {!search && section && section.hidden > 0 && (
-                        <div className="px-4 py-3 text-xs text-muted-foreground">
-                            {tp('parameter.unavailable', section.hidden, { protocol })}
+                    <div className="flex min-w-0 flex-1 flex-col">
+                        {/* --- таблица: шапка вне прокрутки, место под полосу прокрутки зарезервировано с обеих сторон --- */}
+                        <div
+                            className={cn(
+                                ROW_GRID,
+                                'h-8 shrink-0 items-center overflow-y-hidden border-b bg-muted/60 px-4 text-xs font-medium text-muted-foreground [scrollbar-gutter:stable]'
+                            )}
+                        >
+                            <span>{t('parameter.col.key')}</span>
+                            <span>{t('parameter.col.address')}</span>
+                            <span>{t('parameter.col.name')}</span>
+                            <span>{t('parameter.col.value')}</span>
                         </div>
-                    )}
+
+                        <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
+                            {pinned?.kind === 'group' && (
+                                <div className="sticky top-0 z-10 h-0 overflow-visible">{groupHeader(pinned)}</div>
+                            )}
+
+                            {items.length === 0 ? (
+                                <div className="p-8 text-center text-sm text-muted-foreground">{emptyText}</div>
+                            ) : (
+                                <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+                                    {virtualItems.map((v) => {
+                                        const it = items[v.index]
+                                        return (
+                                            <div
+                                                key={v.key}
+                                                data-index={v.index}
+                                                ref={virtualizer.measureElement}
+                                                className="absolute left-0 top-0 w-full"
+                                                style={{ transform: `translateY(${v.start}px)` }}
+                                            >
+                                                {it.kind === 'group' ? (
+                                                    groupHeader(it)
+                                                ) : it.kind === 'title' ? (
+                                                    <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-1.5 text-xs font-medium">
+                                                        <span>{t(VIEW_LABEL[it.section])}</span>
+                                                        <span className="text-muted-foreground">{it.count}</span>
+                                                    </div>
+                                                ) : (
+                                                    <ParameterRow
+                                                        parameter={it.parameter}
+                                                        section={it.section}
+                                                        favorite={favoriteSet.has(it.parameter.key)}
+                                                        {...cellState(cells, it.parameter.key)}
+                                                    />
+                                                )}
+                                            </div>
+                                        )
+                                    })}
+                                </div>
+                            )}
+
+                            {!search && section && section.hidden > 0 && (
+                                <div className="px-4 py-3 text-xs text-muted-foreground">
+                                    {tp('parameter.unavailable', section.hidden, { protocol })}
+                                </div>
+                            )}
+                        </div>
+                    </div>
                 </div>
             </div>
-            {profile.commissioning && <CommissioningDialog open={commissioning} onOpenChange={setCommissioning} deviceId={deviceId} />}
         </ParameterContextProvider>
+    )
+}
+
+function ListIcon({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            aria-label={label}
+            className="group/tip relative flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+        >
+            {children}
+            <Tip label={label} side="bottom" />
+        </button>
     )
 }
 
@@ -557,10 +647,8 @@ function ViewTab({ deviceId, view, label, parameters }: ViewTabProps) {
         <TabsTrigger value={view} className="gap-1.5" disabled={parameters.length === 0 && view !== 'favorites'}>
             {watching && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-status-online" />}
             {label}
-            <span className="text-[10px] text-muted-foreground">{parameters.length}</span>
-            {edited > 0 && (
-                <span className="rounded bg-status-warning/20 px-1 text-[10px] font-medium text-status-warning">{edited}</span>
-            )}
+            <span className="font-mono text-2xs text-muted-foreground">{parameters.length}</span>
+            {edited > 0 && <span className="rounded-[4px] bg-status-warning/20 px-1 font-mono text-2xs font-medium text-status-warning">{edited}</span>}
         </TabsTrigger>
     )
 }

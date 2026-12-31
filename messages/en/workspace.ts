@@ -5,6 +5,9 @@ export const workspaceEn: Translations<typeof workspaceRu> = {
     'shell.openProject': 'Open project',
     'shell.unsaved': 'Unsaved changes',
     'shell.language': 'Language',
+    'shell.theme.dark': 'Dark theme — switch to light',
+    'shell.theme.light': 'Light theme — switch to dark',
+    'shell.theme.system': 'System theme — switch',
 
     'interface.notConfigured': 'not configured',
     'interface.virtual': 'virtual',

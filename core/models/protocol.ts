@@ -46,6 +46,16 @@ export const PROTOCOL_COLORS: Record<Protocol, string> = {
     'ethernet-ip': '#B5523A',
 }
 
+/** Цвет подписи на плашке протокола: на светлых (жёлтый, зелёный) — тёмный, на тёмных — белый (контраст 4,2–6,6:1). */
+export const PROTOCOL_INK: Record<Protocol, string> = {
+    'modbus-rtu': '#1A1F22',
+    'modbus-tcp': '#1A1F22',
+    canopen: '#FFFFFF',
+    'bacnet-ip': '#FFFFFF',
+    'bacnet-mstp': '#FFFFFF',
+    'ethernet-ip': '#FFFFFF',
+}
+
 export const FAMILY_LABELS: Record<ProtocolFamily, string> = {
     modbus: 'Modbus',
     canopen: 'CANopen',

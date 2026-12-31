@@ -223,7 +223,7 @@ export function TemplatesSection({ code, versions }: { code: string; versions: s
                                 {isOpen && (
                                     <div className="mt-2 max-h-72 overflow-auto rounded-md border">
                                         <table className="w-full text-xs">
-                                            <thead className="sticky top-0 bg-muted/90 text-left uppercase tracking-wide text-muted-foreground backdrop-blur">
+                                            <thead className="sticky top-0 bg-muted/90 text-left text-xs font-medium text-muted-foreground backdrop-blur">
                                                 <tr>
                                                     <th className="px-2 py-1 font-medium">{t('template.col.parameter')}</th>
                                                     <th className="px-2 py-1 font-medium">{t('template.col.default')}</th>

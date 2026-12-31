@@ -61,6 +61,28 @@ export function useProjectCommands() {
         [showError, t]
     )
 
+    /** Все линии проекта разом (шапка проекта, меню ПК). */
+    const setAllConnections = useCallback(
+        async (connect: boolean) => {
+            setSwitching(true)
+            try {
+                const { connections } = connect ? await runtimeApi.connect() : await runtimeApi.disconnect()
+                for (const [environmentId, connection] of Object.entries(connections)) {
+                    useProjectStore.getState().applyEvent({ type: 'connection', environmentId, connection })
+                }
+                const failed = Object.values(connections).filter((c) => c.enabled && c.state === 'error')
+                if (!connect) toast.info(t('connection.disconnected'))
+                else if (failed.length > 0) toast.error(t('connection.connectFailed'), failed[0].error ? { description: failed[0].error } : undefined)
+                else toast.success(t('connection.connected'))
+            } catch (e) {
+                showError(e)
+            } finally {
+                setSwitching(false)
+            }
+        },
+        [showError, t]
+    )
+
     const rename = useCallback(
         async (name: string) => {
             const trimmed = name.trim()
@@ -134,5 +156,5 @@ export function useProjectCommands() {
         [showError, t]
     )
 
-    return { save, saving, toggleConnection, switching, rename, exportProject, applyLinkPatch, discardLinkPatch, travel }
+    return { save, saving, toggleConnection, setAllConnections, switching, rename, exportProject, applyLinkPatch, discardLinkPatch, travel }
 }

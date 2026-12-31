@@ -70,4 +70,8 @@ export const toolsEn: Translations<typeof toolsRu> = {
     'scan.again': 'Scan again',
     'scan.sec': '{value} s',
     'scan.min': '{value} min',
+
+    'props.section.link': 'Connection',
+    'props.section.settings': 'Device settings',
+    'props.unwrittenHint': 'Open parameters changed in the project and not yet written to the device',
 }

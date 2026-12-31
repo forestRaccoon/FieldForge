@@ -330,7 +330,7 @@ export function ScanDialog({ environmentId, onClose }: ScanDialogProps) {
 
                         {items.length > 0 ? (
                             <div className="min-h-0 flex-1 overflow-y-auto rounded-md border">
-                                <div className="sticky top-0 flex items-center gap-2 border-b bg-muted/80 px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground backdrop-blur">
+                                <div className="sticky top-0 flex items-center gap-2 border-b bg-muted/80 px-3 py-1.5 text-xs font-medium text-muted-foreground backdrop-blur">
                                     <span className="w-4" />
                                     <span className="w-36">{t('scan.col.address')}</span>
                                     <span className="flex-1">{t('scan.col.device')}</span>

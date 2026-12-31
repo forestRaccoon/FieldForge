@@ -127,7 +127,7 @@ export function ArchiveImportDialog({ kind, file, open, onOpenChange, onDone }: 
                                             <span className="min-w-0 flex-1 truncate" title={item.path}>
                                                 {item.name ?? item.key ?? item.path}
                                             </span>
-                                            <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium', STATUS_STYLE[item.status])}>
+                                            <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-2xs font-medium', STATUS_STYLE[item.status])}>
                                                 {t(`archive.status.${item.status}`)}
                                             </span>
                                         </div>

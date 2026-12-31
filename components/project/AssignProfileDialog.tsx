@@ -153,7 +153,7 @@ export function AssignProfileDialog({ open, onOpenChange, deviceId, candidates }
                         </span>
                         <span className="shrink-0 font-mono text-xs text-muted-foreground">v{o.version}</span>
                         {o.key === current && (
-                            <span className="shrink-0 rounded bg-primary/15 px-1.5 text-[10px] text-primary">
+                            <span className="shrink-0 rounded bg-primary/15 px-1.5 text-2xs text-primary">
                                 {t('assign.current')}
                             </span>
                         )}
@@ -202,7 +202,7 @@ export function AssignProfileDialog({ open, onOpenChange, deviceId, candidates }
                         <>
                             {top.length > 0 && (
                                 <>
-                                    <div className="sticky top-0 border-b bg-muted/80 px-3 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground backdrop-blur">
+                                    <div className="sticky top-0 border-b bg-muted/80 px-3 py-1 text-xs font-medium text-muted-foreground backdrop-blur">
                                         {t('assign.candidates')}
                                     </div>
                                     <div className="divide-y">{top.map(renderOption)}</div>
@@ -211,7 +211,7 @@ export function AssignProfileDialog({ open, onOpenChange, deviceId, candidates }
                             {rest.length > 0 && (
                                 <>
                                     {top.length > 0 && (
-                                        <div className="sticky top-0 border-y bg-muted/80 px-3 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground backdrop-blur">
+                                        <div className="sticky top-0 border-y bg-muted/80 px-3 py-1 text-xs font-medium text-muted-foreground backdrop-blur">
                                             {t('assign.all')}
                                         </div>
                                     )}

@@ -1,10 +1,11 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { Download, FolderKanban, Languages, Library, Upload, type LucideIcon } from 'lucide-react'
+import { Download, FolderKanban, Languages, Library, SunMoon, Upload, type LucideIcon } from 'lucide-react'
 import { LOCALES, type Locale } from '@core/models'
 import { downloadFile, type ArchiveKind } from '@lib/api'
-import { useLocaleStore } from '@lib/stores'
+import { useLocaleStore, useTheme } from '@lib/stores'
+import { THEMES, type Theme } from '@lib/theme'
 import { useErrorToast } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
@@ -19,6 +20,7 @@ const LANGUAGE_NAMES: Record<Locale, string> = { ru: 'Русский', en: 'Engl
 export default function SettingsPage() {
     const { t, locale } = useTranslation()
     const setLocale = useLocaleStore((s) => s.setLocale)
+    const { theme, setTheme } = useTheme()
     const showError = useErrorToast()
 
     const fileRef = useRef<HTMLInputElement>(null)
@@ -52,33 +54,23 @@ export default function SettingsPage() {
 
             {/* --- интерфейс --- */}
             <Section title={t('settings.section.interface')}>
-                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card/60 p-4">
-                    <div className="flex items-center gap-3">
-                        <IconTile icon={Languages} />
-                        <div>
-                            <div className="text-sm font-medium">{t('settings.language')}</div>
-                            <div className="text-xs text-muted-foreground">{t('settings.languageHint')}</div>
-                        </div>
-                    </div>
-                    <div role="radiogroup" aria-label={t('settings.language')} className="flex rounded-lg border bg-background/60 p-0.5">
-                        {LOCALES.map((l) => (
-                            <button
-                                key={l}
-                                type="button"
-                                role="radio"
-                                aria-checked={locale === l}
-                                onClick={() => setLocale(l)}
-                                className={cn(
-                                    'rounded-md px-3 py-1.5 text-sm transition-colors',
-                                    locale === l
-                                        ? 'bg-primary text-primary-foreground shadow-sm'
-                                        : 'text-muted-foreground hover:text-foreground'
-                                )}
-                            >
-                                {LANGUAGE_NAMES[l]}
-                            </button>
-                        ))}
-                    </div>
+                <div className="divide-y rounded-lg border bg-card">
+                    <SettingRow icon={SunMoon} title={t('settings.theme')} hint={t('settings.themeHint')}>
+                        <Segmented<Theme>
+                            label={t('settings.theme')}
+                            value={theme}
+                            options={THEMES.map((v) => ({ value: v, label: t(`settings.theme.${v}`) }))}
+                            onChange={setTheme}
+                        />
+                    </SettingRow>
+                    <SettingRow icon={Languages} title={t('settings.language')} hint={t('settings.languageHint')}>
+                        <Segmented<Locale>
+                            label={t('settings.language')}
+                            value={locale}
+                            options={LOCALES.map((v) => ({ value: v, label: LANGUAGE_NAMES[v] }))}
+                            onChange={setLocale}
+                        />
+                    </SettingRow>
                 </div>
             </Section>
 
@@ -91,7 +83,7 @@ export default function SettingsPage() {
             <Section title={t('settings.section.data')}>
                 <div className="grid gap-3 sm:grid-cols-2">
                     {sections.map(({ kind, icon, title, hint }) => (
-                        <div key={kind} className="flex flex-col rounded-xl border bg-card/60 p-4">
+                        <div key={kind} className="flex flex-col rounded-lg border bg-card p-4">
                             <div className="mb-2 flex items-center gap-3">
                                 <IconTile icon={icon} />
                                 <div className="text-sm font-medium">{title}</div>
@@ -126,11 +118,10 @@ export default function SettingsPage() {
 
             {/* --- о программе --- */}
             <Section title={t('settings.about')}>
-                <div className="relative overflow-hidden rounded-xl border bg-card/60 p-5">
-                    <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-cyan-500/10 blur-3xl" />
+                <div className="rounded-lg border bg-card p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <Logo height={30} />
-                        <span className="rounded-full border bg-background/60 px-2.5 py-0.5 font-mono text-xs text-muted-foreground">
+                        <span className="rounded-[4px] border bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground">
                             {t('settings.version', { version: pkg.version })}
                         </span>
                     </div>
@@ -164,7 +155,7 @@ export default function SettingsPage() {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
     return (
         <section className="mb-8">
-            <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</h2>
+            <h2 className="mb-2.5 text-sm font-semibold">{title}</h2>
             {children}
         </section>
     )
@@ -172,8 +163,57 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function IconTile({ icon: Icon }: { icon: LucideIcon }) {
     return (
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-primary/5 text-foreground/80">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
             <Icon className="h-4 w-4" />
         </span>
+    )
+}
+
+function SettingRow({ icon, title, hint, children }: { icon: LucideIcon; title: string; hint: string; children: React.ReactNode }) {
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-4 p-4">
+            {/* basis-64: подсказка переносится в своей колонке, переключатель уходит вниз только на узком окне */}
+            <div className="flex min-w-0 flex-1 basis-64 items-center gap-3">
+                <IconTile icon={icon} />
+                <div>
+                    <div className="text-sm font-medium">{title}</div>
+                    <div className="text-xs text-muted-foreground">{hint}</div>
+                </div>
+            </div>
+            {children}
+        </div>
+    )
+}
+
+/** Переключатель из нескольких вариантов (тема, язык). */
+function Segmented<V extends string>({
+    label,
+    value,
+    options,
+    onChange,
+}: {
+    label: string
+    value: V
+    options: { value: V; label: string }[]
+    onChange: (value: V) => void
+}) {
+    return (
+        <div role="radiogroup" aria-label={label} className="flex rounded-md border bg-muted p-0.5">
+            {options.map((o) => (
+                <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={value === o.value}
+                    onClick={() => onChange(o.value)}
+                    className={cn(
+                        'rounded-[5px] px-3 py-1 text-sm transition-colors',
+                        value === o.value ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                    )}
+                >
+                    {o.label}
+                </button>
+            ))}
+        </div>
     )
 }

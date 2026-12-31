@@ -246,7 +246,7 @@ export function BatchTemplateDialog({ open, onOpenChange, deviceId, selection }:
 
                         <div className="min-h-0 overflow-auto rounded-md border">
                             <table className="w-full text-sm">
-                                <thead className="sticky top-0 bg-muted/90 text-left text-[11px] uppercase tracking-wide text-muted-foreground backdrop-blur">
+                                <thead className="sticky top-0 bg-muted/90 text-left text-xs font-medium text-muted-foreground backdrop-blur">
                                     <tr>
                                         <th className="w-8 px-3 py-1.5">
                                             <input

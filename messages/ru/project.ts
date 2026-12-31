@@ -70,4 +70,11 @@ export const projectRu = {
 
     'env.title': 'Подключение',
     'env.scanning': 'Идёт сканирование…',
+
+    'project.unsavedShort': 'Не сохранено',
+    'project.savedShort': 'Сохранено',
+    'project.unwrittenShort': '{count} не записано',
+    'project.unwrittenTitle': 'Не записано в устройства',
+    'project.menu.export': 'Экспорт проекта…',
+    'project.more': 'Ещё',
 } as const

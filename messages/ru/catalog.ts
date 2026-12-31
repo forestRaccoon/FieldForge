@@ -117,7 +117,7 @@ export const catalogRu = {
     'manual.range.between': 'v{from} — v{to}',
     'manual.forDevice': 'Руководство',
 
-    'settings.subtitle': 'Язык, резервные копии и перенос данных',
+    'settings.subtitle': 'Оформление, язык, сетевой доступ и резервные копии',
     'settings.language': 'Язык интерфейса',
     'settings.languageHint': 'Меню, подсказки и сообщения об ошибках',
     'settings.section.interface': 'Интерфейс',
@@ -231,4 +231,10 @@ export const catalogRu = {
     'check.col.value': 'Значение',
     'check.col.problem': 'Результат',
     'check.ok': 'Соответствует',
+
+    'settings.theme': 'Оформление',
+    'settings.themeHint': 'Тёмная — для щитовой и работы вечером, светлая — при ярком свете',
+    'settings.theme.dark': 'Тёмная',
+    'settings.theme.light': 'Светлая',
+    'settings.theme.system': 'Как в системе',
 } as const

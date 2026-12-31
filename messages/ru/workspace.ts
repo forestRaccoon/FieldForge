@@ -2,6 +2,9 @@ export const workspaceRu = {
     'shell.openProject': 'Открытый проект',
     'shell.unsaved': 'Есть несохранённые изменения',
     'shell.language': 'Язык',
+    'shell.theme.dark': 'Тёмная тема — переключить на светлую',
+    'shell.theme.light': 'Светлая тема — переключить на тёмную',
+    'shell.theme.system': 'Тема как в системе — переключить',
 
     'interface.notConfigured': 'не настроен',
     'interface.virtual': 'виртуальный',

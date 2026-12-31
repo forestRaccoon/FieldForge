@@ -6,9 +6,10 @@ import {
     Background,
     BackgroundVariant,
     ConnectionMode,
-    Controls,
+    MiniMap,
     ReactFlow,
     ReactFlowProvider,
+    ViewportPortal,
     applyNodeChanges,
     type FinalConnectionState,
     type OnConnectStartParams,
@@ -21,25 +22,22 @@ import {
 import {
     Binary,
     BookmarkPlus,
-    GitCompareArrows,
-    Layers,
-    FileInput,
     Cable,
+    ClipboardCopy,
     ClipboardPaste,
-    CopyPlus,
     Copy,
-    CopyPlus as CopyIcon,
+    CopyPlus,
+    FileInput,
+    GitCompareArrows,
+    LayoutGrid,
+    Layers,
     Link as LinkIcon,
-    Keyboard,
     Maximize,
     PackageSearch,
-    PanelRight,
-    PauseCircle,
-    PlayCircle,
-    Rocket,
     PencilLine,
     Plus,
     Radar,
+    Rocket,
     ScanSearch,
     Settings2,
     SlidersHorizontal,
@@ -50,6 +48,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
+    DEVICE_CATEGORIES,
     DEVICE_SIZE,
     GRID,
     HOST_NODE_ID,
@@ -58,10 +57,13 @@ import {
     PROTOCOL_COLORS,
     PROTOCOL_INFO,
     ProjectSchema,
+    arrangeCanvas,
     checkTopology,
     describeLink,
+    formatDeviceAddress,
     getDeviceLines,
     getDeviceWireKind,
+    getLineBands,
     findFreeSpot,
     getProtocolFamily,
     isFree,
@@ -72,45 +74,33 @@ import {
     type EnvironmentKind,
     type Point,
     type Project,
+    type ProjectEnvironment,
     type Protocol,
     type Wire,
 } from '@core/models'
 import { runtimeApi, systemApi, type ProtocolAvailability } from '@lib/api'
 import type { ConnectionInfo, PasteRequest } from '@core/runtime/types'
-import { confirmAction, getLines, isDeviceConnected, useProjectStore } from '@lib/stores'
+import { confirmAction, getLines, isDeviceConnected, useProjectStore, useTheme, useUIStore } from '@lib/stores'
 import { useDeviceActions, useErrorToast, useProfileCatalog, useProjectCommands } from '@lib/hooks'
 import { cn, uuidV4 } from '@lib/utils'
 import { useTranslation } from '@/messages'
-import { AssignProfileDialog } from '@components/project/AssignProfileDialog'
-import { ByteOrderDialog } from '@components/project/ByteOrderDialog'
-import { CopyValuesDialog } from '@components/project/CopyValuesDialog'
-import { ApplyTemplateDialog } from '@components/project/ApplyTemplateDialog'
-import { BatchTemplateDialog } from '@components/project/BatchTemplateDialog'
-import { DriftDialog } from '@components/project/DriftDialog'
-import { CommissioningDialog } from '@components/commissioning/CommissioningDialog'
-import { SaveTemplateDialog } from '@components/project/SaveTemplateDialog'
+import { openConfigure, openDeviceDialog } from '@components/project/DeviceDialogs'
 import { EnvironmentDialog, type EnvironmentTarget } from '@components/project/EnvironmentDialog'
 import { ScanDialog } from '@components/project/ScanDialog'
 import { AttachDialog, type AttachRequest } from './AttachDialog'
-import { ConfigureDialog } from './ConfigureDialog'
+import { CanvasToolbar } from './CanvasToolbar'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { HotkeysDialog } from './HotkeysDialog'
 import { NewDeviceDialog } from './NewDeviceDialog'
+import { Palette, type PaletteItem } from './Palette'
 import { WireEdge, type WireFlow } from './WireEdge'
-import { UnknownIcon, ValveIcon, VfdIcon } from './icons'
+import { CATEGORY_ICONS, UnknownIcon } from './icons'
 import { CanvasContext, DeviceNode, HostNode, NoteNode, type CanvasActions, type MenuTarget } from './nodes'
 
 const nodeTypes = { host: HostNode, device: DeviceNode, note: NoteNode }
 const edgeTypes = { wire: WireEdge }
-const NO_SELECTION: string[] = []
-
-type DeviceDialog = {
-    type: 'assign' | 'byteOrder' | 'copy' | 'saveTemplate' | 'applyTemplate' | 'batch' | 'drift' | 'commissioning'
-    deviceId: string
-    candidates?: string[]
-    /** Выделенные на схеме устройства (пакетная настройка). */
-    selection?: string[]
-}
+/** Пункт «без профиля» в окне добавления устройства. */
+const NO_PROFILE = ''
 
 interface MenuState {
     x: number
@@ -174,6 +164,11 @@ function makeClip(project: Project, ids: Set<string>): Clip | null {
 // =============================================================================
 // ПРОЕКТ → УЗЛЫ И ПРОВОДА
 // =============================================================================
+
+/** Подпись линии: имя (если задано), протокол и канал — в поиске и на рамке линии. */
+function lineLabel(env: ProjectEnvironment): string {
+    return [env.name, PROTOCOL_INFO[env.kind].label, describeLink(env.link)].filter(Boolean).join(' · ')
+}
 
 function buildNodes(project: Project, selectedId: string | null): Node[] {
     return [
@@ -261,12 +256,15 @@ function CanvasInner() {
     const { t } = useTranslation()
     const showError = useErrorToast()
     const flow = useReactFlow()
+    const { theme } = useTheme()
     const project = useProjectStore((s) => s.project)!
     const selectedId = useProjectStore((s) => s.selectedDeviceId)
     const connections = useProjectStore((s) => s.connections)
-    const { toggleConnection } = useProjectCommands()
+    const minimap = useUIStore((s) => s.minimap)
+    const { toggleConnection, setAllConnections } = useProjectCommands()
     const { identify } = useDeviceActions(null)
     const catalog = useProfileCatalog(true)
+    const wrapRef = useRef<HTMLDivElement>(null)
 
     const [nodes, setNodes] = useState<Node[]>(() => buildNodes(project, selectedId))
     const [selectedWire, setSelectedWire] = useState<string | null>(null)
@@ -283,9 +281,12 @@ function CanvasInner() {
     const [envTarget, setEnvTarget] = useState<EnvironmentTarget | null>(null)
     const [scanEnv, setScanEnv] = useState<string | null>(null)
     const [newDeviceAt, setNewDeviceAt] = useState<Point | null>(null)
+    /** Окно «Добавить устройство»: точка схемы, куда оно встанет. */
+    const [pickerAt, setPickerAt] = useState<Point | null>(null)
+    const [findOpen, setFindOpen] = useState(false)
+    /** Пробел зажат: курсор «рука», схема тянется мышью. */
+    const [hand, setHand] = useState(false)
     const [attach, setAttach] = useState<AttachRequest | null>(null)
-    const [configureId, setConfigureId] = useState<string | null>(null)
-    const [deviceDialog, setDeviceDialog] = useState<DeviceDialog | null>(null)
     const [editingNote, setEditingNote] = useState<string | null>(null)
     const [hoverKind, setHoverKind] = useState<Protocol | null>(null)
     /** Протокол провода, который сейчас тянут: линия на холсте — его цвета. */
@@ -358,6 +359,34 @@ function CanvasInner() {
             }
         },
         [showError]
+    )
+
+    /** Середина видимой части схемы: туда встаёт добавленное с панели инструментов. */
+    const viewCenter = useCallback(
+        (size: { w: number; h: number }): Point => {
+            const r = wrapRef.current?.getBoundingClientRect()
+            const c = flow.screenToFlowPosition(
+                r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+            )
+            return { x: c.x - size.w / 2, y: c.y - size.h / 2 }
+        },
+        [flow]
+    )
+
+    /** Найденное устройство — выделено и в центре экрана. */
+    const focusDevice = useCallback(
+        (id: string) => {
+            const node = flow.getNode(id)
+            if (!node) return
+            setSelectedWire(null)
+            setNodes((prev) => prev.map((n) => ({ ...n, selected: n.id === id })))
+            useProjectStore.getState().selectDevice(id)
+            void flow.setCenter(node.position.x + DEVICE_SIZE.w / 2, node.position.y + DEVICE_SIZE.h / 2, {
+                zoom: Math.max(flow.getZoom(), 1),
+                duration: 300,
+            })
+        },
+        [flow]
     )
 
     // ===========================================================================
@@ -648,6 +677,31 @@ function CanvasInner() {
         [overlapping, apply, t]
     )
 
+    /** Линии рядами под ПК в порядке цепочки — одним шагом отмены. */
+    const arrange = useCallback(async () => {
+        const positions = arrangeCanvas(project)
+        if (Object.keys(positions).length === 0) return void toast(t('canvas.alreadyArranged'))
+        if (!(await apply(() => runtimeApi.updateCanvas({ positions })))) return
+        toast.success(t('canvas.arranged'))
+        // Узлы перестраиваются после нового проекта — вписываем схему следующим кадром
+        setTimeout(() => void flow.fitView({ padding: 0.2, duration: 300 }), 60)
+    }, [project, apply, flow, t])
+
+    // Пробел — «рука»: пока зажат, курсор показывает, что схема тянется
+    useEffect(() => {
+        const down = (e: KeyboardEvent) => e.code === 'Space' && !isTyping() && setHand(true)
+        const up = (e: KeyboardEvent) => e.code === 'Space' && setHand(false)
+        const blur = () => setHand(false)
+        window.addEventListener('keydown', down)
+        window.addEventListener('keyup', up)
+        window.addEventListener('blur', blur)
+        return () => {
+            window.removeEventListener('keydown', down)
+            window.removeEventListener('keyup', up)
+            window.removeEventListener('blur', blur)
+        }
+    }, [])
+
     // Клавиши схемы (в полях ввода и открытых окнах — как обычно): шпаргалка — F1 или «?»
     useEffect(() => {
         const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
@@ -667,7 +721,7 @@ function CanvasInner() {
                 useProjectStore.getState().selectDevice(null)
             } else if (e.key === 'Enter' && single?.type === 'device') {
                 e.preventDefault()
-                setConfigureId(single.id)
+                openConfigure(single.id)
             } else if (e.key === 'F2' && single) {
                 e.preventDefault()
                 if (single.type === 'note') setEditingNote(single.id)
@@ -682,7 +736,10 @@ function CanvasInner() {
                 const step = GRID * (e.shiftKey ? 5 : 1)
                 nudgeNodes(selectedNodes, x * step, y * step)
             } else if (ctrl && !e.altKey && !e.shiftKey) {
-                if (e.code === 'KeyC' && selectedNodes.length > 0) {
+                if (e.code === 'KeyF') {
+                    e.preventDefault()
+                    setFindOpen(true)
+                } else if (e.code === 'KeyC' && selectedNodes.length > 0) {
                     e.preventDefault()
                     copyNodes(selectedNodes.map((n) => n.id))
                 } else if (e.code === 'KeyV' && readClipboard()) {
@@ -726,21 +783,6 @@ function CanvasInner() {
         [showError]
     )
 
-    const setAll = useCallback(
-        async (connect: boolean) => {
-            try {
-                const { connections: next } = connect ? await runtimeApi.connect() : await runtimeApi.disconnect()
-                for (const [environmentId, connection] of Object.entries(next)) {
-                    useProjectStore.getState().applyEvent({ type: 'connection', environmentId, connection })
-                }
-                toast.info(connect ? t('connection.connected') : t('connection.disconnected'))
-            } catch (e) {
-                showError(e)
-            }
-        },
-        [showError, t]
-    )
-
     const protocolItems = useCallback((): MenuEntry[] => {
         const available = new Map(protocols.map((p) => [p.kind, p.available]))
         return PROTOCOLS.map((kind: EnvironmentKind) => {
@@ -758,104 +800,62 @@ function CanvasInner() {
     const lineItems = useCallback((): MenuEntry[] => {
         const hasEnvs = project.environments.length > 0
         return [
-            { label: t('canvas.menu.connectAll'), icon: LinkIcon, disabled: !hasEnvs, onSelect: () => void setAll(true) },
-            { label: t('canvas.menu.disconnectAll'), icon: Unlink, disabled: !hasEnvs, onSelect: () => void setAll(false) },
+            { label: t('canvas.menu.connectAll'), icon: LinkIcon, disabled: !hasEnvs, onSelect: () => void setAllConnections(true) },
+            { label: t('canvas.menu.disconnectAll'), icon: Unlink, disabled: !hasEnvs, onSelect: () => void setAllConnections(false) },
         ]
-    }, [project.environments.length, setAll, t])
+    }, [project.environments.length, setAllConnections, t])
 
-    /** Копировать: узел в выделении — копируется всё выделенное, иначе только он. */
-    const copyItem = useCallback(
-        (id: string): MenuEntry => {
-            const inSelection = selectedNodes.some((n) => n.id === id) && selectedNodes.length > 1
-            return {
-                label: inSelection ? t('canvas.menu.copySelected', { count: selectedNodes.length }) : t('canvas.menu.copy'),
-                icon: CopyIcon,
-                hint: 'Ctrl+C',
-                onSelect: () => copyNodes(inSelection ? selectedNodes.map((n) => n.id) : [id]),
-            }
-        },
-        [selectedNodes, copyNodes, t]
+    /** Узел в выделении из нескольких — действие над всем выделенным, иначе над ним одним. */
+    const targetIds = useCallback(
+        (id: string): string[] =>
+            selectedNodes.length > 1 && selectedNodes.some((n) => n.id === id) ? selectedNodes.map((n) => n.id) : [id],
+        [selectedNodes]
     )
 
-    /** Дублировать: как копирование — выделенное целиком или один узел. */
-    const duplicateItem = useCallback(
-        (id: string): MenuEntry => {
-            const inSelection = selectedNodes.some((n) => n.id === id) && selectedNodes.length > 1
-            return {
-                label: t('canvas.menu.duplicate'),
-                icon: CopyPlus,
-                hint: 'Ctrl+D',
-                onSelect: () => duplicateNodes(inSelection ? selectedNodes.map((n) => n.id) : [id]),
-            }
+    const editItems = useCallback(
+        (id: string, remove: () => void): MenuEntry[] => {
+            const ids = targetIds(id)
+            const many = ids.length > 1
+            return [
+                {
+                    label: many ? t('canvas.menu.copySelected', { count: ids.length }) : t('canvas.menu.copy'),
+                    icon: Copy,
+                    hint: 'Ctrl+C',
+                    onSelect: () => copyNodes(ids),
+                },
+                { label: t('canvas.menu.duplicate'), icon: CopyPlus, hint: 'Ctrl+D', onSelect: () => duplicateNodes(ids) },
+                'separator',
+                many
+                    ? {
+                          label: t('canvas.menu.removeSelected', { count: ids.length }),
+                          icon: Trash2,
+                          hint: 'Del',
+                          danger: true,
+                          onSelect: () => void removeSelected(selectedNodes),
+                      }
+                    : { label: t('common.delete'), icon: Trash2, hint: 'Del', danger: true, onSelect: remove },
+            ]
         },
-        [selectedNodes, duplicateNodes, t]
-    )
-
-    /** Узел в выделении из нескольких — удалить всё выделенное. */
-    const groupItems = useCallback(
-        (id: string): MenuEntry[] =>
-            selectedNodes.length > 1 && selectedNodes.some((n) => n.id === id)
-                ? [
-                    {
-                        label: t('canvas.menu.removeSelected', { count: selectedNodes.length }),
-                        icon: Trash2,
-                        hint: 'Delete',
-                        danger: true,
-                        onSelect: () => void removeSelected(selectedNodes),
-                    },
-                ]
-                : [],
-        [selectedNodes, removeSelected, t]
+        [targetIds, selectedNodes, copyNodes, duplicateNodes, removeSelected, t]
     )
 
     const menuItems = useMemo((): MenuEntry[] => {
         if (!menu) return []
         const target = menu.target
         switch (target.type) {
-            case 'pane': {
-                // Вид оборудования → вендор → модель
-                const vendorItems = (category: DeviceCategory): MenuEntry[] => {
-                    const vendors = new Map<string, typeof catalog.entries>()
-                    for (const e of catalog.entries) {
-                        if (e.category === category) vendors.set(e.vendor, [...(vendors.get(e.vendor) ?? []), e])
-                    }
-                    const items: MenuEntry[] = Array.from(vendors, ([vendor, models]) => ({
-                    label: vendor,
-                    items: models.map((m) => ({
-                        label: m.model,
-                        hint: `v${m.versions[0]?.version ?? ''}`,
-                        disabled: m.versions.length === 0,
-                        onSelect: () => void addProfiled(m.versions[0].key, menu.at),
-                    })),
-                    }))
-                    return items.length > 0
-                        ? items
-                        : [{ label: catalog.loading ? t('canvas.menu.loading') : t('canvas.menu.noProfiles'), disabled: true }]
-                }
+            case 'pane':
                 return [
-                    {
-                        label: t('canvas.menu.addDevice'),
-                        icon: Plus,
-                        items: [
-                            { label: t('canvas.unknown'), icon: UnknownIcon, onSelect: () => setNewDeviceAt(menu.at) },
-                            'separator',
-                            { label: t('canvas.menu.vfd'), icon: VfdIcon, items: vendorItems('vfd') },
-                            { label: t('canvas.menu.valve'), icon: ValveIcon, items: vendorItems('valve') },
-                        ],
-                    },
+                    { label: t('canvas.menu.addDevice'), icon: Plus, onSelect: () => setPickerAt(menu.at) },
                     { label: t('canvas.menu.addNote'), icon: StickyNote, onSelect: () => void addNote(menu.at) },
                     { label: t('canvas.menu.paste'), icon: ClipboardPaste, hint: 'Ctrl+V', disabled: !hasClip, onSelect: () => void pasteNodes(menu.at) },
                     'separator',
+                    { label: t('canvas.menu.arrange'), icon: LayoutGrid, onSelect: () => void arrange() },
                     { label: t('canvas.menu.fit'), icon: Maximize, onSelect: () => void flow.fitView({ padding: 0.2, duration: 300 }) },
                 ]
-            }
             case 'note':
                 return [
                     { label: t('canvas.menu.editNote'), icon: PencilLine, hint: 'F2', onSelect: () => setEditingNote(target.noteId) },
-                    copyItem(target.noteId),
-                    duplicateItem(target.noteId),
-                    ...groupItems(target.noteId),
-                    { label: t('canvas.menu.removeNote'), icon: Trash2, danger: true, hint: 'Delete', onSelect: () => saveNote(target.noteId, '') },
+                    ...editItems(target.noteId, () => saveNote(target.noteId, '')),
                 ]
             case 'host':
                 return [{ label: t('canvas.addProtocol'), icon: Cable, items: protocolItems() }, 'separator', ...lineItems()]
@@ -907,14 +907,28 @@ function CanvasInner() {
                 const profile = device.profileRef ? state.profiles[device.profileRef] : undefined
                 const wired = getDeviceWireKind(project, id)
                 const modbus = device.protocols.some((p) => getProtocolFamily(p) === 'modbus')
+                const offline = connected ? undefined : t('canvas.menu.needsConnection')
                 // Без перетаскивания: провод от порта ПК с тем же протоколом
                 const ports = wired ? [] : project.environments.filter((e) => device.protocols.includes(e.kind))
-                return [
-                    { label: t('canvas.menu.configure'), icon: SlidersHorizontal, hint: 'Enter', onSelect: () => setConfigureId(id) },
-                    ...(profile?.commissioning
-                        ? [{ label: t('commissioning.menu'), icon: Rocket, onSelect: () => setDeviceDialog({ type: 'commissioning', deviceId: id }) }]
-                        : []),
-                    ...(ports.length > 0
+                const identifyItem: MenuEntry = {
+                    label: t('device.identify'),
+                    icon: ScanSearch,
+                    disabled: !connected,
+                    hint: offline,
+                    onSelect: async () => {
+                        const r = await identify(id)
+                        if (r && !r.assigned && r.identification.candidates.length > 1) {
+                            openDeviceDialog({ type: 'assign', deviceId: id, candidates: r.identification.candidates })
+                        }
+                    },
+                }
+                const assignItem: MenuEntry = {
+                    label: device.profileRef ? t('device.changeProfile') : t('device.assignProfile'),
+                    icon: PackageSearch,
+                    onSelect: () => openDeviceDialog({ type: 'assign', deviceId: id }),
+                }
+                const lineItem: MenuEntry[] =
+                    ports.length > 0
                         ? [
                               {
                                   label: t('canvas.menu.connectTo'),
@@ -928,81 +942,128 @@ function CanvasInner() {
                                   })),
                               },
                           ]
+                        : wired
+                          ? [{ label: t('canvas.menu.detach'), icon: Unplug, onSelect: () => void apply(() => runtimeApi.detachDevice(id)) }]
+                          : []
+                const edit = editItems(id, () => void removeDevice(id))
+
+                // Без профиля работать не с чем: сначала профиль
+                if (!profile) return [assignItem, identifyItem, ...lineItem, 'separator', ...edit]
+
+                return [
+                    { label: t('canvas.menu.configure'), icon: SlidersHorizontal, hint: 'Enter', onSelect: () => openConfigure(id) },
+                    ...(profile.commissioning
+                        ? [{ label: t('commissioning.menu'), icon: Rocket, onSelect: () => openDeviceDialog({ type: 'commissioning', deviceId: id }) }]
                         : []),
-                    copyItem(id),
-                    duplicateItem(id),
-                    ...groupItems(id),
-                    { label: t('canvas.menu.properties'), icon: PanelRight, onSelect: () => state.selectDevice(id) },
-                    'separator',
                     {
-                        label: t('device.identify'),
-                        icon: ScanSearch,
-                        disabled: !connected,
-                        hint: connected ? undefined : t('canvas.menu.needsConnection'),
-                        onSelect: async () => {
-                            const r = await identify(id)
-                            if (r && !r.assigned && r.identification.candidates.length > 1) {
-                                setDeviceDialog({ type: 'assign', deviceId: id, candidates: r.identification.candidates })
-                            }
-                        },
+                        label: t('canvas.menu.settings'),
+                        icon: Layers,
+                        items: [
+                            { label: t('copy.button'), icon: ClipboardCopy, onSelect: () => openDeviceDialog({ type: 'copy', deviceId: id }) },
+                            { label: t('template.menuSave'), icon: BookmarkPlus, onSelect: () => openDeviceDialog({ type: 'saveTemplate', deviceId: id }) },
+                            { label: t('template.menuApply'), icon: FileInput, onSelect: () => openDeviceDialog({ type: 'applyTemplate', deviceId: id }) },
+                            {
+                                label: t('batch.menu'),
+                                icon: Layers,
+                                onSelect: () => openDeviceDialog({ type: 'batch', deviceId: id, selection: selectedNodes.map((n) => n.id) }),
+                            },
+                            'separator',
+                            {
+                                label: t('drift.menu'),
+                                icon: GitCompareArrows,
+                                disabled: !connected,
+                                hint: offline,
+                                onSelect: () => openDeviceDialog({ type: 'drift', deviceId: id }),
+                            },
+                        ],
                     },
                     {
-                        label: device.profileRef ? t('device.changeProfile') : t('device.assignProfile'),
+                        label: t('device.profile'),
                         icon: PackageSearch,
-                        onSelect: () => setDeviceDialog({ type: 'assign', deviceId: id }),
+                        items: [
+                            identifyItem,
+                            assignItem,
+                            ...(modbus
+                                ? [{ label: t('device.byteOrder'), icon: Binary, onSelect: () => openDeviceDialog({ type: 'byteOrder', deviceId: id }) }]
+                                : []),
+                        ],
                     },
-                    ...(modbus && profile
-                        ? [{ label: t('device.byteOrder'), icon: Binary, onSelect: () => setDeviceDialog({ type: 'byteOrder', deviceId: id }) }]
-                        : []),
-                    ...(device.profileRef
-                        ? [{ label: t('copy.button'), icon: Copy, onSelect: () => setDeviceDialog({ type: 'copy', deviceId: id }) }]
-                        : []),
-                    // Шаблоны конфигурации — по модели профиля, независимо от проекта
-                    ...(profile
-                        ? [
-                              {
-                                  label: t('template.menuSave'),
-                                  icon: BookmarkPlus,
-                                  onSelect: () => setDeviceDialog({ type: 'saveTemplate', deviceId: id }),
-                              },
-                              {
-                                  label: t('template.menuApply'),
-                                  icon: FileInput,
-                                  onSelect: () => setDeviceDialog({ type: 'applyTemplate', deviceId: id }),
-                              },
-                              {
-                                  label: t('batch.menu'),
-                                  icon: Layers,
-                                  onSelect: () =>
-                                      setDeviceDialog({ type: 'batch', deviceId: id, selection: selectedNodes.map((n) => n.id) }),
-                              },
-                              {
-                                  label: t('drift.menu'),
-                                  icon: GitCompareArrows,
-                                  disabled: !connected,
-                                  hint: connected ? undefined : t('canvas.menu.needsConnection'),
-                                  onSelect: () => setDeviceDialog({ type: 'drift', deviceId: id }),
-                              },
-                          ]
-                        : []),
+                    ...lineItem,
                     'separator',
-                    {
-                        label: device.enabled ? t('canvas.menu.excludePolling') : t('canvas.menu.includePolling'),
-                        icon: device.enabled ? PauseCircle : PlayCircle,
-                        onSelect: () => void apply(() => runtimeApi.patchDevice(id, { enabled: !device.enabled })),
-                    },
-                    ...(wired
-                        ? [{ label: t('canvas.menu.detach'), icon: Unplug, onSelect: () => void apply(() => runtimeApi.detachDevice(id)) }]
-                        : []),
-                    { label: t('device.delete'), icon: Trash2, danger: true, hint: 'Delete', onSelect: () => void removeDevice(id) },
+                    ...edit,
                 ]
             }
             case 'wire':
                 return [
-                    { label: t('canvas.menu.removeWire'), icon: Trash2, danger: true, hint: 'Delete', onSelect: () => void removeWire(target.wireId) },
+                    { label: t('canvas.menu.removeWire'), icon: Trash2, danger: true, hint: 'Del', onSelect: () => void removeWire(target.wireId) },
                 ]
         }
-    }, [menu, project, connections, catalog, protocolItems, lineItems, addProfiled, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, onConnect, flow, t, hasClip, pasteNodes, copyItem, duplicateItem, groupItems, selectedNodes])
+    }, [menu, project, connections, protocolItems, lineItems, addNote, saveNote, toggleConnection, identify, apply, removeDevice, removeWire, onConnect, flow, t, hasClip, pasteNodes, editItems, selectedNodes, arrange])
+
+    // ===========================================================================
+    // ДОБАВИТЬ И НАЙТИ (окна с поиском)
+    // ===========================================================================
+
+    const pickerItems = useMemo((): PaletteItem[] => {
+        if (!pickerAt) return []
+        const order = (c: DeviceCategory) => DEVICE_CATEGORIES.indexOf(c)
+        const groupName = (c: DeviceCategory) => (c === 'vfd' ? t('canvas.menu.vfd') : c === 'valve' ? t('canvas.menu.valve') : t('picker.other'))
+        const models = catalog.entries
+            .filter((e) => e.versions.length > 0)
+            .sort((a, b) => order(a.category) - order(b.category) || a.vendor.localeCompare(b.vendor) || a.model.localeCompare(b.model))
+            .map((e) => ({
+                id: e.versions[0].key,
+                label: e.model,
+                detail: `${e.vendor} · v${e.versions[0].version}`,
+                group: groupName(e.category),
+                icon: CATEGORY_ICONS[e.category],
+                keywords: Object.values(e.type).join(' '),
+            }))
+        return [{ id: NO_PROFILE, label: t('picker.noProfile'), detail: t('picker.noProfileHint'), icon: UnknownIcon }, ...models]
+    }, [pickerAt, catalog.entries, t])
+
+    const findItems = useMemo((): PaletteItem[] => {
+        if (!findOpen) return []
+        const profiles = useProjectStore.getState().profiles
+        const lines = getLines(project)
+        const envIndex = new Map(project.environments.map((e, i) => [e.id, i]))
+        const rank = (id: string) => envIndex.get(lines.get(id) ?? '') ?? project.environments.length
+        return [...project.devices]
+            .sort((a, b) => rank(a.id) - rank(b.id))
+            .map((d) => {
+                const env = project.environments.find((e) => e.id === lines.get(d.id))
+                const profile = d.profileRef ? profiles[d.profileRef] : undefined
+                return {
+                    id: d.id,
+                    label: d.name,
+                    detail: [profile?.model, env && d.address ? formatDeviceAddress(d.address, env) : null].filter(Boolean).join(' · '),
+                    group: env ? lineLabel(env) : t('find.detached'),
+                    color: env ? PROTOCOL_COLORS[env.kind] : undefined,
+                    keywords: profile ? `${profile.vendor} ${profile.model}` : undefined,
+                }
+            })
+    }, [findOpen, project, t])
+
+    // Рамки линий — по координатам узлов React Flow: во время перетаскивания рамка идёт за устройством
+    const bands = useMemo(() => {
+        const at = new Map(nodes.map((n) => [n.id, n.position]))
+        return getLineBands(project, (id) => at.get(id)).flatMap((b) => {
+            const env = project.environments.find((e) => e.id === b.environmentId)
+            return env ? [{ ...b, color: PROTOCOL_COLORS[env.kind], label: lineLabel(env) }] : []
+        })
+    }, [nodes, project])
+
+    // Цвет устройства на мини-карте — цвет его линии
+    const lineColors = useMemo(() => {
+        const lines = getLines(project)
+        const kinds = new Map(project.environments.map((e) => [e.id, e.kind]))
+        const out = new Map<string, string>()
+        for (const [deviceId, envId] of lines) {
+            const kind = kinds.get(envId)
+            if (kind) out.set(deviceId, PROTOCOL_COLORS[kind])
+        }
+        return out
+    }, [project])
 
     const menuTitle = useMemo(() => {
         if (!menu) return undefined
@@ -1028,7 +1089,6 @@ function CanvasInner() {
             editingNote,
             setEditingNote,
             saveNote,
-            openDrift: (deviceId: string) => setDeviceDialog({ type: 'drift', deviceId }),
             hoverKind,
             setHoverKind,
             configurePort: (environmentId: string) => setEnvTarget({ environmentId }),
@@ -1044,7 +1104,8 @@ function CanvasInner() {
     return (
         <CanvasContext.Provider value={actions}>
             <div
-                className="ff-canvas relative h-full w-full bg-background"
+                ref={wrapRef}
+                className={cn('ff-canvas relative h-full w-full bg-canvas', hand && 'ff-hand')}
                 onMouseMove={(e) => {
                     pointer.current = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY })
                 }}
@@ -1060,8 +1121,11 @@ function CanvasInner() {
                     nodesConnectable
                     elementsSelectable
                     selectionOnDrag
+                    // Колесо и два пальца — прокрутка схемы, Ctrl + колесо и щипок — масштаб, как в редакторах схем
+                    panOnScroll
                     panOnDrag={[1]}
                     panActivationKeyCode="Space"
+                    zoomOnDoubleClick={false}
                     multiSelectionKeyCode={['Control', 'Meta']}
                     onSelectionChange={onSelectionChange}
                     deleteKeyCode={null}
@@ -1083,8 +1147,12 @@ function CanvasInner() {
                     fitView
                     fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
                     proOptions={{ hideAttribution: true }}
-                    colorMode="dark"
+                    colorMode={theme}
                     onNodeClick={() => setSelectedWire(null)}
+                    onNodeDoubleClick={(_, node) => {
+                        if (node.type === 'device') openConfigure(node.id)
+                        else if (node.type === 'note') setEditingNote(node.id)
+                    }}
                     onEdgeClick={(_, edge) => setSelectedWire(edge.id)}
                     onPaneClick={() => setSelectedWire(null)}
                     onNodeDragStart={(_, node, moved) => {
@@ -1111,23 +1179,50 @@ function CanvasInner() {
                     }}
                     onMoveStart={closeMenu}
                 >
-                    {/* Мелкая, еле заметная сетка и крупная каждые 5 клеток */}
-                    {/* Цвета линий — от --border темы приложения */}
-                    <Background id="minor" variant={BackgroundVariant.Lines} gap={24} color="hsl(var(--border) / 0.45)" lineWidth={1} />
-                    <Background id="major" variant={BackgroundVariant.Lines} gap={120} color="hsl(var(--border) / 0.9)" lineWidth={1} />
-                    <Controls showInteractive={false} position="bottom-left" />
+                    {/* Мелкая сетка и крупная каждые 5 клеток — цвета холста из темы */}
+                    <Background id="minor" variant={BackgroundVariant.Lines} gap={24} color="hsl(var(--canvas-grid-minor))" lineWidth={1} />
+                    <Background id="major" variant={BackgroundVariant.Lines} gap={120} color="hsl(var(--canvas-grid-major))" lineWidth={1} />
+                    {/* Рамка линии под проводами и узлами (z-index ниже нуля в слое схемы), щелчки проходят насквозь */}
+                    <ViewportPortal>
+                        {bands.map((b) => (
+                            <div
+                                key={b.environmentId}
+                                className="absolute -z-10 rounded-lg border"
+                                // Цвет линии с прозрачностью: #RRGGBB + альфа (0F ≈ 6 %, 59 ≈ 35 %)
+                                style={{ left: b.x, top: b.y, width: b.w, height: b.h, background: `${b.color}0F`, borderColor: `${b.color}59` }}
+                            >
+                                <span className="absolute bottom-1 left-3 right-3 flex items-center gap-1.5 text-2xs font-medium leading-[14px] text-muted-foreground">
+                                    <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: b.color }} />
+                                    <span className="truncate">{b.label}</span>
+                                </span>
+                            </div>
+                        ))}
+                    </ViewportPortal>
+                    {minimap && (
+                        <MiniMap
+                            pannable
+                            zoomable
+                            position="bottom-right"
+                            ariaLabel={t('canvas.tool.minimap')}
+                            nodeBorderRadius={6}
+                            nodeColor={(n) =>
+                                n.type === 'host'
+                                    ? 'hsl(var(--foreground) / 0.55)'
+                                    : n.type === 'note'
+                                      ? 'hsl(var(--muted-foreground) / 0.3)'
+                                      : lineColors.get(n.id) ?? 'hsl(var(--muted-foreground) / 0.45)'
+                            }
+                        />
+                    )}
                 </ReactFlow>
 
-                <button
-                    type="button"
-                    onClick={() => setHotkeysOpen(true)}
-                    title={t('canvas.keys.title')}
-                    className="absolute bottom-3 right-3 flex items-center gap-1.5 rounded-md border bg-card/80 px-2.5 py-1.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                    <Keyboard className="h-3.5 w-3.5" />
-                    {t('canvas.keys.button')}
-                    <kbd className="rounded border bg-muted px-1 font-mono text-[10px]">F1</kbd>
-                </button>
+                <CanvasToolbar
+                    onAddDevice={() => setPickerAt(viewCenter(DEVICE_SIZE))}
+                    onAddNote={() => void addNote(viewCenter({ w: NOTE_WIDTH, h: noteHeight('') }))}
+                    onArrange={() => void arrange()}
+                    onFind={() => setFindOpen(true)}
+                    onKeys={() => setHotkeysOpen(true)}
+                />
 
                 {menu && <ContextMenu x={menu.x} y={menu.y} title={menuTitle} items={menuItems} onClose={closeMenu} />}
             </div>
@@ -1137,53 +1232,30 @@ function CanvasInner() {
             <ScanDialog environmentId={scanEnv} onClose={() => setScanEnv(null)} />
             <NewDeviceDialog position={newDeviceAt} onClose={() => setNewDeviceAt(null)} />
             <AttachDialog request={attach} onClose={() => setAttach(null)} />
-            <ConfigureDialog deviceId={configureId} onClose={() => setConfigureId(null)} />
-            {deviceDialog && (
-                <>
-                    <AssignProfileDialog
-                        open={deviceDialog.type === 'assign'}
-                        onOpenChange={(v) => !v && setDeviceDialog(null)}
-                        deviceId={deviceDialog.deviceId}
-                        candidates={deviceDialog.candidates}
-                    />
-                    <ByteOrderDialog
-                        open={deviceDialog.type === 'byteOrder'}
-                        onOpenChange={(v) => !v && setDeviceDialog(null)}
-                        deviceId={deviceDialog.deviceId}
-                    />
-                    <CopyValuesDialog
-                        open={deviceDialog.type === 'copy'}
-                        onOpenChange={(v) => !v && setDeviceDialog(null)}
-                        deviceId={deviceDialog.deviceId}
-                    />
-                    <SaveTemplateDialog
-                        open={deviceDialog.type === 'saveTemplate'}
-                        onOpenChange={(v) => !v && setDeviceDialog(null)}
-                        deviceId={deviceDialog.deviceId}
-                    />
-                    <ApplyTemplateDialog
-                        open={deviceDialog.type === 'applyTemplate'}
-                        onOpenChange={(v) => !v && setDeviceDialog(null)}
-                        deviceId={deviceDialog.deviceId}
-                    />
-                    <BatchTemplateDialog
-                        open={deviceDialog.type === 'batch'}
-                        onOpenChange={(v) => !v && setDeviceDialog(null)}
-                        deviceId={deviceDialog.deviceId}
-                        selection={deviceDialog.selection ?? NO_SELECTION}
-                    />
-                    <DriftDialog
-                        open={deviceDialog.type === 'drift'}
-                        onOpenChange={(v) => !v && setDeviceDialog(null)}
-                        deviceId={deviceDialog.deviceId}
-                    />
-                    <CommissioningDialog
-                        open={deviceDialog.type === 'commissioning'}
-                        onOpenChange={(v) => !v && setDeviceDialog(null)}
-                        deviceId={deviceDialog.deviceId}
-                    />
-                </>
-            )}
+            <Palette
+                open={pickerAt !== null}
+                onOpenChange={(open) => !open && setPickerAt(null)}
+                title={t('picker.title')}
+                placeholder={t('picker.search')}
+                empty={catalog.loading ? t('canvas.menu.loading') : t('picker.empty')}
+                keys={t('picker.keys')}
+                items={pickerItems}
+                onPick={(id) => {
+                    if (!pickerAt) return
+                    if (id === NO_PROFILE) setNewDeviceAt(pickerAt)
+                    else void addProfiled(id, pickerAt)
+                }}
+            />
+            <Palette
+                open={findOpen}
+                onOpenChange={setFindOpen}
+                title={t('find.title')}
+                placeholder={t('find.search')}
+                empty={t('find.empty')}
+                keys={t('find.keys')}
+                items={findItems}
+                onPick={focusDevice}
+            />
         </CanvasContext.Provider>
     )
 }

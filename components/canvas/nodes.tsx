@@ -2,13 +2,14 @@
 
 import { createContext, memo, useContext, useEffect, useRef, useState } from 'react'
 import { Handle, Position, useConnection, type NodeProps } from '@xyflow/react'
-import { Link as LinkIcon, Loader2, Plus, Settings2, Unlink } from 'lucide-react'
+import { Link as LinkIcon, Loader2, PencilLine, Plus, Settings2, Unlink } from 'lucide-react'
 import {
     DEVICE_SIZE,
     HOST_H,
     HOST_PORT_W,
     PROTOCOL_COLORS,
     PROTOCOL_INFO,
+    PROTOCOL_INK,
     NOTE_WIDTH,
     describeLink,
     formatDeviceAddress,
@@ -23,7 +24,9 @@ import { useNow } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { DeviceStatusLamp, describeIndicator, getIndicator } from '@components/project/DeviceStatusLamp'
+import { openConfigure, openDeviceDialog } from '@components/project/DeviceDialogs'
 import { CATEGORY_ICONS, PcIcon, UnknownIcon } from './icons'
+import { getCardRows, type CardTone } from './card-values'
 
 // =============================================================================
 // ОБЩЕЕ
@@ -54,8 +57,6 @@ export interface CanvasActions {
     editingNote: string | null
     setEditingNote: (id: string | null) => void
     saveNote: (id: string, text: string) => void
-    /** Сверка с проектом (значок расхождений на устройстве). */
-    openDrift: (deviceId: string) => void
     /** Протокол порта под курсором: совместимые порты подсвечиваются. */
     hoverKind: Protocol | null
     setHoverKind: (kind: Protocol | null) => void
@@ -70,7 +71,6 @@ export const CanvasContext = createContext<CanvasActions>({
     editingNote: null,
     setEditingNote: () => undefined,
     saveNote: () => undefined,
-    openDrift: () => undefined,
     hoverKind: null,
     setHoverKind: () => undefined,
     configurePort: () => undefined,
@@ -79,7 +79,7 @@ export const CanvasContext = createContext<CanvasActions>({
 })
 
 const CONNECTION_DOT: Record<ConnectionInfo['state'], string> = {
-    stopped: 'bg-muted-foreground/40',
+    stopped: 'bg-status-disabled',
     connecting: 'bg-status-warning animate-pulse',
     connected: 'bg-status-online',
     error: 'bg-status-error',
@@ -88,8 +88,8 @@ const CONNECTION_DOT: Record<ConnectionInfo['state'], string> = {
 /** Порт — крупная «таблетка» с подписью протокола: за неё удобно тянуть провод. */
 const portClass =
     '!flex !h-5 !w-auto !min-w-11 !items-center !justify-center !rounded-full !border-2 !border-card !px-2 ' +
-    '!text-[10px] !font-semibold !leading-none !text-white cursor-crosshair shadow-md shadow-black/40 ' +
-    'transition-[box-shadow,opacity] hover:!ring-2 hover:!ring-white/50'
+    '!text-[10px] !font-semibold !leading-none cursor-crosshair ' +
+    'transition-[box-shadow,opacity] hover:!ring-2 hover:!ring-foreground/40'
 
 /**
  * Протокол провода, который тянут (или порта под курсором). Ручки ПК названы id протокола ПК, ручки устройства — протоколом.
@@ -106,13 +106,13 @@ function useActiveKind(): { kind: Protocol | null; dragging: boolean } {
 /** Совместимый порт — в светлой рамке, несовместимый — приглушён. */
 function portHighlight(kind: Protocol, active: Protocol | null): string | false {
     if (!active) return false
-    return active === kind ? '!ring-2 !ring-white/80' : 'opacity-25'
+    return active === kind ? '!ring-2 !ring-foreground/70' : 'opacity-25'
 }
 
 // nokey: с зажатым Shift нажатие на узел двигает его, а не начинает выделение рамкой (React Flow
 // перехватывает нажатие при клавише выделения везде, кроме .nokey). Класс на содержимом, а не на обёртке
 // узла: на обёртке он отключил бы и клавиши, пока узел в фокусе.
-const nodeClass = 'nokey relative flex flex-col rounded-lg border bg-card text-card-foreground shadow-lg shadow-black/30'
+const nodeClass = 'nokey relative flex flex-col rounded-md border bg-card text-card-foreground'
 
 // =============================================================================
 // ПК
@@ -126,22 +126,21 @@ export const HostNode = memo(function HostNode({ selected }: NodeProps) {
     return (
         <div
             style={{ width: hostWidth(envs.length), height: HOST_H }}
-            className={cn(nodeClass, selected ? 'border-primary/60' : 'border-muted-foreground/25')}
+            className={cn(nodeClass, selected ? 'border-primary ring-2 ring-primary/25' : 'border-foreground/20')}
         >
             <div className="flex items-center gap-3 px-4 pt-3">
-                <PcIcon className="h-9 w-12 text-sky-300/90" />
+                <PcIcon className="h-9 w-12 text-muted-foreground" />
                 <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold">{t('canvas.host')}</div>
-                    <div className="truncate text-xs text-muted-foreground">
-                        {envs.length > 0 ? t('canvas.hostHint') : t('canvas.noProtocolsHint')}
-                    </div>
+                    {/* С портами подсказка не нужна: у порта своя подпись и шестерёнка при наведении */}
+                    {envs.length === 0 && <div className="text-xs text-muted-foreground">{t('canvas.noProtocolsHint')}</div>}
                 </div>
                 {envs.length > 0 && (
                     <button
                         type="button"
                         onClick={openProtocols}
                         title={t('canvas.addProtocol')}
-                        className="nodrag nokey flex shrink-0 items-center gap-1 rounded-md border border-dashed border-muted-foreground/40 px-2 py-1 text-[11px] text-muted-foreground hover:border-primary/60 hover:text-foreground"
+                        className="nodrag nokey flex shrink-0 items-center gap-1 rounded-md border border-dashed border-muted-foreground/50 px-2 py-1 text-2xs text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
                     >
                         <Plus className="h-3 w-3" />
                         {t('canvas.protocol')}
@@ -192,7 +191,7 @@ function HostPort({ env, onContextMenu }: { env: ProjectEnvironment; onContextMe
         // Щелчок по карточке — настройка протокола; кнопка справа — подключить или отключить линию
         <div
             style={{ width: HOST_PORT_W - 8 }}
-            className="group relative mr-2 cursor-pointer rounded-md border border-border bg-background/60 px-2 pb-2.5 pt-1.5 transition-colors hover:border-muted-foreground/60 hover:bg-accent/40"
+            className="group relative mr-2 cursor-pointer overflow-visible rounded-md border bg-background px-2 pb-2.5 pt-2 transition-colors hover:border-muted-foreground/60"
             title={title}
             onClick={(e) => {
                 // Щелчок по ручке — начало провода (щелчок, затем второй порт), а не настройка; свой onClick у Handle заменил бы это
@@ -204,12 +203,10 @@ function HostPort({ env, onContextMenu }: { env: ProjectEnvironment; onContextMe
                 onContextMenu(e)
             }}
         >
-            <div className="absolute inset-x-0 top-0 h-0.5 rounded-t-md" style={{ background: color }} />
+            <div className="absolute inset-x-0 top-0 h-1 rounded-t-md" style={{ background: color }} />
             <div className="flex items-center gap-1.5">
                 <span className={cn('h-2 w-2 shrink-0 rounded-full', CONNECTION_DOT[state])} />
-                <span className="min-w-0 flex-1 truncate text-[11px] font-semibold" style={{ color }}>
-                    {label}
-                </span>
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold">{label}</span>
                 {connection?.scanning && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />}
                 <button
                     type="button"
@@ -226,7 +223,7 @@ function HostPort({ env, onContextMenu }: { env: ProjectEnvironment; onContextMe
                 </button>
             </div>
             <div className="flex items-center gap-1">
-                <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">{describeLink(env.link)}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">{describeLink(env.link)}</span>
                 <Settings2 className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
             </div>
             <Handle
@@ -235,7 +232,7 @@ function HostPort({ env, onContextMenu }: { env: ProjectEnvironment; onContextMe
                 position={Position.Bottom}
                 title={t('canvas.handle.host', { protocol: label })}
                 className={cn(portClass, portHighlight(env.kind, active))}
-                style={{ background: color, bottom: -19 }}
+                style={{ background: color, color: PROTOCOL_INK[env.kind], bottom: -19 }}
                 onMouseEnter={() => setHoverKind(env.kind)}
                 onMouseLeave={() => setHoverKind(null)}
             >
@@ -256,9 +253,11 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
     const env = useProjectStore((s) => getDeviceEnvironment(s, id))
     const connected = useProjectStore((s) => (env ? s.connections[env.id]?.enabled ?? false : false))
     const live = useProjectStore((s) => s.devices[id])
+    const values = useProjectStore((s) => s.values[id])
+    const edits = useProjectStore((s) => s.edits[id])
     const wired = useProjectStore((s) => (s.project ? getDeviceWireKind(s.project, id) : null))
     const drift = useDriftCount(id)
-    const { openDrift, setHoverKind } = useContext(CanvasContext)
+    const { setHoverKind } = useContext(CanvasContext)
     const { kind: active, dragging } = useActiveKind()
     const now = useNow(5000)
 
@@ -268,69 +267,133 @@ export const DeviceNode = memo(function DeviceNode({ id, selected }: NodeProps) 
     const stateText = describeIndicator(kind, live, t, tp, now, locale)
     const n = device.protocols.length
     const Icon = profile ? CATEGORY_ICONS[profile.category] : UnknownIcon
+    // Модель — второй строкой, если её нет в имени («ПЧ насоса 1» — модель нужна, «STV900 №2» — уже видна)
+    const model = profile ? profile.model : device.profileRef ?? t('canvas.unknown')
+    const showModel = !device.name.toLowerCase().includes(model.toLowerCase())
+    const unwritten = Object.keys(edits ?? {}).length
+    const rows = profile ? getCardRows(profile, device, values, edits, connected && live?.link === 'online', locale) : []
 
     return (
         <div
             style={{ width: DEVICE_SIZE.w, height: DEVICE_SIZE.h }}
             className={cn(
                 nodeClass,
-                'transition-[border-color,opacity]',
-                selected ? 'border-primary/60 ring-1 ring-primary/25' : 'border-muted-foreground/25',
-                !attached && 'border-dashed bg-card/70',
+                'group/node overflow-visible transition-[border-color,opacity]',
+                selected ? 'border-primary ring-2 ring-primary/25' : 'border-foreground/20',
+                !attached && 'border-dashed',
                 !device.enabled && 'opacity-60',
                 // Провод тянут по протоколу, которого у устройства нет, — оно гаснет
                 dragging && active && !device.protocols.includes(active) && 'opacity-30'
             )}
         >
-            <div className="flex min-h-0 flex-1 gap-3 px-3 pt-3">
-                <Icon className={cn('h-14 w-10 shrink-0', attached ? 'text-foreground/80' : 'text-muted-foreground/50')} />
-                <div className="min-w-0 flex-1">
-                    <div className="flex items-start gap-1">
-                        <div className="min-w-0 flex-1 truncate text-sm font-semibold" title={device.name}>
-                            {device.name}
+            {/* Полоса цвета линии: к какому порту ПК относится устройство */}
+            {env && <div className="absolute inset-y-0 left-0 w-1 rounded-l-md" style={{ background: PROTOCOL_COLORS[env.kind] }} />}
+            <div className="flex min-h-0 flex-1 flex-col pl-3.5 pr-2.5 pt-2.5">
+                <div className="flex gap-2.5">
+                    <Icon className={cn('h-12 w-9 shrink-0', attached ? 'text-foreground/75' : 'text-muted-foreground/60')} />
+                    <div className="min-w-0 flex-1">
+                        <div className="flex items-start gap-1">
+                            <div className="min-w-0 flex-1 truncate text-sm font-semibold leading-5" title={device.name}>
+                                {device.name}
+                            </div>
+                            <DeviceStatusLamp kind={kind} title={stateText} className="mt-0.5" />
                         </div>
-                        <DeviceStatusLamp kind={kind} title={stateText} />
-                    </div>
-                    <div className="truncate text-xs text-muted-foreground">
-                        {profile ? `${profile.vendor} ${profile.model}` : device.profileRef ?? t('canvas.unknown')}
-                    </div>
-                    <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground/80">
-                        {env && device.address ? formatDeviceAddress(device.address, env) : t('canvas.detached')}
+                        {showModel && <div className="truncate text-xs text-muted-foreground">{model}</div>}
+                        {/* Адрес и значки «не записано» / «расходится» — одной строкой: ниже место под избранное */}
+                        <div className="flex items-center gap-1">
+                            <span className={cn('min-w-0 flex-1 truncate text-2xs text-muted-foreground', env && device.address && 'font-mono')}>
+                                {env && device.address ? formatDeviceAddress(device.address, env) : t('canvas.detached')}
+                            </span>
+                            <DeviceBadges id={id} unwritten={unwritten} drift={drift} />
+                        </div>
                     </div>
                 </div>
-            </div>
-
-            <div className="flex h-5 items-start justify-end px-2">
-                {drift > 0 && (
-                    <button
-                        type="button"
-                        onClick={() => openDrift(id)}
-                        title={t('drift.badge', { count: drift })}
-                        aria-label={t('drift.badge', { count: drift })}
-                        className="nodrag nokey flex items-center gap-0.5 rounded border border-status-warning/50 bg-status-warning/15 px-1 font-mono text-[10px] leading-4 text-status-warning hover:bg-status-warning/25"
-                    >
-                        ≠ {drift}
-                    </button>
+                {rows.length > 0 && (
+                    <div className="mt-1">
+                        {rows.map((r) => (
+                            <div
+                                key={r.key}
+                                title={`${r.name} — ${r.text}${r.tone === 'none' ? '' : ` (${t(`canvas.card.${r.tone}`)})`}`}
+                                className="flex items-baseline gap-2 text-2xs leading-[14px]"
+                            >
+                                <span className="min-w-0 flex-1 truncate text-muted-foreground">{r.label}</span>
+                                <span className={cn('max-w-[55%] shrink-0 truncate', r.mono && 'font-mono', CARD_TONE[r.tone])}>{r.text}</span>
+                            </div>
+                        ))}
+                    </div>
                 )}
             </div>
-            {device.protocols.map((p, i) => (
-                <Handle
-                    key={p}
-                    id={p}
-                    type="source"
-                    position={Position.Bottom}
-                    title={t(attached ? 'canvas.handle.deviceAttached' : 'canvas.handle.device', { protocol: PROTOCOL_INFO[p].label })}
-                    className={cn(portClass, wired && wired !== p ? 'opacity-35' : portHighlight(p, active))}
-                    style={{ background: PROTOCOL_COLORS[p], left: `${((i + 1) / (n + 1)) * 100}%` }}
-                    onMouseEnter={() => setHoverKind(p)}
-                    onMouseLeave={() => setHoverKind(null)}
-                >
-                    {PROTOCOL_SHORT[p]}
-                </Handle>
-            ))}
+            {device.protocols.map((p, i) => {
+                // Порт, которым устройство не подключено, — только при наведении на карточку: на схеме видна линия, а не возможности
+                const hidden = wired !== null && wired !== p
+                return (
+                    <Handle
+                        key={p}
+                        id={p}
+                        type="source"
+                        position={Position.Bottom}
+                        title={t(attached ? 'canvas.handle.deviceAttached' : 'canvas.handle.device', { protocol: PROTOCOL_INFO[p].label })}
+                        className={cn(
+                            portClass,
+                            hidden
+                                ? '!pointer-events-none opacity-0 group-hover/node:!pointer-events-auto group-hover/node:opacity-35'
+                                : portHighlight(p, active)
+                        )}
+                        style={{ background: PROTOCOL_COLORS[p], color: PROTOCOL_INK[p], left: `${((i + 1) / (n + 1)) * 100}%` }}
+                        onMouseEnter={() => setHoverKind(p)}
+                        onMouseLeave={() => setHoverKind(null)}
+                    >
+                        {PROTOCOL_SHORT[p]}
+                    </Handle>
+                )
+            })}
         </div>
     )
 })
+
+const CARD_TONE: Record<CardTone, string> = {
+    edit: 'text-status-warning',
+    live: 'text-foreground',
+    project: 'text-foreground',
+    default: 'text-muted-foreground',
+    none: 'text-muted-foreground',
+}
+
+/** Значки карточки: незаписанные правки (открыть их) и расхождение с устройством (сверка). */
+function DeviceBadges({ id, unwritten, drift }: { id: string; unwritten: number; drift: number }) {
+    const { t } = useTranslation()
+    return (
+        <>
+            {unwritten > 0 && (
+                <button
+                    type="button"
+                    onClick={() => openConfigure(id, { edited: true })}
+                    title={t('canvas.unwritten', { count: unwritten })}
+                    aria-label={t('canvas.unwritten', { count: unwritten })}
+                    className={BADGE}
+                >
+                    <PencilLine className="h-2.5 w-2.5" />
+                    {unwritten}
+                </button>
+            )}
+            {drift > 0 && (
+                <button
+                    type="button"
+                    onClick={() => openDeviceDialog({ type: 'drift', deviceId: id })}
+                    title={t('drift.badge', { count: drift })}
+                    aria-label={t('drift.badge', { count: drift })}
+                    className={BADGE}
+                >
+                    ≠ {drift}
+                </button>
+            )}
+        </>
+    )
+}
+
+const BADGE =
+    'nodrag nokey flex shrink-0 items-center gap-0.5 rounded-[4px] border border-status-warning/50 bg-status-warning/15 px-1 ' +
+    'font-mono text-2xs leading-[14px] text-status-warning transition-colors hover:bg-status-warning/25'
 
 // =============================================================================
 // КОММЕНТАРИЙ
@@ -360,11 +423,12 @@ export const NoteNode = memo(function NoteNode({ id, selected }: NodeProps) {
     }
 
     return (
+        // Комментарий — пометка на чертеже: нейтральный, цвет на схеме оставлен линиям и лампам
         <div
             style={{ width: NOTE_WIDTH }}
             className={cn(
-                'nokey rounded-md border border-l-4 bg-card/90 px-3 py-2 text-sm text-card-foreground shadow-md shadow-black/30',
-                selected || editing ? 'border-status-warning/70' : 'border-status-warning/30'
+                'nokey rounded-md border border-l-[3px] bg-card/95 px-3 py-2 text-sm text-card-foreground',
+                selected || editing ? 'border-primary border-l-primary ring-2 ring-primary/25' : 'border-foreground/15 border-l-muted-foreground/60'
             )}
         >
             {editing ? (
@@ -384,7 +448,7 @@ export const NoteNode = memo(function NoteNode({ id, selected }: NodeProps) {
                     className="nodrag nowheel w-full resize-none bg-transparent outline-none placeholder:text-muted-foreground"
                 />
             ) : (
-                <div className={cn('whitespace-pre-wrap break-words', !text && 'italic text-muted-foreground')}>
+                <div className={cn('whitespace-pre-wrap break-words', !text && 'text-muted-foreground')}>
                     {text || t('canvas.note.placeholder')}
                 </div>
             )}

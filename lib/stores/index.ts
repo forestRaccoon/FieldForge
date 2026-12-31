@@ -1,4 +1,5 @@
 export * from './locale.store'
+export * from './theme.store'
 export * from './project.store'
 export * from './ui.store'
 export * from './confirm.store'

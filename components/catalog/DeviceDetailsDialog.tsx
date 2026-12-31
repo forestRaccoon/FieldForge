@@ -200,7 +200,7 @@ export function DeviceDetailsDialog({ open, onOpenChange, model, onChanged }: De
                                             <div className="flex items-center gap-2">
                                                 <span className="font-mono text-sm">v{v.version}</span>
                                                 {index === 0 && (
-                                                    <span className="rounded bg-primary/15 px-1.5 text-[10px] text-primary">
+                                                    <span className="rounded bg-primary/15 px-1.5 text-2xs text-primary">
                                                         {t('model.latest')}
                                                     </span>
                                                 )}

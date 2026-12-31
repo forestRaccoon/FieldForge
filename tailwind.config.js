@@ -52,14 +52,31 @@ module.exports = {
                     foreground: 'hsl(var(--card-foreground))',
                 },
 
-                // Статусы устройств (для дерева проекта)
+                // Сигнальные цвета (IEC 60073), у каждой темы свои оттенки — app/globals.css
                 status: {
-                    online: 'hsl(142 76% 36%)',      // зелёный
-                    warning: 'hsl(38 92% 50%)',      // жёлтый
-                    error: 'hsl(0 84% 60%)',         // красный
-                    unknown: 'hsl(220 9% 60%)',      // серый
-                    disabled: 'hsl(220 9% 80%)',     // светло-серый
+                    online: 'hsl(var(--status-online))',     // норма, на связи
+                    warning: 'hsl(var(--status-warning))',   // отклонение: не записано, расхождение
+                    error: 'hsl(var(--status-error))',       // авария, нет связи
+                    unknown: 'hsl(var(--status-unknown))',
+                    disabled: 'hsl(var(--status-disabled))',
                 },
+                canvas: {
+                    DEFAULT: 'hsl(var(--canvas))',
+                    minor: 'hsl(var(--canvas-grid-minor))',
+                    major: 'hsl(var(--canvas-grid-major))',
+                },
+                overlay: 'hsl(var(--overlay))',
+            },
+            fontFamily: {
+                sans: ['var(--font-sans)', 'system-ui', 'sans-serif'],
+                mono: ['var(--font-mono)', 'ui-monospace', 'monospace'],
+            },
+            fontSize: {
+                '2xs': ['0.6875rem', { lineHeight: '1rem' }],
+            },
+            boxShadow: {
+                // Только у плавающих слоёв: меню, окна, панель холста. Остальная структура — линиями
+                float: 'var(--shadow-float)',
             },
             borderRadius: {
                 lg: 'var(--radius)',

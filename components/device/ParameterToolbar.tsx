@@ -90,7 +90,7 @@ export function ParameterToolbar({
     const offHint = connected ? undefined : t('connection.offHint')
 
     return (
-        <div className="flex flex-wrap items-center gap-2 border-b bg-card/50 px-4 py-2">
+        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
             <Button
                 variant="outline"
                 size="sm"
@@ -128,7 +128,6 @@ export function ParameterToolbar({
                         disabled={!connected || writing || editCount === 0}
                         title={offHint}
                         onClick={() => void onWrite(editedKeys())}
-                        className={cn(editCount > 0 && 'bg-status-warning text-background hover:bg-status-warning/90')}
                     >
                         {writing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
                         {writing

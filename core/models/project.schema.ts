@@ -11,7 +11,20 @@ import {
     type DeviceAddress,
 } from './device-address'
 import { describeLink, getLinkResource } from './link.schema'
-import { DEVICE_SIZE, HOST_H, NOTE_WIDTH, hostWidth, noteHeight, placeInRows, type Rect } from './canvas'
+import {
+    BAND_PAD,
+    DEVICE_SIZE,
+    GRID,
+    HOST_H,
+    NOTE_WIDTH,
+    ROW_LIMIT,
+    findFreeSpot,
+    hostWidth,
+    isFree,
+    noteHeight,
+    placeInRows,
+    type Rect,
+} from './canvas'
 import { formatZodIssues, readStringField, type SchemaIssue } from './issues'
 
 export const PROJECT_FORMAT_VERSION = '3.0'
@@ -384,6 +397,95 @@ export const HOST_NODE_ID = 'host'
 /** Под узлом ПК: туда расставляются найденные и перенесённые устройства. */
 export function getRowsOrigin(project: { canvas: { host: Position } }): { x: number; y: number } {
     return { x: project.canvas.host.x, y: project.canvas.host.y + HOST_H + 120 }
+}
+
+/**
+ * «Упорядочить схему»: ПК остаётся на месте, под ним — ряд на каждую линию в порядке цепочки от порта
+ * (длинная переносится по ROW_LIMIT), затем устройства вне линий — соединённые проводами рядом.
+ * Комментарий остаётся, где был, если не лёг на узел; иначе — на ближайшее свободное место.
+ * Возвращает новые координаты только тех узлов, что сдвинулись.
+ */
+export function arrangeCanvas(project: TopologyInput): Record<string, Position> {
+    const adjacency = buildAdjacency(project.canvas.wires)
+    const deviceIds = new Set(project.devices.map((d) => d.id))
+    const placed = new Set<string>()
+    const take = (start: string) => {
+        const ids = [...walk(adjacency, start)].filter((id) => deviceIds.has(id) && !placed.has(id))
+        ids.forEach((id) => placed.add(id))
+        return ids
+    }
+    const rows = project.environments.map((env) => take(env.id)).filter((ids) => ids.length > 0)
+    const detached = project.devices.flatMap((d) => (placed.has(d.id) ? [] : take(d.id)))
+    if (detached.length > 0) rows.push(detached)
+
+    const origin = getRowsOrigin(project)
+    const stepX = DEVICE_SIZE.w + GRID * 2
+    // Между рядами — рамки линий с подписью и шиной проводов (BAND_PAD) и зазор между рамками
+    const stepY = DEVICE_SIZE.h + GRID * 4
+    const next: Record<string, Position> = {}
+    let y = origin.y
+    for (const ids of rows) {
+        ids.forEach((id, i) => {
+            next[id] = { x: origin.x + (i % ROW_LIMIT) * stepX, y: y + Math.floor(i / ROW_LIMIT) * stepY }
+        })
+        y += Math.ceil(ids.length / ROW_LIMIT) * stepY
+    }
+
+    const occupied: Rect[] = [
+        { ...project.canvas.host, w: hostWidth(project.environments.length), h: HOST_H },
+        ...Object.values(next).map((p) => ({ ...p, ...DEVICE_SIZE })),
+    ]
+    for (const note of project.canvas.notes) {
+        const size = { w: NOTE_WIDTH, h: noteHeight(note.text) }
+        const at = isFree({ ...note.position, ...size }, occupied) ? note.position : findFreeSpot(occupied, note.position, size)
+        occupied.push({ ...at, ...size })
+        next[note.id] = at
+    }
+
+    const current = new Map<string, Position>([
+        ...project.devices.map((d) => [d.id, d.position] as const),
+        ...project.canvas.notes.map((n) => [n.id, n.position] as const),
+    ])
+    return Object.fromEntries(
+        Object.entries(next).filter(([id, p]) => {
+            const was = current.get(id)
+            return !was || was.x !== p.x || was.y !== p.y
+        })
+    )
+}
+
+/**
+ * Рамки линий на схеме: по одной на каждую линию с устройствами — вокруг её устройств с отступами BAND_PAD.
+ * Координаты берутся у вызывающего: во время перетаскивания рамка идёт за узлами, а не за сохранённым проектом.
+ */
+export function getLineBands(project: TopologyInput, positionOf: (id: string) => Position | undefined): Array<Rect & { environmentId: string }> {
+    const boxes = new Map<string, { x1: number; y1: number; x2: number; y2: number }>()
+    for (const [deviceId, envId] of getDeviceLines(project)) {
+        const p = positionOf(deviceId)
+        if (!p) continue
+        const b = boxes.get(envId)
+        const x2 = p.x + DEVICE_SIZE.w
+        const y2 = p.y + DEVICE_SIZE.h
+        boxes.set(
+            envId,
+            b
+                ? { x1: Math.min(b.x1, p.x), y1: Math.min(b.y1, p.y), x2: Math.max(b.x2, x2), y2: Math.max(b.y2, y2) }
+                : { x1: p.x, y1: p.y, x2, y2 }
+        )
+    }
+    return project.environments.flatMap((env) => {
+        const b = boxes.get(env.id)
+        if (!b) return []
+        return [
+            {
+                environmentId: env.id,
+                x: b.x1 - BAND_PAD.x,
+                y: b.y1 - BAND_PAD.top,
+                w: b.x2 - b.x1 + BAND_PAD.x * 2,
+                h: b.y2 - b.y1 + BAND_PAD.top + BAND_PAD.bottom,
+            },
+        ]
+    })
 }
 
 export function isDeviceIdentified(device: ProjectDevice): device is ProjectDevice & { profileRef: string } {

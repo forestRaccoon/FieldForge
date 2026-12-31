@@ -32,11 +32,11 @@ export interface DiagramEnv {
     locale: Locale
 }
 
-/** Цвета схем: данные — голубым, подсвеченное — светлым, правка — жёлтым, как в таблице параметров. */
+/** Цвета схем: данные — синим, подсвеченное — цветом текста, правка — жёлтым, как в таблице параметров. */
 const C = {
-    line: 'stroke-sky-400',
+    line: 'stroke-primary',
     lineOn: 'stroke-foreground',
-    fill: 'fill-sky-400',
+    fill: 'fill-primary',
     text: 'fill-muted-foreground',
     textOn: 'fill-foreground',
     edited: 'fill-status-warning',
@@ -133,7 +133,7 @@ function hotProps(env: DiagramEnv, k: string) {
         className: cn(
             'rounded transition-colors',
             env.canPick(k) && 'cursor-pointer hover:bg-accent/40',
-            env.active === k && 'bg-sky-400/15 ring-1 ring-sky-400/50'
+            env.active === k && 'bg-primary/15 ring-1 ring-primary/50'
         ),
     }
 }
@@ -178,9 +178,9 @@ function Nameplate({ env }: { env: DiagramEnv }) {
     // Схему соединения по напряжению не угадать: при 400 В двигатель 230/400 — звездой, 400/690 — треугольником
     return (
         <Card title={t('commissioning.d.nameplate')} caption={t('commissioning.d.np.hint')}>
-            <div className="relative rounded-md border-2 border-zinc-500/50 bg-gradient-to-br from-zinc-500/20 to-zinc-800/30 px-4 py-3 font-mono">
+            <div className="relative rounded-md border-2 border-foreground/25 bg-muted px-4 py-3 font-mono">
                 {['left-1 top-1', 'right-1 top-1', 'bottom-1 left-1', 'bottom-1 right-1'].map((at) => (
-                    <span key={at} className={cn('absolute h-1.5 w-1.5 rounded-full bg-zinc-400/60', at)} />
+                    <span key={at} className={cn('absolute h-1.5 w-1.5 rounded-full bg-muted-foreground/50', at)} />
                 ))}
                 <div className="mb-1.5 text-center text-[10px] tracking-[0.2em] text-muted-foreground">3~ MOTOR</div>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1">
@@ -744,7 +744,7 @@ function Terminals({ d, env }: { d: Extract<CommissioningDiagram, { kind: 'termi
 function Strip({ title, items, env }: { title: string; items: { label: string; key: string }[]; env: DiagramEnv }) {
     return (
         <div>
-            <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">{title}</div>
+            <div className="mb-1 text-2xs font-medium text-muted-foreground">{title}</div>
             <div className="overflow-hidden rounded-md border">
                 {items.map((item) => {
                     const v = env.valueOf(item.key)
@@ -825,7 +825,7 @@ function Choice({ env, k, items, active }: { env: DiagramEnv; k: string; items: 
             {items.map((item) => {
                 const on = item.id === active
                 return (
-                    <div key={item.id} className={cn('rounded-md border px-1.5 py-1.5 text-center', on ? 'border-sky-400 bg-sky-400/10' : 'opacity-50')}>
+                    <div key={item.id} className={cn('rounded-md border px-1.5 py-1.5 text-center', on ? 'border-primary bg-primary/10' : 'opacity-50')}>
                         <div className={cn('text-xs leading-tight', on ? (env.edited(k) ? 'text-status-warning' : 'text-foreground') : 'text-muted-foreground')}>
                             {item.title}
                         </div>
@@ -855,28 +855,31 @@ function LoadCurves({ env, k, active }: { env: DiagramEnv; k: string; active: 'c
     const label = (name: 'constant' | 'variable') => (active === name ? (env.edited(k) ? C.edited : C.textOn) : C.text)
     const n = 0.62
     return (
-        <Hot env={env} k={k}>
-            {(on) => (
-                <svg viewBox="0 0 320 100" className="w-full" aria-hidden>
-                    <line x1={X0} y1={Y0} x2={X1 + 8} y2={Y0} className={C.axis} strokeWidth={1} />
-                    <line x1={X0} y1={Y0} x2={X0} y2={Y1 - 12} className={C.axis} strokeWidth={1} />
-                    <text x={X0 - 6} y={Y1 - 8} fontSize={9} textAnchor="end" className={C.text}>
-                        M
-                    </text>
-                    <text x={X1 + 8} y={Y0 + 12} fontSize={9} textAnchor="end" className={C.text}>
-                        n
-                    </text>
-                    <line x1={X0} y1={Y1} x2={X1} y2={Y1} strokeLinecap="round" {...stroke('constant', on)} />
-                    <path d={quad} fill="none" strokeLinecap="round" {...stroke('variable', on)} />
-                    <text x={X0 + 6} y={Y1 - 5} fontSize={9.5} className={label('constant')}>
-                        {t('commissioning.d.ct.curve.constant')}
-                    </text>
-                    <text x={X0 + n * (X1 - X0) + 6} y={Y0 - n * n * (Y0 - Y1) + 12} fontSize={9.5} className={label('variable')}>
-                        {t('commissioning.d.ct.curve.variable')}
-                    </text>
-                </svg>
-            )}
-        </Hot>
+        <svg viewBox="0 0 320 100" className="w-full" aria-hidden>
+            <Hot env={env} k={k}>
+                {(on) => (
+                    <>
+                        <rect width={320} height={100} fill="transparent" />
+                        <line x1={X0} y1={Y0} x2={X1 + 8} y2={Y0} className={C.axis} strokeWidth={1} />
+                        <line x1={X0} y1={Y0} x2={X0} y2={Y1 - 12} className={C.axis} strokeWidth={1} />
+                        <text x={X0 - 6} y={Y1 - 8} fontSize={9} textAnchor="end" className={C.text}>
+                            M
+                        </text>
+                        <text x={X1 + 8} y={Y0 + 12} fontSize={9} textAnchor="end" className={C.text}>
+                            n
+                        </text>
+                        <line x1={X0} y1={Y1} x2={X1} y2={Y1} strokeLinecap="round" {...stroke('constant', on)} />
+                        <path d={quad} fill="none" strokeLinecap="round" {...stroke('variable', on)} />
+                        <text x={X0 + 6} y={Y1 - 5} fontSize={9.5} className={label('constant')}>
+                            {t('commissioning.d.ct.curve.constant')}
+                        </text>
+                        <text x={X0 + n * (X1 - X0) + 6} y={Y0 - n * n * (Y0 - Y1) + 12} fontSize={9.5} className={label('variable')}>
+                            {t('commissioning.d.ct.curve.variable')}
+                        </text>
+                    </>
+                )}
+            </Hot>
+        </svg>
     )
 }
 
@@ -983,7 +986,7 @@ function Reset({ r, env }: { r: NonNullable<ProtectionDiagram['reset']>; env: Di
 
     return (
         <div>
-            <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">{t('commissioning.d.rs.title')}</div>
+            <div className="mb-1 text-2xs font-medium text-muted-foreground">{t('commissioning.d.rs.title')}</div>
             <svg viewBox="0 0 320 60" className="w-full" aria-hidden>
                 <line x1={X0} y1={32} x2={XE} y2={32} className={C.axis} strokeWidth={1} />
                 <path d={`M ${X0} 21 L ${X0 + 8} 35 L ${X0 - 8} 35 Z`} className={C.error} />

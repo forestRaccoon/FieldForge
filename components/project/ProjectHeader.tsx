@@ -2,14 +2,28 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, Check, CircleDot, Download, GitCompareArrows, Loader2, PencilLine, Power, Redo2, Save, Timer, TimerOff, Undo2 } from 'lucide-react'
-import { PROTOCOL_COLORS, PROTOCOL_INFO } from '@core/models'
+import {
+    ArrowLeft,
+    Download,
+    Link as LinkIcon,
+    Loader2,
+    MoreHorizontal,
+    PencilLine,
+    Power,
+    Redo2,
+    Save,
+    Undo2,
+    Unlink,
+} from 'lucide-react'
 import { runtimeApi } from '@lib/api'
 import { ask, countEdits, useProjectStore } from '@lib/stores'
 import { useCtrlHotkey, useErrorToast, useProjectCommands } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
+import { Tip } from '@components/ui/tip'
+import { ContextMenu, type MenuEntry } from '@components/canvas/ContextMenu'
+import { openConfigure } from './DeviceDialogs'
 
 export function ProjectHeader() {
     const router = useRouter()
@@ -18,14 +32,16 @@ export function ProjectHeader() {
     const dirty = useProjectStore((s) => s.dirty)
     const editsCount = useProjectStore((s) => countEdits(s.edits))
     const ready = useProjectStore((s) => s.loadState === 'ready')
-    const envs = useProjectStore((s) => s.project?.environments)
+    const hasLines = useProjectStore((s) => (s.project?.environments.length ?? 0) > 0)
+    const anyConnected = useProjectStore((s) => Object.values(s.connections).some((c) => c.enabled))
     const history = useProjectStore((s) => s.history)
     const autosavedAt = useProjectStore((s) => s.autosavedAt)
     const autosave = useProjectStore((s) => s.project?.meta.autosave ?? true)
     const driftCheck = useProjectStore((s) => s.project?.meta.driftCheck ?? false)
-    const { save, saving, exportProject, rename, travel } = useProjectCommands()
+    const { save, saving, exportProject, rename, travel, setAllConnections, switching } = useProjectCommands()
     const showError = useErrorToast()
     const [closing, setClosing] = useState(false)
+    const [menu, setMenu] = useState<{ id: 'more' | 'unwritten'; x: number; y: number; items: MenuEntry[]; title?: string } | null>(null)
 
     /** Несохранённое перед закрытием: сохранить или нет — по выбору пользователя; false — остаться в проекте. */
     async function settleUnsaved(): Promise<boolean> {
@@ -72,18 +88,9 @@ export function ProjectHeader() {
         if (s.dirty && s.loadState === 'ready') void save()
     })
 
-    async function toggleDriftCheck() {
+    async function updateMeta(patch: { autosave?: boolean; driftCheck?: boolean }) {
         try {
-            const { project } = await runtimeApi.updateMeta({ driftCheck: !driftCheck })
-            useProjectStore.getState().applyProject(project)
-        } catch (e) {
-            showError(e)
-        }
-    }
-
-    async function toggleAutosave() {
-        try {
-            const { project } = await runtimeApi.updateMeta({ autosave: !autosave })
+            const { project } = await runtimeApi.updateMeta(patch)
             useProjectStore.getState().applyProject(project)
         } catch (e) {
             showError(e)
@@ -107,108 +114,139 @@ export function ProjectHeader() {
         return () => window.removeEventListener('keydown', onKey)
     }, [travel])
 
+    /** Меню под кнопкой: координаты — её нижний левый угол. */
+    function openMenuAt(e: React.MouseEvent<HTMLElement>, id: 'more' | 'unwritten', items: MenuEntry[], title?: string) {
+        const r = e.currentTarget.getBoundingClientRect()
+        setMenu({ id, x: r.left - 4, y: r.bottom + 4, items, title })
+    }
+
+    function openUnwritten(e: React.MouseEvent<HTMLElement>) {
+        const s = useProjectStore.getState()
+        const items: MenuEntry[] = (s.project?.devices ?? []).flatMap((d) => {
+            const count = Object.keys(s.edits[d.id] ?? {}).length
+            return count > 0 ? [{ label: d.name, hint: String(count), icon: PencilLine, onSelect: () => openConfigure(d.id, { edited: true }) }] : []
+        })
+        openMenuAt(e, 'unwritten', items, t('project.unwrittenTitle'))
+    }
+
+    function openMore(e: React.MouseEvent<HTMLElement>) {
+        openMenuAt(e, 'more', [
+            { label: t('project.menu.export'), icon: Download, disabled: !ready, onSelect: () => void exportProject() },
+            'separator',
+            { label: t('project.autosave.on'), checked: autosave, disabled: !ready, onSelect: () => void updateMeta({ autosave: !autosave }) },
+            { label: t('project.driftCheck.on'), checked: driftCheck, disabled: !ready, onSelect: () => void updateMeta({ driftCheck: !driftCheck }) },
+            'separator',
+            { label: t('project.close'), icon: Power, disabled: !ready || closing, onSelect: () => void closeProject() },
+        ])
+    }
+
+    const savedText = autosavedAt
+        ? t('project.autosaved', { time: new Date(autosavedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) })
+        : t('project.savedShort')
+
     return (
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-            <Button variant="ghost" size="icon" onClick={() => router.push('/')} title={t('project.back')}>
+        <header className="flex h-11 shrink-0 items-center gap-1 border-b bg-card px-2">
+            <IconButton label={t('project.back')} onClick={() => router.push('/')}>
                 <ArrowLeft className="h-4 w-4" />
-            </Button>
+            </IconButton>
 
-            <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-baseline gap-2.5 pl-1">
                 <ProjectNameField name={name} onRename={rename} disabled={!ready} />
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
-                    {envs?.map((env) => (
-                        <span
-                            key={env.id}
-                            className="flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground"
-                        >
-                            <span className="h-2 w-2 rounded-full" style={{ background: PROTOCOL_COLORS[env.kind] }} />
-                            {PROTOCOL_INFO[env.kind].label}
-                        </span>
-                    ))}
-                    {dirty ? (
-                        <span className="flex items-center gap-1 text-status-warning">
-                            <CircleDot className="h-3 w-3" />
-                            {t('project.unsaved')}
-                        </span>
-                    ) : (
-                        <span className="flex items-center gap-1 text-muted-foreground">
-                            <Check className="h-3 w-3" />
-                            {autosavedAt
-                                ? t('project.autosaved', {
-                                    time: new Date(autosavedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }),
-                                })
-                                : t('project.allSaved')}
-                        </span>
-                    )}
-                    <button
-                        type="button"
-                        onClick={() => void toggleAutosave()}
-                        disabled={!ready}
-                        title={t(autosave ? 'project.autosave.onHint' : 'project.autosave.offHint')}
-                        className={cn(
-                            'flex items-center gap-1 rounded px-1 transition-colors hover:bg-muted hover:text-foreground',
-                            autosave ? 'text-muted-foreground' : 'text-muted-foreground/60'
-                        )}
-                    >
-                        {autosave ? <Timer className="h-3 w-3" /> : <TimerOff className="h-3 w-3" />}
-                        {t(autosave ? 'project.autosave.on' : 'project.autosave.off')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => void toggleDriftCheck()}
-                        disabled={!ready}
-                        aria-pressed={driftCheck}
-                        title={t(driftCheck ? 'project.driftCheck.onHint' : 'project.driftCheck.offHint')}
-                        className={cn(
-                            'flex items-center gap-1 rounded px-1 transition-colors hover:bg-muted hover:text-foreground',
-                            driftCheck ? 'text-muted-foreground' : 'text-muted-foreground/60'
-                        )}
-                    >
-                        <GitCompareArrows className="h-3 w-3" />
-                        {t(driftCheck ? 'project.driftCheck.on' : 'project.driftCheck.off')}
-                    </button>
-                    {editsCount > 0 && (
-                        <span className="flex items-center gap-1 text-status-warning">
-                            <PencilLine className="h-3 w-3" />
-                            {tp('project.leave.edits', editsCount)}
-                        </span>
-                    )}
-                </div>
+                <span
+                    className={cn('flex shrink-0 items-center gap-1.5 text-xs', dirty ? 'text-status-warning' : 'text-muted-foreground')}
+                    title={dirty ? t('project.unsaved') : t('project.allSaved')}
+                >
+                    {dirty && <span className="h-1.5 w-1.5 rounded-full bg-status-warning" />}
+                    {dirty ? t('project.unsavedShort') : savedText}
+                </span>
             </div>
 
-            <div className="flex">
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => void travel('undo')}
-                    disabled={!ready || history.undo === 0}
-                    title={t('project.undo')}
-                >
+            <div className="ml-auto flex items-center gap-1">
+                {editsCount > 0 && (
+                    <button
+                        type="button"
+                        onClick={openUnwritten}
+                        aria-haspopup="menu"
+                        aria-expanded={menu?.id === 'unwritten'}
+                        title={tp('project.leave.edits', editsCount)}
+                        className="mr-1 flex h-7 items-center gap-1.5 rounded-md border border-status-warning/50 bg-status-warning/10 px-2 text-xs font-medium text-status-warning transition-colors hover:bg-status-warning/20"
+                    >
+                        <PencilLine className="h-3.5 w-3.5" />
+                        {t('project.unwrittenShort', { count: editsCount })}
+                    </button>
+                )}
+                <IconButton label={t('project.undo')} onClick={() => void travel('undo')} disabled={!ready || history.undo === 0}>
                     <Undo2 className="h-4 w-4" />
-                </Button>
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => void travel('redo')}
-                    disabled={!ready || history.redo === 0}
-                    title={t('project.redo')}
-                >
+                </IconButton>
+                <IconButton label={t('project.redo')} onClick={() => void travel('redo')} disabled={!ready || history.redo === 0}>
                     <Redo2 className="h-4 w-4" />
+                </IconButton>
+                <span aria-hidden className="mx-1 h-5 w-px bg-border" />
+                {hasLines && (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void setAllConnections(!anyConnected)}
+                        disabled={!ready || switching}
+                        title={anyConnected ? t('canvas.menu.disconnectAll') : t('canvas.menu.connectAll')}
+                    >
+                        {switching ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : anyConnected ? (
+                            <Unlink className="h-3.5 w-3.5" />
+                        ) : (
+                            <LinkIcon className="h-3.5 w-3.5" />
+                        )}
+                        {anyConnected ? t('connection.disconnectShort') : t('connection.connectShort')}
+                    </Button>
+                )}
+                <Button
+                    size="sm"
+                    variant={dirty ? 'default' : 'outline'}
+                    onClick={() => void save()}
+                    disabled={!ready || !dirty || saving}
+                    title={t('project.saveHint')}
+                >
+                    {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                    {saving ? t('project.saving') : t('project.save')}
                 </Button>
+                <IconButton label={t('project.more')} onClick={openMore} expanded={menu?.id === 'more'}>
+                    {closing ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
+                </IconButton>
             </div>
-            <Button variant="outline" onClick={() => void exportProject()} title={t('project.exportHint')} disabled={!ready}>
-                <Download className="h-4 w-4" />
-                {t('project.export')}
-            </Button>
-            <Button onClick={() => void save()} disabled={!ready || !dirty || saving} title={t('project.saveHint')}>
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                {saving ? t('project.saving') : t('project.save')}
-            </Button>
-            <Button variant="outline" onClick={() => void closeProject()} disabled={!ready || closing} title={t('project.close.hint')}>
-                {closing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />}
-                {t('project.close')}
-            </Button>
+
+            {menu && <ContextMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onClose={() => setMenu(null)} />}
         </header>
+    )
+}
+
+function IconButton({
+    label,
+    onClick,
+    disabled,
+    expanded,
+    children,
+}: {
+    label: string
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => void
+    disabled?: boolean
+    /** Кнопка открывает меню: открыто ли оно. */
+    expanded?: boolean
+    children: React.ReactNode
+}) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            disabled={disabled}
+            aria-label={label}
+            aria-haspopup={expanded === undefined ? undefined : 'menu'}
+            aria-expanded={expanded}
+            className="group/tip relative flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 disabled:pointer-events-none disabled:opacity-40"
+        >
+            {children}
+            <Tip label={label} side="bottom" />
+        </button>
     )
 }
 
@@ -260,7 +298,7 @@ function ProjectNameField({ name, onRename, disabled }: ProjectNameFieldProps) {
                         finish(false)
                     }
                 }}
-                className="h-6 w-full max-w-md rounded border border-ring bg-background px-1.5 text-sm font-medium outline-none"
+                className="h-7 w-72 max-w-full rounded-md border border-ring bg-background px-1.5 text-sm font-semibold outline-none ring-2 ring-ring/25"
             />
         )
     }
@@ -271,7 +309,7 @@ function ProjectNameField({ name, onRename, disabled }: ProjectNameFieldProps) {
             onClick={start}
             disabled={disabled}
             title={t('project.renameHint')}
-            className="block max-w-full truncate text-left text-sm font-medium decoration-dotted underline-offset-4 hover:underline disabled:no-underline"
+            className="block min-w-0 max-w-[40vw] truncate rounded px-1 text-left text-sm font-semibold transition-colors hover:bg-accent disabled:hover:bg-transparent"
         >
             {name}
         </button>

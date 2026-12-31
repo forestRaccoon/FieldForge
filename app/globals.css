@@ -2,67 +2,103 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Цвета — как на щите управления (IEC 60073): хром нейтральный, цветное только то, что что-то значит.
+ * Зелёный — норма, жёлтый — отклонение (не записано в устройство, расхождение), красный — авария,
+ * синий — действие оператора (главные кнопки). Провода — цвета кабелей протоколов (PROTOCOL_COLORS).
+ */
 @layer base {
+    /* Светлая «Чертёж»: серый шкафа RAL 7035, белые листы, голубая миллиметровка на схеме */
     :root {
-        --background: 0 0% 100%;
-        --foreground: 222 47% 11%;
+        --background: 105 9% 91%;
+        --foreground: 198 15% 13%;
 
         --card: 0 0% 100%;
-        --card-foreground: 222 47% 11%;
+        --card-foreground: 198 15% 13%;
 
         --popover: 0 0% 100%;
-        --popover-foreground: 222 47% 11%;
+        --popover-foreground: 198 15% 13%;
 
-        --primary: 222 47% 11%;
-        --primary-foreground: 210 40% 98%;
+        --primary: 200 89% 36%;
+        --primary-foreground: 0 0% 100%;
 
-        --secondary: 210 40% 96%;
-        --secondary-foreground: 222 47% 11%;
+        --secondary: 140 8% 93%;
+        --secondary-foreground: 198 15% 13%;
 
-        --muted: 210 40% 96%;
-        --muted-foreground: 215 16% 47%;
+        --muted: 120 7% 94%;
+        --muted-foreground: 200 9% 39%;
 
-        --accent: 210 40% 96%;
-        --accent-foreground: 222 47% 11%;
+        --accent: 140 8% 91%;
+        --accent-foreground: 198 15% 13%;
 
-        --destructive: 0 84% 60%;
-        --destructive-foreground: 210 40% 98%;
+        --destructive: 3 62% 47%;
+        --destructive-foreground: 0 0% 100%;
 
-        --border: 214 32% 91%;
-        --input: 214 32% 91%;
-        --ring: 222 47% 11%;
+        --border: 160 6% 82%;
+        --input: 160 6% 76%;
+        --ring: 200 89% 36%;
+
+        --status-online: 147 64% 33%;
+        --status-warning: 37 89% 38%;
+        --status-error: 3 62% 47%;
+        --status-unknown: 200 9% 45%;
+        --status-disabled: 200 8% 70%;
+
+        --canvas: 100 12% 95%;
+        --canvas-grid-minor: 200 35% 90%;
+        --canvas-grid-major: 200 28% 81%;
+
+        --overlay: 198 15% 13% / 0.35;
+        --shadow-float: 0 12px 32px -12px rgb(28 35 38 / 0.28), 0 2px 6px -2px rgb(28 35 38 / 0.12);
 
         --radius: 0.5rem;
+        color-scheme: light;
     }
 
+    /* Тёмная «Пульт»: антрацит RAL 7016, а не чёрный */
     .dark {
-        --background: 222 47% 6%;
-        --foreground: 210 40% 98%;
+        --background: 203 13% 12%;
+        --foreground: 200 13% 91%;
 
-        --card: 222 47% 9%;
-        --card-foreground: 210 40% 98%;
+        --card: 204 14% 15%;
+        --card-foreground: 200 13% 91%;
 
-        --popover: 222 47% 9%;
-        --popover-foreground: 210 40% 98%;
+        --popover: 205 13% 18%;
+        --popover-foreground: 200 13% 91%;
 
-        --primary: 210 40% 98%;
-        --primary-foreground: 222 47% 11%;
+        --primary: 200 68% 55%;
+        --primary-foreground: 203 30% 8%;
 
-        --secondary: 217 33% 17%;
-        --secondary-foreground: 210 40% 98%;
+        --secondary: 205 13% 19%;
+        --secondary-foreground: 200 13% 91%;
 
-        --muted: 217 33% 17%;
-        --muted-foreground: 215 20% 65%;
+        --muted: 205 13% 18%;
+        --muted-foreground: 203 9% 60%;
 
-        --accent: 217 33% 17%;
-        --accent-foreground: 210 40% 98%;
+        --accent: 205 12% 22%;
+        --accent-foreground: 200 13% 91%;
 
-        --destructive: 0 63% 50%;
-        --destructive-foreground: 210 40% 98%;
+        --destructive: 3 70% 55%;
+        --destructive-foreground: 0 0% 100%;
 
-        --border: 217 33% 17%;
-        --input: 217 33% 17%;
-        --ring: 213 27% 84%;
+        --border: 206 12% 23%;
+        --input: 206 11% 28%;
+        --ring: 200 68% 55%;
+
+        --status-online: 147 58% 44%;
+        --status-warning: 38 74% 56%;
+        --status-error: 3 75% 60%;
+        --status-unknown: 203 9% 60%;
+        --status-disabled: 205 10% 40%;
+
+        --canvas: 206 14% 10%;
+        --canvas-grid-minor: 206 12% 17%;
+        --canvas-grid-major: 206 12% 23%;
+
+        --overlay: 206 30% 3% / 0.6;
+        --shadow-float: 0 14px 36px -10px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(0 0 0 / 0.25);
+
+        color-scheme: dark;
     }
 }
 
@@ -72,8 +108,21 @@
     }
 
     body {
-        @apply bg-background text-foreground;
-        font-feature-settings: "rlig" 1, "calt" 1;
+        @apply bg-background font-sans text-foreground antialiased;
+        font-feature-settings: "calt" 1;
+    }
+
+    /* Коды, адреса и значения — с моноширинными цифрами, чтобы колонки не плясали */
+    .font-mono {
+        font-variant-numeric: tabular-nums;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+            animation-duration: 0.01ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: 0.01ms !important;
+        }
     }
 }
 
@@ -88,12 +137,13 @@
 }
 
 ::-webkit-scrollbar-thumb {
-    @apply bg-border rounded-md;
+    @apply rounded-md border-2 border-solid border-transparent bg-border bg-clip-padding;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    @apply bg-muted-foreground/30;
+    @apply bg-muted-foreground/40;
 }
+
 /* Схема проекта (React Flow) */
 .ff-canvas .react-flow__node {
     cursor: pointer;
@@ -104,9 +154,15 @@
     display: none;
 }
 
+/* Рамка выделения — синяя, как действие оператора */
+.ff-canvas .react-flow__selection {
+    background: hsl(var(--primary) / 0.08);
+    border: 1px dashed hsl(var(--primary) / 0.7);
+}
+
 /* Узел, который при перемещении наложился на другой: место будет отклонено */
 .ff-canvas .react-flow__node.ff-blocked > div {
-    outline: 2px solid rgb(239 68 68 / 0.8);
+    outline: 2px solid hsl(var(--status-error) / 0.85);
     outline-offset: 2px;
 }
 
@@ -115,17 +171,34 @@
 }
 
 .ff-canvas .react-flow__handle.connectingto {
-    box-shadow: 0 0 0 4px rgb(255 255 255 / 0.25);
+    box-shadow: 0 0 0 4px hsl(var(--foreground) / 0.2);
 }
 
-/* Фон и элементы управления холста — из темы приложения (по умолчанию React Flow в тёмном режиме чёрный) */
-.ff-canvas .react-flow {
+/* Режим «рука»: тянется весь холст */
+.ff-canvas.ff-hand .react-flow__pane,
+.ff-canvas.ff-hand .react-flow__node {
+    cursor: grab;
+}
+
+/* Фон и элементы холста — из темы приложения (вторая строка перебивает .react-flow.dark из стилей React Flow) */
+.ff-canvas .react-flow,
+.ff-canvas .react-flow.dark {
     --xy-background-color: transparent;
-    --xy-controls-button-background-color: hsl(var(--card));
-    --xy-controls-button-background-color-hover: hsl(var(--accent));
-    --xy-controls-button-color: hsl(var(--foreground));
-    --xy-controls-button-color-hover: hsl(var(--foreground));
-    --xy-controls-button-border-color: hsl(var(--border));
+    --xy-edge-label-background-color: hsl(var(--card));
+    --xy-minimap-background-color: hsl(var(--card));
+    --xy-minimap-mask-background-color: hsl(var(--background) / 0.65);
+    --xy-minimap-mask-stroke-color: hsl(var(--primary) / 0.6);
+    --xy-minimap-mask-stroke-width: 1;
+    --xy-minimap-node-background-color: hsl(var(--muted-foreground) / 0.45);
+    --xy-minimap-node-stroke-color: transparent;
+    --xy-attribution-background-color: transparent;
+}
+
+.ff-canvas .react-flow__minimap {
+    border: 1px solid hsl(var(--border));
+    border-radius: calc(var(--radius) - 2px);
+    overflow: hidden;
+    box-shadow: var(--shadow-float);
 }
 
 /* Невидимый запас вокруг порта: попасть в него мышью проще */
@@ -137,6 +210,22 @@
 }
 
 /* Провод под курсором толще: видно, что его можно выбрать и удалить */
+/* Обмен по проводу: светлый пунктир бежит по проводу (в обеих темах — белый на цветном проводе) */
+.ff-canvas .ff-wire-flow {
+    stroke: #fff;
+    stroke-opacity: 0.6;
+    stroke-width: 1.5;
+    stroke-dasharray: 3 9;
+    stroke-linecap: round;
+    animation: ff-wire-flow 0.8s linear infinite;
+}
+
+@keyframes ff-wire-flow {
+    to {
+        stroke-dashoffset: -12;
+    }
+}
+
 .ff-canvas .react-flow__edge:hover .react-flow__edge-path {
     stroke-width: 4px !important;
 }

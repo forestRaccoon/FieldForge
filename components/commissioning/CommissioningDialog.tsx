@@ -393,7 +393,7 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
                                         <StepMark n={n + 1} warn={warn} done={visited.has(s.index) && !active} />
                                         <span className="min-w-0 flex-1 truncate">{stepTitle(s.step)}</span>
                                         {edited > 0 && (
-                                            <span className="rounded bg-status-warning/20 px-1 text-[10px] font-medium text-status-warning">{edited}</span>
+                                            <span className="rounded bg-status-warning/20 px-1 text-2xs font-medium text-status-warning">{edited}</span>
                                         )}
                                     </button>
                                 )
@@ -408,7 +408,7 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
                             >
                                 <ListChecks className="h-4 w-4 shrink-0" />
                                 <span className="flex-1">{t('commissioning.summary')}</span>
-                                {toWrite.length > 0 && <span className="text-[10px] text-muted-foreground">{toWrite.length}</span>}
+                                {toWrite.length > 0 && <span className="text-2xs text-muted-foreground">{toWrite.length}</span>}
                             </button>
                         </nav>
 
@@ -562,7 +562,7 @@ function StepMark({ n, warn, done }: { n: number; warn: boolean; done: boolean }
     return (
         <span
             className={cn(
-                'flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold',
+                'flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-2xs font-semibold',
                 done ? 'bg-status-online/20 text-status-online' : 'bg-muted text-muted-foreground'
             )}
         >
@@ -605,7 +605,7 @@ function FieldRow({ field, cells, active, onHover, onFocusKey }: FieldRowProps) 
             }}
             className={cn(
                 'grid grid-cols-[minmax(0,1fr)_16rem] items-start gap-4 px-3 py-2 transition-colors',
-                active && 'bg-sky-400/10 shadow-[inset_2px_0_0] shadow-sky-400'
+                active && 'bg-primary/10 shadow-[inset_2px_0_0] shadow-primary'
             )}
         >
             <div className="min-w-0 pt-1">
@@ -674,7 +674,7 @@ function Summary({ plan, picked, onToggle, stepTitle, warnings, written }: Summa
 
             <table className="mt-4 w-full text-sm">
                 <thead>
-                    <tr className="border-b text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                    <tr className="border-b text-left text-xs font-medium text-muted-foreground">
                         <th className="py-1.5 pr-3 font-medium">{t('commissioning.col.parameter')}</th>
                         <th className="py-1.5 pr-3 font-medium">{t('commissioning.col.device')}</th>
                         <th className="py-1.5 pr-3 font-medium">{t('commissioning.col.write')}</th>

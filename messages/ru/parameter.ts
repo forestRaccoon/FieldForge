@@ -12,13 +12,13 @@ export const parameterRu = {
     'parameter.col.name': 'Название',
     'parameter.col.value': 'Значение',
 
-    'parameter.search': 'Поиск по названию, ключу или адресу',
+    'parameter.search': 'Название, ключ или адрес…',
     'parameter.clearSearch': 'Очистить поиск',
     'parameter.found': 'Найдено: {count}',
     'parameter.expandAll': 'Развернуть все',
     'parameter.collapseAll': 'Свернуть все',
-    'parameter.favoritesEmpty': 'Избранного пока нет. Отметьте звёздочкой параметры из любых разделов — они соберутся здесь.',
-    'parameter.favoriteAdd': 'Добавить в избранное',
+    'parameter.favoritesEmpty': 'Избранного пока нет. Отметьте звёздочкой параметры из любых разделов — они соберутся здесь, а первые три будут видны на карточке устройства на схеме.',
+    'parameter.favoriteAdd': 'Добавить в избранное — первые три видны на карточке на схеме',
     'parameter.favoritesClear': 'Очистить избранное',
     'parameter.favoritesClearConfirm': 'Убрать все параметры из избранного этого устройства?',
     'parameter.favoriteRemove': 'Убрать из избранного',
@@ -92,4 +92,9 @@ export const parameterRu = {
     'digits.position': 'Разряд {position}',
     'digits.result': 'Итоговое значение',
     'digits.unknown': 'не описано ({digit})',
+
+    'parameter.editedOnly': 'Только изменённые',
+    'parameter.editedOnlyHint': 'Параметры всех разделов, изменённые в проекте и ещё не записанные в устройство',
+    'parameter.editedEmpty': 'Изменённых параметров нет — всё записано в устройство',
+    'parameter.groups': 'Группы',
 } as const

@@ -70,4 +70,11 @@ export const projectEn: Translations<typeof projectRu> = {
 
     'env.title': 'Connection',
     'env.scanning': 'Scanning…',
+
+    'project.unsavedShort': 'Unsaved',
+    'project.savedShort': 'Saved',
+    'project.unwrittenShort': '{count} not written',
+    'project.unwrittenTitle': 'Not written to devices',
+    'project.menu.export': 'Export project…',
+    'project.more': 'More',
 }

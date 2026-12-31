@@ -10,7 +10,7 @@ const Checkbox = React.forwardRef<HTMLInputElement, Omit<React.InputHTMLAttribut
                 ref={ref}
                 type="checkbox"
                 className={cn(
-                    'peer h-4 w-4 cursor-pointer appearance-none rounded border border-muted-foreground/50 bg-background transition-colors',
+                    'peer h-4 w-4 cursor-pointer appearance-none rounded-[4px] border border-muted-foreground/60 bg-card transition-colors',
                     'checked:border-primary checked:bg-primary hover:border-primary/70',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background',
                     'disabled:cursor-not-allowed disabled:opacity-50'

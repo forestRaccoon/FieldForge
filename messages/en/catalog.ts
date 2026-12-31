@@ -114,7 +114,7 @@ export const catalogEn: Translations<typeof catalogRu> = {
     'manual.range.between': 'v{from} — v{to}',
     'manual.forDevice': 'Manual',
 
-    'settings.subtitle': 'Language, backups and data transfer',
+    'settings.subtitle': 'Appearance, language, network access and backups',
     'settings.language': 'Interface language',
     'settings.languageHint': 'Menus, hints and error messages',
     'settings.section.interface': 'Interface',
@@ -228,4 +228,10 @@ export const catalogEn: Translations<typeof catalogRu> = {
     'check.col.value': 'Value',
     'check.col.problem': 'Result',
     'check.ok': 'Matches',
+
+    'settings.theme': 'Appearance',
+    'settings.themeHint': 'Dark for control rooms and evenings, light for bright places',
+    'settings.theme.dark': 'Dark',
+    'settings.theme.light': 'Light',
+    'settings.theme.system': 'System',
 }

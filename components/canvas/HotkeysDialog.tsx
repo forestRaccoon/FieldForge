@@ -23,6 +23,8 @@ interface Row {
 }
 
 const click = (mouse: Gesture['mouse'] = 'left'): Gesture => ({ mouse, label: 'canvas.keys.m.click' })
+const dblclick: Gesture = { mouse: 'left', label: 'canvas.keys.m.dblclick' }
+const wheel: Gesture = { mouse: 'wheel', label: 'canvas.keys.m.wheel' }
 const drag = (mouse: Gesture['mouse'] = 'left'): Gesture => ({ mouse, label: 'canvas.keys.m.drag' })
 const ARROWS = '← ↑ → ↓'
 
@@ -45,8 +47,8 @@ const GROUPS: { title: TranslationKey; icon: LucideIcon; rows: Row[] }[] = [
             { action: 'canvas.keys.move', keys: [[drag()]] },
             { action: 'canvas.keys.nudge', keys: [[ARROWS]] },
             { action: 'canvas.keys.nudgeBig', keys: [['Shift', ARROWS]] },
-            { action: 'canvas.keys.pan', keys: [[drag('middle')], ['canvas.keys.space', drag()]] },
-            { action: 'canvas.keys.zoom', keys: [[{ mouse: 'wheel', label: 'canvas.keys.m.wheel' }]] },
+            { action: 'canvas.keys.pan', keys: [[wheel], [drag('middle')], ['canvas.keys.space', drag()]] },
+            { action: 'canvas.keys.zoom', keys: [['Ctrl', wheel]] },
         ],
     },
     {
@@ -62,7 +64,7 @@ const GROUPS: { title: TranslationKey; icon: LucideIcon; rows: Row[] }[] = [
         title: 'canvas.keys.g.devices',
         icon: SlidersHorizontal,
         rows: [
-            { action: 'canvas.keys.configure', keys: [['Enter']] },
+            { action: 'canvas.keys.configure', keys: [['Enter'], [dblclick]] },
             { action: 'canvas.keys.rename', keys: [['F2']] },
             { action: 'canvas.keys.protocol', keys: [[click()]] },
             { action: 'canvas.keys.menu', keys: [[click('right')]] },
@@ -84,6 +86,7 @@ const GROUPS: { title: TranslationKey; icon: LucideIcon; rows: Row[] }[] = [
         rows: [
             { action: 'canvas.keys.save', keys: [['Ctrl', 'S']] },
             { action: 'canvas.keys.search', keys: [['Ctrl', 'F']] },
+            { action: 'canvas.keys.addDevice', keys: [[click('right')]] },
             { action: 'canvas.keys.help', keys: [['F1'], ['?']] },
         ],
     },
@@ -111,26 +114,27 @@ export function HotkeysDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                                 {rows.map((row) => (
                                     <div key={row.action} className="flex items-center justify-between gap-3">
                                         <span className="text-xs text-muted-foreground">{t(row.action)}</span>
-                                        <span className="flex shrink-0 items-center gap-1">
+                                        {/* Варианты переносятся целиком: «Пробел + тянуть» не рвётся между строками */}
+                                        <span className="flex max-w-[70%] shrink-0 flex-wrap items-center justify-end gap-1">
                                             {row.keys.map((combo, i) => (
-                                                <Fragment key={i}>
-                                                    {i > 0 && <span className="text-[10px] text-muted-foreground">{t('canvas.keys.or')}</span>}
+                                                <span key={i} className="inline-flex items-center gap-1">
+                                                    {i > 0 && <span className="text-2xs text-muted-foreground">{t('canvas.keys.or')}</span>}
                                                     {combo.map((part, j) => (
                                                         <Fragment key={j}>
-                                                            {j > 0 && <span className="text-[10px] text-muted-foreground">+</span>}
+                                                            {j > 0 && <span className="text-2xs text-muted-foreground">+</span>}
                                                             {typeof part === 'string' ? (
-                                                                <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-b-2 bg-muted px-1.5 font-mono text-[11px] text-foreground">
+                                                                <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-b-2 bg-muted px-1.5 font-mono text-2xs text-foreground">
                                                                     {part.startsWith('canvas.keys.') ? t(part as TranslationKey) : part}
                                                                 </kbd>
                                                             ) : (
-                                                                <span className="inline-flex h-6 items-center gap-1 rounded-md border bg-muted/50 px-1.5 text-[11px]">
+                                                                <span className="inline-flex h-6 items-center gap-1 rounded-md border bg-muted/50 px-1.5 text-2xs">
                                                                     <MouseGlyph button={part.mouse} />
                                                                     {t(part.label)}
                                                                 </span>
                                                             )}
                                                         </Fragment>
                                                     ))}
-                                                </Fragment>
+                                                </span>
                                             ))}
                                         </span>
                                     </div>

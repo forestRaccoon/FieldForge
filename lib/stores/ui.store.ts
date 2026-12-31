@@ -15,6 +15,10 @@ interface UIState {
     toggleGroup: (id: string, defaultCollapsed: boolean) => void
     /** «Свернуть все» / «Развернуть все» для групп раздела. */
     setGroups: (ids: string[], collapsed: boolean) => void
+
+    /** Мини-карта в углу схемы. */
+    minimap: boolean
+    toggleMinimap: () => void
 }
 
 /**
@@ -34,11 +38,14 @@ export const useUIStore = create<UIState>()(
                 set((s) => ({ collapsedGroups: { ...s.collapsedGroups, [id]: !(s.collapsedGroups[id] ?? defaultCollapsed) } })),
             setGroups: (ids, collapsed) =>
                 set((s) => ({ collapsedGroups: { ...s.collapsedGroups, ...Object.fromEntries(ids.map((id) => [id, collapsed])) } })),
+
+            minimap: false,
+            toggleMinimap: () => set((s) => ({ minimap: !s.minimap })),
         }),
         {
             name: 'field-forge-ui',
             skipHydration: true,
-            partialize: (s) => ({ addressFormat: s.addressFormat, collapsedGroups: s.collapsedGroups }),
+            partialize: (s) => ({ addressFormat: s.addressFormat, collapsedGroups: s.collapsedGroups, minimap: s.minimap }),
         }
     )
 )

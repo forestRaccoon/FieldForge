@@ -62,7 +62,14 @@ export function NetworkAccessCard() {
         }
     }
 
-    if (!state) return null
+    if (!state) {
+        return (
+            <div className="flex items-center gap-2 rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {t('common.loading')}
+            </div>
+        )
+    }
     const wanted = state.settings.networkAccess
     const canEnable = wanted || state.hasPassword
     const pendingRestart = wanted !== state.running.networkAccess

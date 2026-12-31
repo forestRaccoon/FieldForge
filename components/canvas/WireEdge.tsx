@@ -8,9 +8,8 @@ export type WireFlow = 'none' | 'ok' | 'fail'
 
 export type WireEdgeType = Edge<{ flow: WireFlow }, 'wire'>
 
-const FAIL_COLOR = 'rgb(239 68 68)'
-const DOTS = 3
-const DURATION_S = 2
+/** Сбой — красный лампы «авария» темы. */
+const FAIL_COLOR = 'hsl(var(--status-error))'
 
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 function subscribeMotion(onChange: () => void) {
@@ -19,7 +18,7 @@ function subscribeMotion(onChange: () => void) {
     return () => query.removeEventListener('change', onChange)
 }
 
-/** «Эффекты анимации» выключены в системе: точки не бегут и не мигают, но состояние провода видно. */
+/** «Эффекты анимации» выключены в системе: пунктир обмена не бежит, сбой виден по цвету и знаку. */
 function useReducedMotion(): boolean {
     return useSyncExternalStore(
         subscribeMotion,
@@ -29,8 +28,9 @@ function useReducedMotion(): boolean {
 }
 
 /**
- * Провод схемы: ступенчатая линия. Обмен идёт — по ней бегут точки; сбой — красные точки стоят на местах
- * и мигают. Точка на месте — animateMotion с одной и той же долей пути (keyPoints), координаты считать не нужно.
+ * Провод схемы: ступенчатая линия. Обмен идёт — по проводу бежит светлый пунктир (ff-wire-flow); сбой — провод
+ * красный, посередине знак обрыва. Знак ставится на середину пути через animateMotion с одной долей пути (keyPoints):
+ * координаты точки на ступенчатой линии считать не нужно.
  */
 export const WireEdge = memo(function WireEdge(props: EdgeProps<WireEdgeType>) {
     const reduced = useReducedMotion()
@@ -45,27 +45,24 @@ export const WireEdge = memo(function WireEdge(props: EdgeProps<WireEdgeType>) {
         offset: 28,
     })
     const flow = props.data?.flow ?? 'none'
-    const moving = flow === 'ok' && !reduced
 
     return (
         <>
-            <BaseEdge id={props.id} path={path} style={props.style} interactionWidth={props.interactionWidth} />
-            {flow !== 'none' &&
-                Array.from({ length: DOTS }, (_, i) => {
-                    const at = String((i + 1) / (DOTS + 1))
-                    return (
-                        <circle key={i} r={2.5} className="pointer-events-none" fill={flow === 'fail' ? FAIL_COLOR : '#fff'} opacity={0.85}>
-                            {moving ? (
-                                <animateMotion dur={`${DURATION_S}s`} begin={`${(-DURATION_S * i) / DOTS}s`} repeatCount="indefinite" path={path} />
-                            ) : (
-                                <animateMotion dur="1s" fill="freeze" keyPoints={`${at};${at}`} keyTimes="0;1" calcMode="linear" path={path} />
-                            )}
-                            {flow === 'fail' && !reduced && (
-                                <animate attributeName="opacity" values="0.9;0.25;0.9" dur="1.4s" repeatCount="indefinite" />
-                            )}
-                        </circle>
-                    )
-                })}
+            <BaseEdge
+                id={props.id}
+                path={path}
+                style={flow === 'fail' ? { ...props.style, stroke: FAIL_COLOR } : props.style}
+                interactionWidth={props.interactionWidth}
+            />
+            {/* Без анимации в системе пунктир не рисуется: обычный провод и есть «на связи», сбой виден по цвету и знаку */}
+            {flow === 'ok' && !reduced && <path d={path} fill="none" className="ff-wire-flow pointer-events-none" />}
+            {flow === 'fail' && (
+                <g className="pointer-events-none">
+                    <circle r={7} strokeWidth={1.5} style={{ fill: 'hsl(var(--card))', stroke: FAIL_COLOR }} />
+                    <path d="M-2.5 -2.5 L2.5 2.5 M2.5 -2.5 L-2.5 2.5" strokeWidth={1.6} strokeLinecap="round" style={{ stroke: FAIL_COLOR }} />
+                    <animateMotion dur="1s" fill="freeze" keyPoints="0.5;0.5" keyTimes="0;1" calcMode="linear" path={path} />
+                </g>
+            )}
         </>
     )
 })

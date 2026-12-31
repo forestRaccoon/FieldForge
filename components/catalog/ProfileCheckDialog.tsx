@@ -358,7 +358,7 @@ export function ProfileCheckDialog({ open, onOpenChange, code, versions }: Profi
                                 </p>
                             ) : (
                                 <table className="w-full text-sm">
-                                    <thead className="sticky top-0 bg-muted/90 text-left text-[11px] uppercase tracking-wide text-muted-foreground backdrop-blur">
+                                    <thead className="sticky top-0 bg-muted/90 text-left text-xs font-medium text-muted-foreground backdrop-blur">
                                         <tr>
                                             <th className="px-3 py-1.5 font-medium">{t('check.col.parameter')}</th>
                                             <th className="px-3 py-1.5 font-medium">{t('check.col.address')}</th>

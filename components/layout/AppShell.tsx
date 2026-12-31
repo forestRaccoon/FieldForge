@@ -2,17 +2,20 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { FolderKanban, FolderOpen, Library, Settings } from 'lucide-react'
+import { FolderKanban, FolderOpen, Library, Monitor, Moon, Settings, Sun } from 'lucide-react'
 import { LOCALES } from '@core/models'
-import { countEdits, useLocaleStore, useProjectStore } from '@lib/stores'
+import { countEdits, useLocaleStore, useProjectStore, useTheme } from '@lib/stores'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
-import { Logo } from '@components/ui/logo'
+import { LogoMark } from '@components/ui/logo'
+import { Tip } from '@components/ui/tip'
 
+/** Рельс 56 px: разделы приложения, открытый проект, тема и язык. Место — холсту. */
 export function AppShell({ children }: { children: React.ReactNode }) {
     const { t, locale } = useTranslation()
     const pathname = usePathname()
     const setLocale = useLocaleStore((s) => s.setLocale)
+    const { theme, setTheme } = useTheme()
 
     // Открытый проект: к нему можно вернуться из каталога или настроек, ничего не потеряв
     const openId = useProjectStore((s) => (s.project ? s.projectId : null))
@@ -29,83 +32,97 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         { href: '/settings', icon: Settings, label: t('settings.title'), active: pathname.startsWith('/settings') },
     ]
 
+    // «Как в системе» переключается на противоположную той, что сейчас на экране
+    const shownDark = () => document.documentElement.classList.contains('dark')
+    const ThemeIcon = theme === 'system' ? Monitor : theme === 'dark' ? Moon : Sun
+    const nextLocale = LOCALES[(LOCALES.indexOf(locale) + 1) % LOCALES.length]
+
     return (
         <div className="flex h-screen w-full">
-            <aside className="flex w-56 shrink-0 flex-col border-r bg-card">
-                <div className="flex h-14 items-center border-b px-4">
-                    <Link href="/" className="inline-flex items-center" aria-label={t('app.name')}>
-                        <Logo height={36} alt={t('app.name')} />
-                    </Link>
-                </div>
+            <aside className="flex w-14 shrink-0 flex-col items-center gap-1 border-r bg-card py-2">
+                <Link
+                    href="/"
+                    aria-label={t('app.name')}
+                    className="mb-2 rounded-md p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+                >
+                    <LogoMark size={30} />
+                </Link>
 
-                <nav className="space-y-1 p-2">
+                <nav className="flex flex-col items-center gap-1">
                     {navItems.map((item) => (
-                        <NavLink key={item.href} href={item.href} active={item.active} icon={item.icon}>
-                            {item.label}
-                        </NavLink>
+                        <RailLink key={item.href} href={item.href} active={item.active} icon={item.icon} label={item.label} />
                     ))}
                 </nav>
 
-                {openHref && openName && (
-                    <div className="border-t p-2">
-                        <div className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                            {t('shell.openProject')}
-                        </div>
-                        <NavLink href={openHref} active={pathname === openHref} icon={FolderOpen}>
-                            <span className="truncate">{openName}</span>
-                            {unsaved && (
-                                <span
-                                    title={t('shell.unsaved')}
-                                    className="ml-auto h-2 w-2 shrink-0 rounded-full bg-status-warning"
-                                />
-                            )}
-                        </NavLink>
-                    </div>
-                )}
-
-                <div className="mt-auto flex items-center gap-1 border-t p-3 text-xs">
-                    <span className="mr-auto text-muted-foreground">{t('shell.language')}</span>
-                    {LOCALES.map((l) => (
-                        <button
-                            key={l}
-                            type="button"
-                            onClick={() => setLocale(l)}
-                            className={cn(
-                                'rounded px-2 py-1 font-medium uppercase transition-colors',
-                                l === locale ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:text-foreground'
-                            )}
-                        >
-                            {l}
-                        </button>
-                    ))}
+                <div className="mt-auto flex flex-col items-center gap-1">
+                    {openHref && openName && (
+                        <RailLink
+                            href={openHref}
+                            active={pathname === openHref}
+                            icon={FolderOpen}
+                            label={`${t('shell.openProject')}: ${openName}${unsaved ? ` — ${t('shell.unsaved').toLowerCase()}` : ''}`}
+                            dot={unsaved}
+                        />
+                    )}
+                    <div className="my-1 h-px w-8 bg-border" />
+                    <RailButton
+                        label={t(theme === 'system' ? 'shell.theme.system' : theme === 'dark' ? 'shell.theme.dark' : 'shell.theme.light')}
+                        onClick={() => setTheme(shownDark() ? 'light' : 'dark')}
+                    >
+                        <ThemeIcon className="h-[18px] w-[18px]" />
+                    </RailButton>
+                    <RailButton label={`${t('shell.language')}: ${nextLocale.toUpperCase()}`} onClick={() => setLocale(nextLocale)}>
+                        <span className="text-xs font-semibold uppercase">{locale}</span>
+                    </RailButton>
                 </div>
             </aside>
 
-            <main className="flex-1 overflow-auto">{children}</main>
+            <main className="min-w-0 flex-1 overflow-auto">{children}</main>
         </div>
     )
 }
 
-interface NavLinkProps {
+const RAIL_ITEM =
+    'group/tip relative flex h-10 w-10 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70'
+
+interface RailLinkProps {
     href: string
     active: boolean
     icon: React.ComponentType<{ className?: string }>
-    children: React.ReactNode
+    label: string
+    /** Жёлтая точка: есть несохранённое. */
+    dot?: boolean
 }
 
-function NavLink({ href, active, icon: Icon, children }: NavLinkProps) {
+function RailLink({ href, active, icon: Icon, label, dot }: RailLinkProps) {
     return (
         <Link
             href={href}
+            aria-label={label}
+            aria-current={active ? 'page' : undefined}
             className={cn(
-                'flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors',
-                active
-                    ? 'bg-accent font-medium text-accent-foreground'
-                    : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+                RAIL_ITEM,
+                active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
             )}
         >
-            <Icon className="h-4 w-4 shrink-0" />
-            {children}
+            {active && <span className="absolute -left-2 top-2 h-6 w-[3px] rounded-r bg-primary" />}
+            <Icon className="h-[18px] w-[18px]" />
+            {dot && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-status-warning ring-2 ring-card" />}
+            <Tip label={label} side="right" />
         </Link>
+    )
+}
+
+function RailButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+    return (
+        <button
+            type="button"
+            aria-label={label}
+            onClick={onClick}
+            className={cn(RAIL_ITEM, 'text-muted-foreground hover:bg-accent/60 hover:text-foreground')}
+        >
+            {children}
+            <Tip label={label} side="right" />
+        </button>
     )
 }

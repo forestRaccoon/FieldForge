@@ -8,6 +8,7 @@ import { describeError } from '@lib/i18n/errors'
 import { useLocaleStore } from '@lib/stores'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
+import { Button } from '@components/ui/button'
 import { Input } from '@components/ui/input'
 import { Label } from '@components/ui/label'
 import { Logo } from '@components/ui/logo'
@@ -39,18 +40,18 @@ export default function LoginPage() {
     }
 
     return (
-        <div className="relative flex min-h-full items-center justify-center overflow-hidden p-6 lg:justify-start lg:pl-[8vw]">
-            {/* Анимированная схема: сигналы бегут по дорожкам к окну входа */}
+        <div className="relative flex min-h-full items-center justify-center overflow-hidden bg-canvas p-6">
+            {/* Фон — сетка холста, как на схеме проекта */}
             <div
                 aria-hidden
-                className="pointer-events-none fixed inset-0 bg-[#04070F] bg-[url('/login-bg.svg')] bg-cover bg-[position:70%_center]"
+                className="pointer-events-none fixed inset-0"
+                style={{
+                    backgroundImage:
+                        'linear-gradient(hsl(var(--canvas-grid-minor)) 1px, transparent 1px), linear-gradient(90deg, hsl(var(--canvas-grid-minor)) 1px, transparent 1px)',
+                    backgroundSize: '24px 24px',
+                }}
             />
-            <form
-                onSubmit={submit}
-                className="relative w-full max-w-sm space-y-5 overflow-hidden rounded-2xl border border-cyan-300/15 bg-[#070D1C]/65 p-7 shadow-[0_0_80px_-20px_rgba(34,211,238,0.35)] backdrop-blur-xl"
-            >
-                {/* Светящаяся кромка сверху — в цветах логотипа */}
-                <div aria-hidden className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/70 to-transparent" />
+            <form onSubmit={submit} className="relative w-full max-w-sm space-y-5 rounded-lg border bg-card p-7 shadow-float">
 
                 {/* Меню приложения со сменой языка до входа скрыто — переключатель здесь */}
                 <div className="absolute right-3 top-3 flex gap-0.5 text-xs" aria-label={t('shell.language')}>
@@ -65,7 +66,7 @@ export default function LoginPage() {
                             aria-pressed={l === locale}
                             className={cn(
                                 'rounded px-2 py-1 font-medium uppercase transition-colors',
-                                l === locale ? 'bg-cyan-400/15 text-cyan-100' : 'text-muted-foreground hover:text-foreground'
+                                l === locale ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground'
                             )}
                         >
                             {l}
@@ -92,7 +93,7 @@ export default function LoginPage() {
                             onKeyUp={(e) => setCapsLock(e.getModifierState('CapsLock'))}
                             aria-invalid={error !== null}
                             aria-describedby="login-status"
-                            className="h-10 border-cyan-300/20 bg-black/30 pr-10 focus-visible:ring-cyan-400/60"
+                            className="h-10 pr-10"
                         />
                         <button
                             type="button"
@@ -113,21 +114,14 @@ export default function LoginPage() {
                     </div>
                 </div>
 
-                <button
-                    type="submit"
-                    disabled={busy || !password}
-                    className="flex h-10 w-full items-center justify-center gap-2 rounded-md bg-gradient-to-r from-cyan-500 to-blue-500 text-sm font-medium text-white shadow-[0_0_24px_-6px_rgba(34,211,238,0.6)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
-                >
+                <Button type="submit" size="lg" disabled={busy || !password} className="w-full">
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
                     {t('login.submit')}
-                </button>
+                </Button>
 
                 {host && (
-                    <div className="flex items-center justify-center gap-2 border-t border-white/5 pt-4 font-mono text-[11px] text-muted-foreground">
-                        <span className="relative flex h-2 w-2">
-                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-60 motion-reduce:animate-none" />
-                            <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-400" />
-                        </span>
+                    <div className="flex items-center justify-center gap-2 border-t pt-4 font-mono text-2xs text-muted-foreground">
+                        <span className="h-2 w-2 rounded-full bg-status-online" />
                         {t('login.server', { host })}
                     </div>
                 )}

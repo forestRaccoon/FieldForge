@@ -73,4 +73,8 @@ export const toolsRu = {
     'scan.again': 'Сканировать снова',
     'scan.sec': '{value} с',
     'scan.min': '{value} мин',
+
+    'props.section.link': 'Связь',
+    'props.section.settings': 'Настройки устройства',
+    'props.unwrittenHint': 'Открыть параметры, изменённые в проекте и ещё не записанные в устройство',
 } as const

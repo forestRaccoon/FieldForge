@@ -15,13 +15,13 @@ export const parameterEn: Translations<typeof parameterRu> = {
     'parameter.col.name': 'Name',
     'parameter.col.value': 'Value',
 
-    'parameter.search': 'Search by name, key or address',
+    'parameter.search': 'Name, key or address…',
     'parameter.clearSearch': 'Clear search',
     'parameter.found': 'Found: {count}',
     'parameter.expandAll': 'Expand all',
     'parameter.collapseAll': 'Collapse all',
-    'parameter.favoritesEmpty': 'No favorites yet. Star parameters from any section to collect them here.',
-    'parameter.favoriteAdd': 'Add to favorites',
+    'parameter.favoritesEmpty': 'No favorites yet. Star parameters from any section to collect them here; the first three also show on the device card on the canvas.',
+    'parameter.favoriteAdd': 'Add to favorites — the first three show on the canvas card',
     'parameter.favoritesClear': 'Clear favorites',
     'parameter.favoritesClearConfirm': 'Remove all parameters from this device’s favorites?',
     'parameter.favoriteRemove': 'Remove from favorites',
@@ -83,4 +83,9 @@ export const parameterEn: Translations<typeof parameterRu> = {
     'digits.position': 'Digit {position}',
     'digits.result': 'Resulting value',
     'digits.unknown': 'not described ({digit})',
+
+    'parameter.editedOnly': 'Changed only',
+    'parameter.editedOnlyHint': 'Parameters from all sections changed in the project and not yet written to the device',
+    'parameter.editedEmpty': 'No changed parameters — everything is written to the device',
+    'parameter.groups': 'Groups',
 }

@@ -1,6 +1,7 @@
 import {
     AppError,
     buildParameterIndex,
+    CARD_FAVORITES,
     decimalsOf,
     getEnvironmentFamily,
     getParameterScale,
@@ -300,9 +301,20 @@ export class DeviceRuntime {
     }
 
     async pollStatus(signal: AbortSignal): Promise<void> {
-        const parameter = this.getStatusParameter()
-        if (!parameter) return
-        await this.read([parameter], { priority: 'status', signal })
+        const status = this.getStatusParameter()
+        // Избранное с карточки схемы — тем же запросом, пока устройство отвечает; молчащее только проверяется на связь
+        const card = this.link === 'online' ? this.getCardParameters().filter((p) => p.key !== status?.key) : []
+        const parameters = status ? [status, ...card] : card
+        if (parameters.length === 0) return
+        await this.read(parameters, { priority: 'status', signal })
+    }
+
+    /** Первые CARD_FAVORITES избранных, которые устройство может отдать. */
+    private getCardParameters(): ProfileParameter[] {
+        return this.device.favorites.slice(0, CARD_FAVORITES).flatMap((key) => {
+            const p = this.getParameter(key)
+            return p && isReadable(p) && hasFamilyAddress(p, this.family) ? [p] : []
+        })
     }
 
     /** Устройство без связи опрашивается реже: молчащие устройства не занимают шину. */

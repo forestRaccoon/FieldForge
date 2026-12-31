@@ -31,7 +31,7 @@ export function DeviceCard({ model, onOpen }: DeviceCardProps) {
                     </div>
                     <div className="flex flex-wrap justify-center gap-1">
                         {protocols.map((p) => (
-                            <span key={p} className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            <span key={p} className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
                                 {PROTOCOL_INFO[p].label}
                             </span>
                         ))}
