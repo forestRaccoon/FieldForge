@@ -21,6 +21,7 @@ import { useTranslation } from '@/messages'
 import { ContextMenu } from '@components/canvas/ContextMenu'
 import { LogoMark } from '@components/ui/logo'
 import { Tip } from '@components/ui/tip'
+import { UpdateNotice } from './UpdateNotice'
 
 interface OpenItem {
     projectId: string
@@ -78,6 +79,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     return (
         <div className="flex h-screen w-full">
+            <UpdateNotice />
             <aside className="flex w-14 shrink-0 flex-col items-center gap-1 border-r bg-card py-2">
                 <Link
                     href="/"

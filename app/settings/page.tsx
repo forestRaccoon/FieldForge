@@ -1,14 +1,27 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { Download, FolderKanban, Languages, Library, SunMoon, Upload, type LucideIcon } from 'lucide-react'
+import {
+    AlertTriangle,
+    CircleCheck,
+    Download,
+    FolderKanban,
+    Languages,
+    Library,
+    Loader2,
+    RefreshCw,
+    RotateCw,
+    SunMoon,
+    Upload,
+    type LucideIcon,
+} from 'lucide-react'
 import { LOCALES, type Locale } from '@core/models'
 import { downloadFile, type ArchiveKind } from '@lib/api'
 import { useLocaleStore, useTheme } from '@lib/stores'
 import { THEMES, type Theme } from '@lib/theme'
-import { useErrorToast } from '@lib/hooks'
-import { cn } from '@lib/utils'
-import { useTranslation } from '@/messages'
+import { useAppUpdate, useErrorToast } from '@lib/hooks'
+import { cn, getDesktopBridge, releasePage, type AppUpdateState } from '@lib/utils'
+import { useTranslation, type Translate } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Logo } from '@components/ui/logo'
 import { ArchiveImportDialog } from '@components/settings/ArchiveImportDialog'
@@ -126,6 +139,7 @@ export default function SettingsPage() {
                         </span>
                     </div>
                     <p className="mt-3 max-w-xl text-sm text-muted-foreground">{t('settings.description')}</p>
+                    <UpdateRow />
                     <div className="mt-4 space-y-1 border-t pt-3 text-xs text-muted-foreground">
                         <div>
                             © 2026 {pkg.author.name} ·{' '}
@@ -152,6 +166,86 @@ export default function SettingsPage() {
     )
 }
 
+/** Обновление программы — только в приложении для Windows (electron/updater.cjs). */
+function UpdateRow() {
+    const { t, locale } = useTranslation()
+    const state = useAppUpdate()
+    if (!state) return null
+    const bridge = getDesktopBridge()
+    const busy = state.status === 'checking' || state.status === 'downloading'
+    const link = 'text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline'
+    const { icon, text, detail } = describeUpdate(state, t, locale)
+
+    return (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
+                <IconTile icon={icon} spin={busy} />
+                <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium">{t('update.title')}</div>
+                    <div className={cn('text-xs', state.status === 'error' ? 'text-status-warning' : 'text-muted-foreground')} aria-live="polite">
+                        {text}
+                    </div>
+                    {detail && <div className="mt-0.5 break-words text-2xs text-muted-foreground/80">{detail}</div>}
+                    {state.status === 'downloading' && (
+                        <div className="mt-2 h-1 max-w-xs overflow-hidden rounded-full bg-muted">
+                            <div className="h-full bg-primary transition-[width] duration-300" style={{ width: `${state.percent}%` }} />
+                        </div>
+                    )}
+                </div>
+            </div>
+            <div className="flex items-center gap-3">
+                {(state.status === 'ready' || state.status === 'error') && (
+                    <a href={releasePage(state.version)} target="_blank" rel="noreferrer" className={link}>
+                        {state.status === 'ready' ? t('update.whatsNew') : t('update.manual')}
+                    </a>
+                )}
+                {state.status === 'ready' ? (
+                    <Button size="sm" onClick={() => void bridge?.restartToUpdate()}>
+                        <RotateCw className="h-3.5 w-3.5" />
+                        {t('update.restart')}
+                    </Button>
+                ) : (
+                    <Button variant="outline" size="sm" disabled={busy} onClick={() => void bridge?.checkUpdate()}>
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        {t('update.check')}
+                    </Button>
+                )}
+            </div>
+        </div>
+    )
+}
+
+function describeUpdate(
+    state: AppUpdateState,
+    t: Translate,
+    locale: string
+): { icon: LucideIcon; text: string; detail?: string } {
+    switch (state.status) {
+        case 'checking':
+            return { icon: Loader2, text: t('update.checking') }
+        case 'latest': {
+            const time = new Date(state.checkedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+            return { icon: CircleCheck, text: t('update.latest', { time }) }
+        }
+        case 'downloading':
+            return state.unpacking
+                ? { icon: Loader2, text: t('update.unpacking', { version: state.version }) }
+                : { icon: Download, text: t('update.downloading', { version: state.version, percent: state.percent }) }
+        case 'ready':
+            return {
+                icon: Download,
+                text: t('update.readyRow', { version: state.version }),
+                detail: state.failed ? t('update.failedRow', { reason: state.failed }) : undefined,
+            }
+        case 'updated':
+            return { icon: CircleCheck, text: t('update.updated', { version: state.version }) }
+        case 'error':
+            return { icon: AlertTriangle, text: t(`update.error.${state.code}`, { version: state.version ?? '' }), detail: state.detail }
+        default:
+            return { icon: RefreshCw, text: t('update.auto') }
+    }
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
     return (
         <section className="mb-8">
@@ -161,10 +255,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     )
 }
 
-function IconTile({ icon: Icon }: { icon: LucideIcon }) {
+function IconTile({ icon: Icon, spin = false }: { icon: LucideIcon; spin?: boolean }) {
     return (
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
-            <Icon className="h-4 w-4" />
+            <Icon className={cn('h-4 w-4', spin && Icon === Loader2 && 'animate-spin')} />
         </span>
     )
 }

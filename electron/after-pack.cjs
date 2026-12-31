@@ -11,7 +11,7 @@ exports.default = async function afterPack(context) {
     const app = path.join(context.appOutDir, 'resources', 'app')
     const files = [
         ...fs.readdirSync(path.join(app, 'scripts')).filter((f) => f.endsWith('.mjs')).map((f) => path.join(app, 'scripts', f)),
-        path.join(app, 'electron', 'main.cjs'),
+        ...['main.cjs', 'updater.cjs', 'preload.cjs'].map((f) => path.join(app, 'electron', f)),
     ]
     for (const file of files) {
         const source = fs.readFileSync(file, 'utf-8').replace(/^#!.*\n/, '')

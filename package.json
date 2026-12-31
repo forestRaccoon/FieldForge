@@ -1,6 +1,6 @@
 {
   "name": "field-forge",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Конфигуратор Modbus-устройств",
   "author": {
@@ -83,7 +83,8 @@
       "!**/*.map",
       "!.next-prod/types/**/*",
       "!electron/make-icon.mjs",
-      "!electron/after-pack.cjs"
+      "!electron/after-pack.cjs",
+      "!electron/__checks__/**"
     ],
     "win": {
       "target": [

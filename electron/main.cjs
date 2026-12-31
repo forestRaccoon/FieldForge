@@ -1,12 +1,13 @@
 // FieldForge для Windows: окно Electron и сервер приложения в дочернем процессе.
 // Сервер — тот же scripts/serve.mjs, что `npm start`: пароль для сети, перезапуск из настроек работают как есть.
 // Запускается на свободном порту под Node из Electron (ELECTRON_RUN_AS_NODE), данные — %APPDATA%\field-forge.
-const { app, BrowserWindow, dialog, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
 const { spawn, execFile } = require('node:child_process')
 const fs = require('node:fs')
 const http = require('node:http')
 const net = require('node:net')
 const path = require('node:path')
+const updater = require('./updater.cjs')
 
 const START_TIMEOUT_MS = 90_000
 const SPLASH = `<body style="margin:0;height:100vh;display:grid;place-items:center;background:#0b0f17;color:#94a3b8;
@@ -82,6 +83,7 @@ const WINDOW_OPTIONS = {
     icon: path.join(__dirname, 'icon.ico'),
     autoHideMenuBar: true,
     backgroundColor: '#0b0f17',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs') },
 }
 
 let origin = null
@@ -111,6 +113,8 @@ function setupWindow(w) {
             .executeJavaScript('window.fieldforgeConfirmClose ? window.fieldforgeConfirmClose() : true')
             .then((close) => {
                 if (close && !w.isDestroyed()) w.destroy()
+                // Закрытие отменили — «перезапустить для обновления» тоже
+                if (!close) updater.requestRestart(false)
             })
             .catch(() => undefined)
     })
@@ -153,6 +157,28 @@ async function confirmQuit() {
     return true
 }
 
+// --- обновление (electron/updater.cjs): страницы спрашивают через electron/preload.cjs ---
+
+/** Запрос только со своих страниц: окно, ушедшее по ссылке на чужой сайт, мостом не воспользуется. */
+function trusted(event) {
+    return Boolean(origin) && (event.senderFrame?.url ?? '').startsWith(origin)
+}
+
+ipcMain.handle('update:get', (e) => (trusted(e) ? updater.getState() : null))
+ipcMain.handle('update:check', (e) => (trusted(e) ? updater.check(true) : null))
+ipcMain.handle('update:restart', (e) => {
+    if (!trusted(e) || updater.getState().status !== 'ready') return false
+    updater.requestRestart(true)
+    // Как будто окна закрыл пользователь: несохранённое спросит каждое окно, потом — фоновые проекты (before-quit)
+    for (const w of BrowserWindow.getAllWindows()) w.close()
+    return true
+})
+
+function sendUpdate(state, notice) {
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('update:state', state)
+    if (notice) (win ?? BrowserWindow.getAllWindows()[0])?.webContents.send('update:notice', state)
+}
+
 async function createMainWindow() {
     win = new BrowserWindow(WINDOW_OPTIONS)
     setupWindow(win)
@@ -175,6 +201,7 @@ app.whenReady().then(async () => {
         await waitReady(`http://127.0.0.1:${port}/`)
         origin = `http://127.0.0.1:${port}`
         await win?.loadURL(`${origin}/`)
+        updater.start(sendUpdate)
     } catch (e) {
         dialog.showErrorBox('FieldForge', e instanceof Error ? e.message : String(e))
         quitConfirmed = true
@@ -194,8 +221,12 @@ app.on('before-quit', (e) => {
         if (ok) {
             quitConfirmed = true
             app.quit()
-        } else if (BrowserWindow.getAllWindows().length === 0) {
-            void createMainWindow()
+        } else {
+            updater.requestRestart(false)
+            if (BrowserWindow.getAllWindows().length === 0) void createMainWindow()
         }
     })
 })
+
+// Окна закрыты, выход решён: скачанное обновление ставится после выхода (ждёт и сервер — он держит файлы программы)
+app.on('will-quit', () => updater.installOnQuit([process.pid, server?.pid]))
