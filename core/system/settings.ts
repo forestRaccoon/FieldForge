@@ -4,6 +4,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import { getDataDir } from '@core/config/paths'
+import { writeFileAtomic } from '@core/utils/files'
 
 // =============================================================================
 // НАСТРОЙКИ ПРИЛОЖЕНИЯ (на этом компьютере): data/settings.json
@@ -47,10 +48,7 @@ export async function readAppSettings(): Promise<AppSettings> {
 }
 
 export async function writeAppSettings(settings: AppSettings): Promise<void> {
-    await fs.mkdir(getDataDir(), { recursive: true })
-    const tmp = `${settingsPath()}.tmp`
-    await fs.writeFile(tmp, JSON.stringify(settings, null, 4))
-    await fs.rename(tmp, settingsPath())
+    await writeFileAtomic(settingsPath(), JSON.stringify(settings, null, 4))
 }
 
 /** Как сервер запущен сейчас: через scripts/serve.mjs и с каким адресом. */

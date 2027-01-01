@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { connectionRu } from '../ru/connection'
+import type { Translations } from '@/messages/types'
+import type { connectionRu } from '@/messages/ru/connection'
 
 export const connectionEn: Translations<typeof connectionRu> = {
     'connection.state.stopped': 'Disconnected',

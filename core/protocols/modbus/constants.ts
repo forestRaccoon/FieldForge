@@ -20,8 +20,11 @@ export const READ_FC: Record<ModbusArea, number> = {
 
 /** MEI type для Read Device Identification. */
 export const MEI_READ_DEVICE_ID = 0x0e
-/** Read Device ID code: 0x01 — basic (потоком). */
-export const READ_DEVICE_ID_BASIC = 0x01
+/**
+ * Read Device ID code 0x02 — regular (потоком): базовые объекты и ProductName (0x04), по которому сверяется модель.
+ * Устройство только с базовыми объектами по спецификации отвечает на 02 своими базовыми; не ответило — опознание по отпечатку.
+ */
+export const READ_DEVICE_ID_REGULAR = 0x02
 
 export const EXCEPTION_NAMES: Record<number, string> = {
     0x01: 'функция не поддерживается',

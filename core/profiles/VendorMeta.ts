@@ -3,6 +3,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { LocalizedSchema } from '@core/models'
 import { getVendorDir, assertSafeSegment } from '@core/config/paths'
+import { writeFileAtomic } from '@core/utils/files'
 import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('VendorMeta')
@@ -68,12 +69,7 @@ export async function loadVendorMeta(vendorCode: string): Promise<VendorMeta | n
 
 export async function saveVendorMeta(meta: VendorMeta): Promise<void> {
     const parsed = VendorMetaSchema.parse(meta)
-    const dir = getVendorDir(parsed.code)
-    await fs.mkdir(dir, { recursive: true })
-    const filePath = path.join(dir, VENDOR_META_FILE)
-    const tmp = `${filePath}.tmp`
-    await fs.writeFile(tmp, JSON.stringify(parsed, null, 2), 'utf-8')
-    await fs.rename(tmp, filePath)
+    await writeFileAtomic(path.join(getVendorDir(parsed.code), VENDOR_META_FILE), JSON.stringify(parsed, null, 2))
     log.info(`Сохранены метаданные вендора: ${parsed.code}`)
 }
 

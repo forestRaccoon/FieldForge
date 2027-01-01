@@ -52,6 +52,31 @@ export function getRtuFrameLength(buf: Uint8Array): number | null {
     }
 }
 
+/**
+ * Полная длина RTU-кадра запроса — для сервера (стенд связи).
+ * null — байтов пока мало; -1 — функция неизвестна (кадр отбросит пауза на линии).
+ */
+export function getRtuRequestLength(buf: Uint8Array): number | null {
+    if (buf.length < 2) return null
+    switch (buf[1]) {
+        case FC.READ_COILS:
+        case FC.READ_DISCRETE_INPUTS:
+        case FC.READ_HOLDING_REGISTERS:
+        case FC.READ_INPUT_REGISTERS:
+        case FC.WRITE_SINGLE_COIL:
+        case FC.WRITE_SINGLE_REGISTER:
+            return 8
+        case 0x0f:
+        case FC.WRITE_MULTIPLE_REGISTERS:
+            // [unit][fc][start×2][count×2][n][data×n][crc×2]
+            return buf.length < 7 ? null : 9 + buf[6]
+        case FC.ENCAPSULATED_INTERFACE:
+            return 7 // [unit][fc][mei][code][object][crc×2]
+        default:
+            return -1
+    }
+}
+
 /** Межкадровая пауза: 3.5 символа; выше 19200 бод — фиксированные 1.75 мс (спецификация). */
 export function getRtuSilenceMs(o: { baudRate: number; dataBits: number; parity: string; stopBits: number }): number {
     if (o.baudRate > 19200) return 2

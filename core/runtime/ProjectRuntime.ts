@@ -59,6 +59,7 @@ import type { DeviceRuntime } from './DeviceRuntime'
 import { EnvironmentRuntime } from './EnvironmentRuntime'
 import { toErrorPayload } from './errors'
 import { portClaims } from './portClaims'
+import { onShutdown } from './shutdown'
 import {
     AddDeviceRequestSchema,
     ByteOrderRequestSchema,
@@ -1450,23 +1451,10 @@ class ProjectRuntimeRegistry {
 }
 
 const REGISTRY_KEY = Symbol.for('field-forge.projectRuntimes')
-const SHUTDOWN_KEY = Symbol.for('field-forge.shutdownHook')
-const g = globalThis as unknown as { [REGISTRY_KEY]?: ProjectRuntimeRegistry; [SHUTDOWN_KEY]?: boolean }
+const g = globalThis as unknown as { [REGISTRY_KEY]?: ProjectRuntimeRegistry }
 
 export const projectRuntimes: ProjectRuntimeRegistry = g[REGISTRY_KEY] ?? (g[REGISTRY_KEY] = new ProjectRuntimeRegistry())
 
-/** Освобождаем COM-порты при остановке сервера (иначе на Windows они остаются занятыми). */
-if (!g[SHUTDOWN_KEY]) {
-    g[SHUTDOWN_KEY] = true
-    const shutdown = () => {
-        const timer = setTimeout(() => process.exit(0), 3000)
-        void projectRuntimes.closeAll().finally(() => {
-            clearTimeout(timer)
-            process.exit(0)
-        })
-    }
-    process.once('SIGINT', shutdown)
-    process.once('SIGTERM', shutdown)
-}
+onShutdown('projects', () => projectRuntimes.closeAll())
 
 export type ProjectRuntime = ProjectRuntimeImpl

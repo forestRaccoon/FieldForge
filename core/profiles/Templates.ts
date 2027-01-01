@@ -12,6 +12,7 @@ import {
 } from '@core/models'
 import { getDeviceDir } from '@core/config/paths'
 import { isDefaultValue, validateValue } from '@core/values'
+import { writeFileAtomic } from '@core/utils/files'
 import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('Templates')
@@ -111,10 +112,7 @@ function withLock<T>(code: string, fn: () => Promise<T>): Promise<T> {
 }
 
 async function writeTemplate(code: string, t: ConfigTemplate): Promise<void> {
-    const file = templatePath(code, t.id)
-    await fs.mkdir(path.dirname(file), { recursive: true })
-    await fs.writeFile(`${file}.tmp`, JSON.stringify(t, null, 4))
-    await fs.rename(`${file}.tmp`, file)
+    await writeFileAtomic(templatePath(code, t.id), JSON.stringify(t, null, 4))
 }
 
 /** По имени, без учёта регистра. Повреждённые файлы пропускаются. */

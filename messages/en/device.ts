@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { deviceRu } from '../ru/device'
+import type { Translations } from '@/messages/types'
+import type { deviceRu } from '@/messages/ru/device'
 
 export const deviceEn: Translations<typeof deviceRu> = {
     'device.selectHint': 'Select a device in the list on the left',

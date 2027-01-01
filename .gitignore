@@ -35,3 +35,7 @@ Thumbs.db
 npm-debug.log*
 # Сборки Electron (portable .exe)
 /dist
+
+# Закрытый ключ подписи обновлений: репозиторий публичный, ключ не коммитим никогда
+/signing/
+*.key.pem

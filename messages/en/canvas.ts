@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { canvasRu } from '../ru/canvas'
+import type { Translations } from '@/messages/types'
+import type { canvasRu } from '@/messages/ru/canvas'
 
 export const canvasEn: Translations<typeof canvasRu> = {
     'canvas.host': 'PC',

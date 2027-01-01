@@ -235,7 +235,7 @@ interface EnumEditorProps {
     onCommit: (value: ParameterValue) => void
 }
 
-function EnumEditor({ parameter, value, editable, onCommit }: EnumEditorProps) {
+export function EnumEditor({ parameter, value, editable, onCommit }: EnumEditorProps) {
     const { t, locale } = useTranslation()
 
     if (!editable) {
@@ -280,7 +280,7 @@ interface InlineEditorProps {
     onCommit: (value: ParameterValue) => void
 }
 
-function InlineEditor({ parameter, value, editable, onCommit }: InlineEditorProps) {
+export function InlineEditor({ parameter, value, editable, onCommit }: InlineEditorProps) {
     const { t } = useTranslation()
     const [editing, setEditing] = useState(false)
     const [draft, setDraft] = useState('')

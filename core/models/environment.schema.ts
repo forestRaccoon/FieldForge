@@ -2,10 +2,9 @@ import { z } from 'zod'
 import { UuidSchema, SlaveIdSchema, PortSchema } from './common.schema'
 import { BACNET_MAX_INSTANCE, MODBUS_MAX_READ_REGISTERS } from './address.schema'
 import { Ipv4Schema } from './net'
-import { PROTOCOLS, type Protocol } from './protocol'
+import type { Protocol } from './protocol'
 import { CanLinkSchema, IpLinkSchema, SerialLinkSchema } from './link.schema'
 
-export const ENVIRONMENT_KINDS = PROTOCOLS
 export type EnvironmentKind = Protocol
 
 // =============================================================================

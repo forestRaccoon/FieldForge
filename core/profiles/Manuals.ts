@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { AppError, SemverSchema, compareSemver } from '@core/models'
 import { getDeviceDir } from '@core/config/paths'
 import { saveStream } from '@core/system/archive'
+import { writeFileAtomic } from '@core/utils/files'
 import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('Manuals')
@@ -76,11 +77,7 @@ async function readIndex(code: string): Promise<Manual[]> {
 }
 
 async function writeIndex(code: string, manuals: Manual[]): Promise<void> {
-    const dir = modelDir(code)
-    await fs.mkdir(dir, { recursive: true })
-    const file = path.join(dir, 'index.json')
-    await fs.writeFile(`${file}.tmp`, JSON.stringify({ manuals }, null, 4))
-    await fs.rename(`${file}.tmp`, file)
+    await writeFileAtomic(path.join(modelDir(code), 'index.json'), JSON.stringify({ manuals }, null, 4))
 }
 
 /** Новые сверху. */

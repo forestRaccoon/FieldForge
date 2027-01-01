@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { setupRu } from '../ru/setup'
+import type { Translations } from '@/messages/types'
+import type { setupRu } from '@/messages/ru/setup'
 
 export const setupEn: Translations<typeof setupRu> = {
     'home.subtitle': 'Projects are stored on this computer',

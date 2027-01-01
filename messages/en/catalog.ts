@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { catalogRu } from '../ru/catalog'
+import type { Translations } from '@/messages/types'
+import type { catalogRu } from '@/messages/ru/catalog'
 
 export const catalogEn: Translations<typeof catalogRu> = {
     'catalog.subtitle': 'Device profiles: parameters, addresses and identification',

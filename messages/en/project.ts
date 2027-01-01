@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { projectRu } from '../ru/project'
+import type { Translations } from '@/messages/types'
+import type { projectRu } from '@/messages/ru/project'
 
 export const projectEn: Translations<typeof projectRu> = {
     'project.back': 'Back to projects',

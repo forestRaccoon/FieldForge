@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { toolsRu } from '../ru/tools'
+import type { Translations } from '@/messages/types'
+import type { toolsRu } from '@/messages/ru/tools'
 
 export const toolsEn: Translations<typeof toolsRu> = {
     'props.state': 'State',

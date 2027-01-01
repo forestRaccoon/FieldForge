@@ -1,5 +1,5 @@
 import { DeviceExceptionError, ProtocolError } from '../errors'
-import { EXCEPTION_NAMES, FC, MEI_READ_DEVICE_ID, READ_DEVICE_ID_BASIC } from './constants'
+import { EXCEPTION_NAMES, FC, MEI_READ_DEVICE_ID, READ_DEVICE_ID_REGULAR } from './constants'
 
 // =============================================================================
 // ЗАПРОСЫ
@@ -28,7 +28,7 @@ export function writeRegistersRequest(address: number, values: number[]): Uint8A
 
 /** Запрос из 4 байт: FC, MEI, ReadDevIdCode, ObjectId. */
 export function readDeviceIdRequest(objectId: number): Uint8Array {
-    return new Uint8Array([FC.ENCAPSULATED_INTERFACE, MEI_READ_DEVICE_ID, READ_DEVICE_ID_BASIC, objectId])
+    return new Uint8Array([FC.ENCAPSULATED_INTERFACE, MEI_READ_DEVICE_ID, READ_DEVICE_ID_REGULAR, objectId])
 }
 
 // =============================================================================

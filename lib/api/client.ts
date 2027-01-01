@@ -196,7 +196,3 @@ export function sendFile<T>(
         xhr.send(file)
     })
 }
-
-export function encodeSegment(value: string): string {
-    return encodeURIComponent(value)
-}

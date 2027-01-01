@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { diagnosticsRu } from '../ru/diagnostics'
+import type { Translations } from '@/messages/types'
+import type { diagnosticsRu } from '@/messages/ru/diagnostics'
 
 export const diagnosticsEn: Translations<typeof diagnosticsRu> = {
     'diag.title': 'Line diagnostics',

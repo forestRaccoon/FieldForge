@@ -2,6 +2,7 @@
 // установка после выхода из программы. electron-updater на Windows обновляет только установщик NSIS — поэтому своё.
 // Новая версия распаковывается рядом с папкой программы (тот же диск), после выхода PowerShell меняет папки
 // двумя переименованиями и при неудаче возвращает старую. Данные (%APPDATA%\field-forge) не трогаются.
+// Ставятся только выпуски с подписью <zip>.sig от ключа выпуска (UPDATE_KEY).
 const { spawn } = require('node:child_process')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
@@ -15,7 +16,13 @@ const { app, net } = process.versions.electron ? require('electron') : {}
 const REPO = 'forestRaccoon/FieldForge'
 const FIRST_CHECK_MS = 30_000
 const CHECK_EVERY_MS = 4 * 60 * 60_000
-const ASSET = /^FieldForge-.+-win-x64\.zip$/
+const MAX_SIGNATURE_BYTES = 4096
+
+// Открытый ключ подписи выпусков (ed25519). Закрытый — только у выпускающего: не в репозитории и не на GitHub,
+// поэтому чужой релиз (утёк токен, взломан аккаунт) не установится
+const UPDATE_KEY = crypto.createPublicKey(`-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAxCsSnn+G4lmKCeVenL+/y5Qdlj05ZeLH6NKxeivTztw=
+-----END PUBLIC KEY-----`)
 
 /** 'v0.0.12' → [0, 0, 12]; не x.y.z — null (такие теги не рассматриваются). */
 function parseVersion(text) {
@@ -29,22 +36,57 @@ function isNewer(a, b) {
     return false
 }
 
-/** Самый новый релиз с zip для Windows новее current, иначе null. Черновики пропускаются, пре-релизы — нет: пока все выпуски такие. */
+const httpsAsset = (a, maxSize = Infinity) =>
+    a && String(a.browser_download_url).startsWith('https://') && a.size > 0 && a.size <= maxSize ? a.browser_download_url : null
+
+/**
+ * Самый новый релиз новее current с zip своей версии (FieldForge-<тег>-win-x64.zip), иначе null.
+ * Черновики пропускаются, пре-релизы — нет: пока все выпуски такие. sigUrl — подпись <zip>.sig или null.
+ */
 function pickUpdate(releases, current) {
     let best = null
     let bestVersion = parseVersion(current)
     for (const r of Array.isArray(releases) ? releases : []) {
         const v = parseVersion(r?.tag_name)
-        const asset = Array.isArray(r?.assets) ? r.assets.find((a) => ASSET.test(a?.name ?? '')) : null
-        if (r.draft || !v || !asset || !bestVersion || !isNewer(v, bestVersion)) continue
-        if (!String(asset.browser_download_url).startsWith('https://') || !(asset.size > 0)) continue
+        if (r?.draft || !v || !bestVersion || !isNewer(v, bestVersion)) continue
+        // Имя zip — из тега: подписанный старый архив под новым тегом не пройдёт сверку имени в подписи
+        const name = `FieldForge-${v.join('.')}-win-x64.zip`
+        const assets = Array.isArray(r.assets) ? r.assets : []
+        const zip = assets.find((a) => a?.name === name)
+        const url = httpsAsset(zip)
+        if (!url) continue
         bestVersion = v
-        best = { version: v.join('.'), url: asset.browser_download_url, size: asset.size, digest: asset.digest ?? null }
+        const sigUrl = httpsAsset(assets.find((a) => a?.name === `${name}.sig`), MAX_SIGNATURE_BYTES)
+        best = { version: v.join('.'), name, url, size: zip.size, sigUrl }
     }
     return best
 }
 
-/** Скачивает файл, сверяя размер и sha256 (digest GitHub — «sha256:…»). onProgress — доля 0…1. */
+/** Что подписывается: имя архива, размер и sha256. Тем же форматом подписывает скрипт выпуска. */
+function signedMessage(file, size, sha256) {
+    return Buffer.from(`FieldForge update\n${file}\n${size}\n${sha256}`)
+}
+
+/** Подпись <zip>.sig (JSON { file, size, sha256, signature }) сверяется с архивом из релиза. Возвращает «sha256:…» для загрузки. */
+function verifySignature(sig, update, key = UPDATE_KEY) {
+    const ok =
+        sig?.file === update.name &&
+        sig.size === update.size &&
+        /^[0-9a-f]{64}$/.test(String(sig.sha256)) &&
+        typeof sig.signature === 'string' &&
+        crypto.verify(null, signedMessage(sig.file, sig.size, sig.sha256), key, Buffer.from(sig.signature, 'base64'))
+    if (!ok) throw new Error('подпись обновления не совпала')
+    return `sha256:${sig.sha256}`
+}
+
+async function fetchSignature(fetchImpl, sigUrl) {
+    if (!sigUrl) throw new Error('у выпуска нет подписи')
+    const res = await fetchImpl(sigUrl)
+    if (!res.ok) throw new Error(`подпись: HTTP ${res.status}`)
+    return JSON.parse((await res.text()).slice(0, MAX_SIGNATURE_BYTES))
+}
+
+/** Скачивает файл, сверяя размер и sha256 из подписи («sha256:…»). onProgress — доля 0…1. */
 async function downloadVerified(fetchImpl, { url, size, digest }, file, onProgress) {
     const res = await fetchImpl(url)
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
@@ -60,7 +102,7 @@ async function downloadVerified(fetchImpl, { url, size, digest }, file, onProgre
     })
     await pipeline(Readable.fromWeb(res.body), meter, fs.createWriteStream(file))
     if (received !== size) throw new Error(`получено ${received} байт из ${size}`)
-    if (digest && digest !== `sha256:${hash.digest('hex')}`) throw new Error('контрольная сумма архива не совпала')
+    if (digest !== `sha256:${hash.digest('hex')}`) throw new Error('контрольная сумма архива не совпала')
 }
 
 // Скрипты PowerShell — только ASCII; пути приходят в переменных окружения (кириллица в путях не портится)
@@ -224,9 +266,11 @@ async function check(manual) {
         fs.mkdirSync(p.work, { recursive: true })
 
         phase = 'download'
+        const fetchImpl = net.fetch.bind(net)
+        const digest = verifySignature(await fetchSignature(fetchImpl, update.sigUrl), update)
         const zip = path.join(p.work, `FieldForge-${version}.zip`)
         let shown = -1
-        await downloadVerified(net.fetch.bind(net), update, zip, (part) => {
+        await downloadVerified(fetchImpl, { ...update, digest }, zip, (part) => {
             const percent = Math.floor(part * 100)
             if (percent !== shown) setState({ status: 'downloading', version, percent: (shown = percent) })
         })
@@ -304,6 +348,9 @@ module.exports = {
     parseVersion,
     isNewer,
     pickUpdate,
+    signedMessage,
+    verifySignature,
+    fetchSignature,
     downloadVerified,
     powershellArgs,
     EXTRACT_PS,

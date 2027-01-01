@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import {
     Activity,
     BookOpen,
+    Cable,
     ClipboardCheck,
     Download,
     Home,
@@ -137,6 +138,7 @@ export function CommandPalette({
         const app = t('cmd.group.app')
         add({ id: 'home', label: t('cmd.home'), group: app, icon: Home }, () => router.push('/'))
         add({ id: 'catalog', label: t('cmd.catalog'), group: app, icon: BookOpen }, () => router.push('/catalog'))
+        add({ id: 'bench', label: t('bench.title'), group: app, icon: Cable }, () => router.push('/bench'))
         add({ id: 'settings', label: t('cmd.settings'), group: app, icon: Settings }, () => router.push('/settings'))
         add({ id: 'theme-light', label: t('cmd.theme.light'), group: app, icon: Sun }, () => setTheme('light'))
         add({ id: 'theme-dark', label: t('cmd.theme.dark'), group: app, icon: Moon }, () => setTheme('dark'))

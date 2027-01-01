@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { commonRu } from '../ru/common'
+import type { Translations } from '@/messages/types'
+import type { commonRu } from '@/messages/ru/common'
 
 export const commonEn: Translations<typeof commonRu> = {
     'app.name': 'FieldForge',

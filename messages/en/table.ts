@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { tableRu } from '../ru/table'
+import type { Translations } from '@/messages/types'
+import type { tableRu } from '@/messages/ru/table'
 
 export const tableEn: Translations<typeof tableRu> = {
     'cell.writeOne': 'Write this parameter only',

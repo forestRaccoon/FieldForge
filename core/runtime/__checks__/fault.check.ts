@@ -1,10 +1,11 @@
-// Самопроверка аварии (status.fault) и прогресса записи. npx tsx core/runtime/__checks__/fault.check.ts
+// Самопроверка аварии (status.fault), защиты и прогресса записи. npx tsx core/runtime/__checks__/fault.check.ts
 import assert from 'node:assert/strict'
 import { EnvironmentSchema, parseProfileDocument, type AttachedDevice } from '@core/models'
 import type { ProtocolDriver, ReadOutcome, RequestOptions, WriteOutcome } from '@core/protocols'
 import type { DeviceRuntime } from '@core/runtime/DeviceRuntime'
 import { EnvironmentRuntime } from '@core/runtime/EnvironmentRuntime'
 import type { RuntimeEvent } from '@core/runtime/types'
+import { prepareWrites } from '@core/runtime/write'
 
 const L = (s: string) => ({ ru: s, en: s })
 const u16 = { kind: 'int', size: 2, signed: false }
@@ -18,7 +19,15 @@ async function main() {
         type: L('VFD'), protocols: ['modbus-tcp'], defaults: { modbus: { slaveId: 1 } },
         status: { source: 'state', mode: 'value', data: [1], fault: { source: 'state', mode: 'value', data: [4], code: 'err' } },
         monitoring: { groups: [{ id: 'g', name: L('G') }], parameters: [param('state', 1), param('err', 2)] },
-        configuration: { groups: [{ id: 'g', name: L('G') }], parameters: [param('a', 10, 'rw'), param('b', 11, 'rw'), param('c', 12, 'rw')] },
+        configuration: {
+            groups: [{ id: 'g', name: L('G') }],
+            parameters: [
+                param('a', 10, 'rw'), param('b', 11, 'rw'), param('c', 12, 'rw'),
+                { ...param('motor', 13, 'rw'), editMode: 'stop' },
+                { ...param('addr', 14, 'rw'), connectionRole: 'modbus.slaveId' },
+                { ...param('baud', 15, 'rw'), connectionRole: 'modbus.rtu.baudRate' },
+            ],
+        },
     })
     assert.ok(parsed.ok, JSON.stringify(!parsed.ok && parsed.issues))
     const profile = parsed.profile
@@ -61,10 +70,25 @@ async function main() {
     const dev = (rt as unknown as { devices: Map<string, DeviceRuntime> }).devices.get(device.id)!
     const signal = new AbortController().signal
 
+    // Защита записи: «только в останове» при неизвестном состоянии — только с force; адрес — последним, после настроек линии
+    assert.equal(prepareWrites(dev, { motor: 1 }, false).errors.motor?.params?.state, 'unknown')
+    assert.equal(prepareWrites(dev, { motor: 1 }, true).items.length, 1)
+    const order = prepareWrites(dev, { addr: 5, baud: 2, a: 1 }, false).items.map((i) => i.parameter.key)
+    assert.deepEqual(order, ['a', 'baud', 'addr'])
+
     // Первый опрос — только статус (связь неизвестна); ответ есть — на связи, аварии нет
     await dev.pollStatus(signal)
     assert.deepEqual(reads.at(-1), ['state'])
     assert.equal(dev.getState().fault, false)
+    assert.deepEqual(prepareWrites(dev, { motor: 1 }, false).errors, {}, 'привод стоит — можно')
+
+    // Привод работает — нельзя даже с force
+    state = 1
+    await dev.pollStatus(signal)
+    assert.equal(dev.getState().run, 'running')
+    assert.equal(prepareWrites(dev, { motor: 1 }, true).errors.motor?.params?.state, 'running')
+    state = 3
+    await dev.pollStatus(signal)
 
     // Слово состояния = 4 — авария; со следующего опроса читается и код аварии
     state = 4

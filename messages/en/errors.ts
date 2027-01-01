@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { errorsRu } from '../ru/errors'
+import type { Translations } from '@/messages/types'
+import type { errorsRu } from '@/messages/ru/errors'
 
 export const errorsEn: Translations<typeof errorsRu> = {
     'error.code.bad-request': 'Invalid request',

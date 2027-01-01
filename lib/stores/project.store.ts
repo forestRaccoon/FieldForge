@@ -144,9 +144,6 @@ const INITIAL: ProjectData = {
     drift: {},
 }
 
-/** Пустой объект для селекторов: стабильная ссылка, без лишних перерисовок. */
-export const EMPTY_RECORD: Record<string, never> = Object.freeze({}) as Record<string, never>
-
 function setInner<T>(map: DeviceMap<T>, deviceId: string, inner: Record<string, T>): DeviceMap<T> {
     const next = { ...map }
     if (Object.keys(inner).length === 0) delete next[deviceId]

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { AppError } from '@core/models'
 import { getDeviceDir } from '@core/config/paths'
+import { writeFileAtomic } from '@core/utils/files'
 import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('DeviceImage')
@@ -92,12 +93,9 @@ export async function saveImageIn(dir: string, base: string, file: SaveImageFile
         throw new AppError('bad-request', `Файл больше ${MAX_DEVICE_IMAGE_SIZE / 1024} КБ`)
     }
 
-    await fs.mkdir(dir, { recursive: true })
     const fileName = `${base}.${ext}`
     const filePath = path.join(dir, fileName)
-    const tmp = `${filePath}.tmp`
-    await fs.writeFile(tmp, file.buffer)
-    await fs.rename(tmp, filePath)
+    await writeFileAtomic(filePath, file.buffer)
 
     for (const other of IMAGE_EXTENSIONS) {
         if (other === ext) continue

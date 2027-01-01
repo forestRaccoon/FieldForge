@@ -512,10 +512,6 @@ export function getLineBands(project: TopologyInput, positionOf: (id: string) =>
     })
 }
 
-export function isDeviceIdentified(device: ProjectDevice): device is ProjectDevice & { profileRef: string } {
-    return device.profileRef !== null
-}
-
 export function getUsedProfileKeys(project: Project): string[] {
     const keys = new Set<string>()
     for (const d of project.devices) if (d.profileRef) keys.add(d.profileRef)

@@ -10,6 +10,7 @@ import {
     type Project,
 } from '@core/models'
 import { getProjectFilePath, getProjectsDir, sanitizeFileName, PROJECT_FILE_EXT } from '@core/config/paths'
+import { writeFileAtomic } from '@core/utils/files'
 import { createLogger } from '@core/utils/logger'
 import { loadProjectCover, projectCoverUrl } from './ProjectCover'
 import { sketchProject, type ProjectSketch } from './sketch'
@@ -206,7 +207,7 @@ export async function writeProjectFile(
 
     if (options.create) {
         try {
-            await fs.writeFile(filePath, json, { encoding: 'utf-8', flag: 'wx' })
+            await fs.writeFile(filePath, json, { encoding: 'utf-8', flag: 'wx', flush: true })
         } catch (e) {
             if ((e as NodeJS.ErrnoException).code === 'EEXIST') {
                 throw new AppError('project-exists', `Проект с именем "${project.meta.name}" уже существует`, {
@@ -216,9 +217,7 @@ export async function writeProjectFile(
             throw e
         }
     } else {
-        const tmp = `${filePath}.tmp`
-        await fs.writeFile(tmp, json, 'utf-8')
-        await fs.rename(tmp, filePath)
+        await writeFileAtomic(filePath, json)
     }
 
     if (options.previousFileName && previous !== target) {

@@ -40,10 +40,6 @@ export function parseCidr(value: string): Cidr | null {
     return { network: Math.floor(ip / size) * size, prefix }
 }
 
-export function formatCidr(c: Cidr): string {
-    return `${numberToIpv4(c.network)}/${c.prefix}`
-}
-
 /** Число адресов хостов: без адреса сети и широковещательного (кроме /31, /32). */
 export function getCidrHostCount(prefix: number): number {
     const size = 2 ** (32 - prefix)

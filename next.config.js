@@ -21,11 +21,7 @@ const nextConfig = {
 
     // Внешние пакеты, которые нельзя бандлить — они должны работать в Node.js как есть.
     // Это нативные библиотеки, у них есть .node-бинарники.
-    serverExternalPackages: [
-        'modbus-serial',
-        'serialport',
-        '@serialport/bindings-cpp',
-    ],
+    serverExternalPackages: ['serialport', '@serialport/bindings-cpp'],
 
     experimental: {
         // Middleware защищает и загрузку руководств PDF (до 200 МБ); по умолчанию Next обрезает тело

@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { AppWindow, FolderKanban, Library, Monitor, Moon, Settings, Sun, X } from 'lucide-react'
+import { AppWindow, Cable, FolderKanban, Library, Monitor, Moon, Settings, Sun, X } from 'lucide-react'
 import { LOCALES } from '@core/models'
 import type { OpenProjectSummary } from '@core/runtime/types'
 import { useCloseProject } from '@lib/hooks'
@@ -69,6 +69,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const navItems = [
         { href: '/', icon: FolderKanban, label: t('projects.title'), active: pathname === '/' },
         { href: '/catalog', icon: Library, label: t('catalog.title'), active: pathname.startsWith('/catalog') },
+        { href: '/bench', icon: Cable, label: t('bench.title'), active: pathname.startsWith('/bench') },
         { href: '/settings', icon: Settings, label: t('settings.title'), active: pathname.startsWith('/settings') },
     ]
 

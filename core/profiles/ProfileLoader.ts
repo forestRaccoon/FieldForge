@@ -8,6 +8,7 @@ import {
     type SchemaIssue,
 } from '@core/models'
 import { getProfilesDir, getDeviceDir, getProfileFilePath } from '@core/config/paths'
+import { writeFileAtomic } from '@core/utils/files'
 import { createLogger } from '@core/utils/logger'
 
 const log = createLogger('ProfileLoader')
@@ -199,11 +200,7 @@ export async function loadProfileByKey(key: string): Promise<LoadFileResult | nu
  * profile нужен только для пути.
  */
 export async function saveProfileDocument(profile: Pick<Profile, 'code' | 'version'>, document: unknown): Promise<void> {
-    const filePath = getProfileFilePath(profile.code, profile.version)
-    await fs.mkdir(path.dirname(filePath), { recursive: true })
-    const tmp = `${filePath}.tmp`
-    await fs.writeFile(tmp, JSON.stringify(document, null, 2), 'utf-8')
-    await fs.rename(tmp, filePath)
+    await writeFileAtomic(getProfileFilePath(profile.code, profile.version), JSON.stringify(document, null, 2))
     log.info(`Сохранён профиль: ${makeProfileKey(profile.code, profile.version)}`)
 }
 

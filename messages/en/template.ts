@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { templateRu } from '../ru/template'
+import type { Translations } from '@/messages/types'
+import type { templateRu } from '@/messages/ru/template'
 
 export const templateEn: Translations<typeof templateRu> = {
     'template.menuSave': 'Save as template…',

@@ -278,10 +278,3 @@ export function resolveInside(baseDir: string, relative: string): string {
     if (target !== base && !target.startsWith(base + path.sep)) throw unsafePath(relative)
     return target
 }
-
-export async function writeFileAtomic(filePath: string, data: Buffer): Promise<void> {
-    await fs.promises.mkdir(path.dirname(filePath), { recursive: true })
-    const tmp = `${filePath}.tmp`
-    await fs.promises.writeFile(tmp, data)
-    await fs.promises.rename(tmp, filePath)
-}

@@ -23,7 +23,8 @@ import {
     type ProfileImportAnalysis,
 } from '@core/profiles'
 import { listProjectSummaries, readProjectFile, writeProjectFile } from '@core/projects'
-import { MAX_ARCHIVE_BYTES, readArchive, resolveInside, writeFileAtomic, type ArchiveFile, type StagedFile } from './archive'
+import { MAX_ARCHIVE_BYTES, readArchive, resolveInside, type ArchiveFile, type StagedFile } from './archive'
+import { writeFileAtomic } from '@core/utils/files'
 
 // =============================================================================
 // ОБЩЕЕ

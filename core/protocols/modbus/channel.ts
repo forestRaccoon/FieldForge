@@ -22,6 +22,12 @@ export interface ChannelStatus {
     error: string | null
 }
 
+/** Кадр на линии: отправленный или принятый целиком (журнал обмена стенда). */
+export interface ChannelTraffic {
+    dir: 'tx' | 'rx'
+    frame: Uint8Array
+}
+
 // =============================================================================
 // ОЖИДАЮЩИЙ ЗАПРОС
 // =============================================================================
@@ -83,6 +89,7 @@ export abstract class ModbusChannel {
     private retryAt = 0
     private backoffMs = 0
     private readonly statusListeners = new Listeners<ChannelStatus>()
+    private readonly trafficListeners = new Listeners<ChannelTraffic>()
     private readonly unsubscribe: Array<() => void>
 
     protected constructor(protected readonly link: ByteLink) {
@@ -106,6 +113,15 @@ export abstract class ModbusChannel {
 
     onStatusChange(listener: (status: ChannelStatus) => void): () => void {
         return this.statusListeners.add(listener)
+    }
+
+    onTraffic(listener: (traffic: ChannelTraffic) => void): () => void {
+        return this.trafficListeners.add(listener)
+    }
+
+    /** Копия кадра — только если кто-то слушает: линиям проектов журнал не нужен. */
+    protected traffic(dir: ChannelTraffic['dir'], frame: Uint8Array): void {
+        if (this.trafficListeners.size > 0) this.trafficListeners.emit({ dir, frame: frame.slice() })
     }
 
     /** Разрешает обмен; соединение откроется при первом запросе. */
@@ -178,6 +194,7 @@ export abstract class ModbusChannel {
             this.onSettled()
         })
         this.pending = request
+        this.traffic('tx', frame)
         this.link.write(frame).then(
             () => {
                 this.onWritten()
@@ -277,6 +294,7 @@ export class RtuChannel extends ModbusChannel {
 
             const frame = this.rx.subarray(0, length)
             this.rx = this.rx.slice(length)
+            this.traffic('rx', frame)
 
             if (!checkCrc(frame)) {
                 this.failFrame('Ошибка CRC в ответе')
@@ -338,6 +356,7 @@ export class TcpChannel extends ModbusChannel {
 
             const frame = this.rx.slice(0, total)
             this.rx = this.rx.slice(total)
+            this.traffic('rx', frame)
 
             const tid = (frame[0] << 8) | frame[1]
             const protocolId = (frame[2] << 8) | frame[3]

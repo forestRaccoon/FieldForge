@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { ru } from '../ru'
+import type { Translations } from '@/messages/types'
+import type { ru } from '@/messages/ru'
 import { commonEn } from './common'
 import { errorsEn } from './errors'
 import { connectionEn } from './connection'
@@ -17,6 +17,7 @@ import { templateEn } from './template'
 import { commissioningEn } from './commissioning'
 import { diagnosticsEn } from './diagnostics'
 import { reportEn } from './report'
+import { benchEn } from './bench'
 
 export const en: Translations<typeof ru> = {
     ...commonEn,
@@ -36,4 +37,5 @@ export const en: Translations<typeof ru> = {
     ...commissioningEn,
     ...diagnosticsEn,
     ...reportEn,
+    ...benchEn,
 }

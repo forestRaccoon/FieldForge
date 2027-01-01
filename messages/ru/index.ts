@@ -15,6 +15,7 @@ import { templateRu } from './template'
 import { commissioningRu } from './commissioning'
 import { diagnosticsRu } from './diagnostics'
 import { reportRu } from './report'
+import { benchRu } from './bench'
 
 export const ru = {
     ...commonRu,
@@ -34,4 +35,5 @@ export const ru = {
     ...commissioningRu,
     ...diagnosticsRu,
     ...reportRu,
+    ...benchRu,
 }

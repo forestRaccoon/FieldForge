@@ -39,20 +39,6 @@ export const FLOAT32_MAX = 3.4028234663852886e38
 const decoder = new TextDecoder('utf-8', { fatal: false })
 const encoder = new TextEncoder()
 
-/** Размер в байтах для типов фиксированной длины; null — для string/octets. */
-export function getFixedSize(type: ParameterType): number | null {
-    switch (type.kind) {
-        case 'bool':
-            return 1
-        case 'int':
-        case 'float':
-            return type.size
-        case 'string':
-        case 'octets':
-            return null
-    }
-}
-
 function view(bytes: Uint8Array, size: number, type: ParameterType): DataView {
     if (bytes.length < size) {
         throw new CodecError('short-buffer', `Для ${describeType(type)} нужно ${size} байт, получено ${bytes.length}`, {

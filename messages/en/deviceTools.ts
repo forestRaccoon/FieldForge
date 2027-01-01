@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { deviceToolsRu } from '../ru/deviceTools'
+import type { Translations } from '@/messages/types'
+import type { deviceToolsRu } from '@/messages/ru/deviceTools'
 
 export const deviceToolsEn: Translations<typeof deviceToolsRu> = {
     'device.neverSeen': 'No response yet',

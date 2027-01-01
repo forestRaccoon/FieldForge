@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { parameterRu } from '../ru/parameter'
+import type { Translations } from '@/messages/types'
+import type { parameterRu } from '@/messages/ru/parameter'
 
 export const parameterEn: Translations<typeof parameterRu> = {
     'section.configuration': 'Configuration',

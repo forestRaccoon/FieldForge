@@ -1681,10 +1681,6 @@ export function hasFamilyAddress(p: ProfileParameter, family: ProtocolFamily): b
     return p.address[family] !== undefined
 }
 
-export function profileSupportsFamily(profile: Profile, family: ProtocolFamily): boolean {
-    return getFamilies(profile.protocols).includes(family)
-}
-
 export function isReadable(p: ProfileParameter): boolean {
     return p.access !== 'w'
 }

@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { reportRu } from '../ru/report'
+import type { Translations } from '@/messages/types'
+import type { reportRu } from '@/messages/ru/report'
 
 export const reportEn: Translations<typeof reportRu> = {
     'report.title': 'Commissioning report',

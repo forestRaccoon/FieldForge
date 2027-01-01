@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { workspaceRu } from '../ru/workspace'
+import type { Translations } from '@/messages/types'
+import type { workspaceRu } from '@/messages/ru/workspace'
 
 export const workspaceEn: Translations<typeof workspaceRu> = {
     'shell.unsaved': 'Unsaved changes',

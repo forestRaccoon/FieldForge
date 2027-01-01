@@ -1,5 +1,5 @@
-import type { Translations } from '../types'
-import type { commissioningRu } from '../ru/commissioning'
+import type { Translations } from '@/messages/types'
+import type { commissioningRu } from '@/messages/ru/commissioning'
 
 export const commissioningEn: Translations<typeof commissioningRu> = {
     'commissioning.title': 'Quick start',
