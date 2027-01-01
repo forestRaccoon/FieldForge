@@ -131,7 +131,7 @@ function ValueEditor({ parameter: p, value, onCommit }: { parameter: ProfilePara
     return <InlineEditor parameter={p} value={value} editable onCommit={onCommit} />
 }
 
-function StateToggle({ tone, pressed, onClick, children }: { tone: 'online' | 'error'; pressed: boolean; onClick: () => void; children: React.ReactNode }) {
+export function StateToggle({ tone, pressed, onClick, children }: { tone: 'online' | 'error'; pressed: boolean; onClick: () => void; children: React.ReactNode }) {
     return (
         <button
             type="button"

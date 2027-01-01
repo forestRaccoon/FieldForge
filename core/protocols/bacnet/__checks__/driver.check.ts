@@ -48,8 +48,8 @@ function frame(apdu: number[]): Buffer {
 
 const sim = dgram.createSocket('udp4')
 sim.on('message', (msg, rinfo) => {
-    // Имитатор без маршрутизации: BVLC (4) + NPDU (2), дальше APDU
-    let p = 6
+    // Имитатор без маршрутизации: BVLC (4) + NPDU; Who-Is — глобальной рассылкой (DNET 0xFFFF, DLEN 0, hop count)
+    let p = msg[5] & 0x20 ? 6 + 3 + msg[8] + 1 : 6
     const apduType = msg[p] >> 4
     const reply = (apdu: number[]) => sim.send(frame(apdu), rinfo.port, rinfo.address)
     if (apduType === 1 && msg[p + 1] === 8) {

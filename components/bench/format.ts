@@ -1,4 +1,4 @@
-import { BENCH_FORMAT_WORDS, isBitArea, type BenchFormat, type BenchPoll, type ParameterType } from '@core/models'
+import { BENCH_FORMAT_WORDS, isBitArea, type BenchFormat, type BenchPoll, type BenchPointState, type ParameterType } from '@core/models'
 // Напрямую, не через @core/protocols: индекс протоколов тянет serialport, ему не место в браузере
 import { decodeRegisters, encodeRegisters } from '@core/protocols/modbus/registers'
 
@@ -76,4 +76,78 @@ export function parseCellInput(text: string, poll: Pick<BenchPoll, 'area' | 'for
     } catch {
         return null
     }
+}
+
+// =============================================================================
+// BACNET
+// =============================================================================
+
+/** Частые BACnetEngineeringUnits: [ru, en]. 95 — no-units. */
+const UNITS: Record<number, [string, string]> = {
+    2: ['мА', 'mA'],
+    3: ['А', 'A'],
+    4: ['Ом', 'Ω'],
+    5: ['В', 'V'],
+    6: ['кВ', 'kV'],
+    17: ['кДж', 'kJ'],
+    18: ['Вт·ч', 'Wh'],
+    19: ['кВт·ч', 'kWh'],
+    27: ['Гц', 'Hz'],
+    29: ['% вл.', '%RH'],
+    30: ['мм', 'mm'],
+    31: ['м', 'm'],
+    37: ['лк', 'lx'],
+    39: ['кг', 'kg'],
+    44: ['кг/ч', 'kg/h'],
+    47: ['Вт', 'W'],
+    48: ['кВт', 'kW'],
+    49: ['МВт', 'MW'],
+    53: ['Па', 'Pa'],
+    54: ['кПа', 'kPa'],
+    55: ['бар', 'bar'],
+    62: ['°C', '°C'],
+    63: ['K', 'K'],
+    64: ['°F', '°F'],
+    70: ['сут', 'd'],
+    71: ['ч', 'h'],
+    72: ['мин', 'min'],
+    73: ['с', 's'],
+    74: ['м/с', 'm/s'],
+    80: ['м³', 'm³'],
+    82: ['л', 'l'],
+    85: ['м³/с', 'm³/s'],
+    87: ['л/с', 'l/s'],
+    88: ['л/мин', 'l/min'],
+    90: ['°', '°'],
+    96: ['ppm', 'ppm'],
+    98: ['%', '%'],
+    104: ['об/мин', 'rpm'],
+    121: ['K', 'K'],
+    124: ['мВ', 'mV'],
+    126: ['МДж', 'MJ'],
+    133: ['гПа', 'hPa'],
+    134: ['мбар', 'mbar'],
+    135: ['м³/ч', 'm³/h'],
+    136: ['л/ч', 'l/h'],
+}
+
+/** Единица точки; неизвестный код — номером. */
+export function bacnetUnitText(code: number | null | undefined, locale: string): string {
+    if (code == null || code === 95) return ''
+    const unit = UNITS[code]
+    if (unit) return unit[locale === 'en' ? 1 : 0]
+    return locale === 'en' ? `unit ${code}` : `ед. ${code}`
+}
+
+/** presentValue для показа: REAL — 7 значащих цифр, у binary-объектов — с active/inactive. */
+export function bacnetValueText(s: Pick<BenchPointState, 'value' | 'type'>, objectType: number): string {
+    const { value, type } = s
+    if (type === 'null') return 'NULL'
+    if (value === null) return '—'
+    if (typeof value === 'boolean') return value ? 'true' : 'false'
+    if (typeof value === 'string') return value
+    if (type === 'real') return floatText(value, 7)
+    if (type === 'double') return floatText(value, 15)
+    if (type === 'enumerated' && [3, 4, 5].includes(objectType) && (value === 0 || value === 1)) return value ? '1 (active)' : '0 (inactive)'
+    return String(value)
 }

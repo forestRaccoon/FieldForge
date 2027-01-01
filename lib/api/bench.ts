@@ -1,4 +1,4 @@
-import type { BenchSession, ModbusArea, ParameterValue } from '@core/models'
+import type { BacnetIpAddress, BenchBacnetObject, BenchSession, ModbusArea, ParameterValue } from '@core/models'
 import { api } from './client'
 
 /** Omit по каждому варианту объединения (обычный Omit склеил бы клиента и сервер в один тип). */
@@ -28,4 +28,12 @@ export const benchApi = {
     /** Параметр имитатора на сервере — каноническое значение профиля. */
     setParameter: (id: string, input: { deviceId: string; key: string; value: ParameterValue }) =>
         api.post<{ set: true }>(`${url(id)}/param`, input),
+    /** BACnet/IP: Who-Is по подсети; найденные устройства приходят в состоянии стенда. */
+    discover: (id: string) => api.post<{ found: number }>(`${url(id)}/discover`),
+    browse: (id: string, device: BacnetIpAddress) => api.post<{ objects: BenchBacnetObject[]; total: number }>(`${url(id)}/browse`, { device }),
+    /** presentValue точки; null — снять запись с приоритета подключения. */
+    writePoint: (id: string, input: { pointId: string; value: number | null }) => api.post<{ written: true }>(`${url(id)}/point`, input),
+    /** Объект имитатора сервера BACnet: presentValue входа или relinquishDefault командуемого. */
+    setObject: (id: string, input: { deviceId: string; objectType: number; instance: number; value: number }) =>
+        api.post<{ set: true }>(`${url(id)}/object`, input),
 }

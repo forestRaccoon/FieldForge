@@ -1,14 +1,18 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { AppError, BenchFileSchema, BenchSessionSchema, type BenchSession, type BenchSnapshot, type ParameterValue } from '@core/models'
+import { AppError, BenchFileSchema, BenchSessionSchema, type BacnetIpAddress, type BenchSession, type BenchSnapshot, type ParameterValue } from '@core/models'
 import { getDataDir } from '@core/config/paths'
 import { onShutdown } from '@core/runtime/shutdown'
 import { writeFileAtomic } from '@core/utils/files'
 import { Listeners } from '@core/utils/listeners'
 import { createLogger } from '@core/utils/logger'
+import { BenchBacnetClient } from './BenchBacnetClient'
+import { BenchBacnetServer } from './BenchBacnetServer'
 import { BenchClient, type BenchWrite } from './BenchClient'
 import { BenchServer } from './BenchServer'
+
+type Runtime = BenchClient | BenchServer | BenchBacnetClient | BenchBacnetServer
 
 const log = createLogger('bench')
 const MAX_SESSIONS = 32
@@ -18,7 +22,7 @@ const benchFile = () => path.join(getDataDir(), 'bench.json')
 /** Подключения стенда на весь сервер: настройки в data/bench.json, связь — пока включена. */
 class BenchRegistry {
     /** Порядок вставки — порядок вкладок. */
-    private readonly runtimes = new Map<string, BenchClient | BenchServer>()
+    private readonly runtimes = new Map<string, Runtime>()
     private readonly listeners = new Listeners<void>()
     private loading: Promise<void> | null = null
     private saving: Promise<void> = Promise.resolve()
@@ -45,9 +49,18 @@ class BenchRegistry {
         }
     }
 
-    private createRuntime(session: BenchSession): BenchClient | BenchServer {
+    private createRuntime(session: BenchSession): Runtime {
         const changed = () => this.listeners.emit()
-        return session.role === 'client' ? new BenchClient(session, changed) : new BenchServer(session, changed)
+        switch (session.role) {
+            case 'client':
+                return new BenchClient(session, changed)
+            case 'server':
+                return new BenchServer(session, changed)
+            case 'bacnet-client':
+                return new BenchBacnetClient(session, changed)
+            case 'bacnet-server':
+                return new BenchBacnetServer(session, changed)
+        }
     }
 
     /** Записи по очереди: последняя всегда с актуальным списком. */
@@ -62,7 +75,7 @@ class BenchRegistry {
         return Array.from(this.runtimes.values(), (c) => c.config)
     }
 
-    private async require(id: string): Promise<BenchClient | BenchServer> {
+    private async require(id: string): Promise<Runtime> {
         await this.ensureLoaded()
         const runtime = this.runtimes.get(id)
         if (!runtime) throw new AppError('not-found', 'Подключение стенда не найдено', { id })
@@ -84,7 +97,9 @@ class BenchRegistry {
         const session = BenchSessionSchema.parse({ ...input, id })
         if (runtime instanceof BenchClient && session.role === 'client') await runtime.apply(session)
         else if (runtime instanceof BenchServer && session.role === 'server') await runtime.apply(session)
-        else throw new AppError('bad-request', 'Клиент и сервер друг в друга не превращаются — создайте новое подключение')
+        else if (runtime instanceof BenchBacnetClient && session.role === 'bacnet-client') await runtime.apply(session)
+        else if (runtime instanceof BenchBacnetServer && session.role === 'bacnet-server') await runtime.apply(session)
+        else throw new AppError('bad-request', 'Вид подключения не меняется — создайте новое подключение')
         await this.persist()
         return session
     }
@@ -106,7 +121,34 @@ class BenchRegistry {
     }
 
     async write(id: string, w: BenchWrite): Promise<void> {
-        await (await this.require(id)).write(w)
+        const runtime = await this.require(id)
+        if (runtime instanceof BenchBacnetClient || runtime instanceof BenchBacnetServer) throw new AppError('bad-request', 'У подключения BACnet/IP нет регистров Modbus')
+        await runtime.write(w)
+    }
+
+    private async bacnet(id: string): Promise<BenchBacnetClient> {
+        const runtime = await this.require(id)
+        if (!(runtime instanceof BenchBacnetClient)) throw new AppError('bad-request', 'Это не подключение BACnet/IP')
+        return runtime
+    }
+
+    async discover(id: string, signal?: AbortSignal): Promise<number> {
+        return (await this.bacnet(id)).discover(signal)
+    }
+
+    async browse(id: string, device: BacnetIpAddress, signal?: AbortSignal) {
+        return (await this.bacnet(id)).browse(device, signal)
+    }
+
+    async writePoint(id: string, pointId: string, value: number | null): Promise<void> {
+        await (await this.bacnet(id)).writePoint(pointId, value)
+    }
+
+    /** Значение объекта имитатора на сервере BACnet. */
+    async setObject(id: string, deviceId: string, objectType: number, instance: number, value: number): Promise<void> {
+        const runtime = await this.require(id)
+        if (!(runtime instanceof BenchBacnetServer)) throw new AppError('bad-request', 'Это не сервер BACnet/IP')
+        await runtime.setObject(deviceId, objectType, instance, value)
     }
 
     async reset(id: string): Promise<void> {

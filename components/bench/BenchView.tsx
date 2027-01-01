@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { Cable, Eraser, Loader2, Play, Plug, Plus, Server, Settings2, Square, Trash2, Unplug } from 'lucide-react'
+import { toast } from 'sonner'
+import { Cable, Eraser, Loader2, Play, Plug, Plus, Radar, Server, Settings2, Square, Trash2, Unplug } from 'lucide-react'
 import {
     BENCH_MAX_DEVICES,
     BENCH_MAX_POLLS,
@@ -21,6 +22,8 @@ import { useTranslation, type Translate } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Tip } from '@components/ui/tip'
 import { AddDeviceDialog } from './AddDeviceDialog'
+import { BacnetBody } from './BacnetPanel'
+import { BacnetAddDeviceDialog, BacnetServerBody } from './BacnetServerPanel'
 import { PollCard } from './PollCard'
 import { SessionDialog } from './SessionDialog'
 import { SimDeviceCard } from './SimDeviceCard'
@@ -39,12 +42,15 @@ const STATUS_DOT: Record<Status, string> = {
 function linkText(s: BenchSession): string {
     const link = s.link
     if (link.kind === 'modbus-rtu') return describeLink(link.serial)
+    if (link.kind === 'bacnet-ip') return 'ip' in link ? `BACnet/IP ${link.ip.network}` : `BACnet/IP UDP ${link.port}`
     if ('host' in link) return `${link.host}:${link.port}`
     return `${link.listen === 'local' ? '127.0.0.1' : 'TCP'}:${link.port}`
 }
 
+const isServer = (s: BenchSession) => s.role === 'server' || s.role === 'bacnet-server'
+
 /** У сервера свои слова состояния: «Работает», а не «На связи». */
-const statusText = (s: BenchSession, status: Status, t: Translate) => t(`bench.${s.role === 'server' ? 'serverStatus' : 'status'}.${status}`)
+const statusText = (s: BenchSession, status: Status, t: Translate) => t(`bench.${isServer(s) ? 'serverStatus' : 'status'}.${status}`)
 
 /** Новый опрос (таблица) — у того же устройства, что и последний. */
 const newPoll = (last: BenchPoll | undefined): BenchPoll => ({
@@ -89,10 +95,10 @@ export function BenchView() {
                                 )}
                             >
                                 <span className={cn('h-2 w-2 shrink-0 rounded-full', STATUS_DOT[status])} />
-                                {s.role === 'server' && <Server className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                                {isServer(s) && <Server className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                                 <span className="truncate">{s.name || linkText(s)}</span>
                                 <span className="sr-only">
-                                    {s.role === 'server' && `${t('bench.role.server')}, `}
+                                    {isServer(s) && `${t(s.role === 'server' ? 'bench.role.server' : 'bench.role.serverBacnet')}, `}
                                     {statusText(s, status, t)}
                                 </span>
                             </button>
@@ -144,7 +150,7 @@ export function BenchView() {
                 <TrafficLog
                     key={`log-${session.id}`}
                     lines={traffic[session.id] ?? []}
-                    emptyText={t(session.role === 'server' ? 'bench.traffic.emptyServer' : 'bench.traffic.empty')}
+                    emptyText={t(isServer(session) ? 'bench.traffic.emptyServer' : 'bench.traffic.empty')}
                     onClear={() => clearTraffic(session.id)}
                 />
             )}
@@ -178,7 +184,8 @@ function SessionPane({ session, state, onSave, onSettings }: SessionPaneProps) {
     const showError = useErrorToast()
     const [switching, setSwitching] = useState(false)
     const [adding, setAdding] = useState(false)
-    const server = session.role === 'server'
+    const [discovering, setDiscovering] = useState(false)
+    const server = isServer(session)
     const status = state?.status ?? 'stopped'
     const on = status !== 'stopped'
     const problem = state?.takenBy ? t('bench.takenBy', { name: state.takenBy }) : state?.error
@@ -192,7 +199,16 @@ function SessionPane({ session, state, onSave, onSettings }: SessionPaneProps) {
               ]
                   .filter(Boolean)
                   .join(' · ')
-            : `${linkText(session)} · ${t('bench.timeoutShort', { ms: session.timeoutMs })}`
+            : session.role === 'bacnet-server'
+              ? `${linkText(session)} · ${t('bench.bacnet.serverStats', { requests: state?.server?.requests ?? 0, exceptions: state?.server?.exceptions ?? 0 })}`
+              : session.role === 'bacnet-client'
+                ? [
+                      linkText(session),
+                      `UDP ${session.link.port}`,
+                      t('bench.timeoutShort', { ms: session.timeoutMs }),
+                      t('bench.priorityShort', { priority: session.writePriority }),
+                  ].join(' · ')
+                : `${linkText(session)} · ${t('bench.timeoutShort', { ms: session.timeoutMs })}`
 
     const connect = async () => {
         try {
@@ -221,10 +237,30 @@ function SessionPane({ session, state, onSave, onSettings }: SessionPaneProps) {
         }
     }
 
+    const discover = async () => {
+        setDiscovering(true)
+        try {
+            const { found } = await benchApi.discover(session.id)
+            toast(t('bench.bacnet.found', { n: found }))
+        } catch (e) {
+            showError(e)
+        } finally {
+            setDiscovering(false)
+        }
+    }
+
     const remove = async () => {
         const yes = await confirmAction({
             title: t('bench.remove.confirm', { name: session.name || linkText(session) }),
-            description: t(server ? 'bench.remove.serverText' : 'bench.remove.text'),
+            description: t(
+                session.role === 'bacnet-server'
+                    ? 'bench.remove.bacnetServerText'
+                    : server
+                      ? 'bench.remove.serverText'
+                      : session.role === 'bacnet-client'
+                        ? 'bench.remove.bacnetText'
+                        : 'bench.remove.text'
+            ),
             confirmText: t('common.delete'),
             destructive: true,
         })
@@ -236,7 +272,7 @@ function SessionPane({ session, state, onSave, onSettings }: SessionPaneProps) {
         }
     }
 
-    const addPoll = () => void onSave({ ...session, polls: [...session.polls, newPoll(session.polls.at(-1))] })
+    const addPoll = () => 'polls' in session && void onSave({ ...session, polls: [...session.polls, newPoll(session.polls.at(-1))] })
 
     return (
         <>
@@ -256,16 +292,24 @@ function SessionPane({ session, state, onSave, onSettings }: SessionPaneProps) {
                     </span>
                 )}
                 <div className="ml-auto flex items-center gap-1">
-                    {session.role === 'server' && (
+                    {(session.role === 'server' || session.role === 'bacnet-server') && (
                         <Button size="sm" variant="outline" disabled={session.devices.length >= BENCH_MAX_DEVICES} onClick={() => setAdding(true)}>
                             <Plus className="h-3.5 w-3.5" />
                             {t('bench.device.add')}
                         </Button>
                     )}
-                    <Button size="sm" variant="outline" disabled={session.polls.length >= BENCH_MAX_POLLS} onClick={addPoll}>
-                        <Plus className="h-3.5 w-3.5" />
-                        {t(server ? 'bench.table.add' : 'bench.poll.add')}
-                    </Button>
+                    {session.role === 'bacnet-client' && (
+                        <Button size="sm" variant="outline" disabled={status !== 'connected' || discovering} onClick={() => void discover()}>
+                            {discovering ? <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" /> : <Radar className="h-3.5 w-3.5" />}
+                            {t('bench.bacnet.discover')}
+                        </Button>
+                    )}
+                    {'polls' in session && (
+                        <Button size="sm" variant="outline" disabled={session.polls.length >= BENCH_MAX_POLLS} onClick={addPoll}>
+                            <Plus className="h-3.5 w-3.5" />
+                            {t(server ? 'bench.table.add' : 'bench.poll.add')}
+                        </Button>
+                    )}
                     <ToolbarAction label={t('bench.settings')} onClick={onSettings}>
                         <Settings2 className="h-4 w-4" />
                     </ToolbarAction>
@@ -281,6 +325,10 @@ function SessionPane({ session, state, onSave, onSettings }: SessionPaneProps) {
             <div className="min-h-0 flex-1 overflow-auto px-6 py-4">
                 {session.role === 'server' ? (
                     <ServerBody session={session} state={state} onSave={onSave} />
+                ) : session.role === 'bacnet-server' ? (
+                    <BacnetServerBody session={session} state={state} onSave={onSave} />
+                ) : session.role === 'bacnet-client' ? (
+                    <BacnetBody session={session} state={state} onSave={onSave} />
                 ) : (
                     <ClientPolls session={session} state={state} onSave={onSave} />
                 )}
@@ -291,6 +339,14 @@ function SessionPane({ session, state, onSave, onSettings }: SessionPaneProps) {
                     open={adding}
                     takenUnits={session.devices.map((d) => d.unit)}
                     usedUnits={[...session.devices.map((d) => d.unit), ...session.polls.map((p) => p.unit)]}
+                    onClose={() => setAdding(false)}
+                    onAdd={(device) => void onSave({ ...session, devices: [...session.devices, device] })}
+                />
+            )}
+            {session.role === 'bacnet-server' && (
+                <BacnetAddDeviceDialog
+                    open={adding}
+                    taken={session.devices.map((d) => d.instance)}
                     onClose={() => setAdding(false)}
                     onAdd={(device) => void onSave({ ...session, devices: [...session.devices, device] })}
                 />

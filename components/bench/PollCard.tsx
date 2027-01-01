@@ -332,7 +332,7 @@ export function NumberField({ label, hint, value, min, max, width, onCommit }: N
     )
 }
 
-function IconAction({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+export function IconAction({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
     return (
         <Button variant="ghost" size="icon" aria-label={label} onClick={onClick} className="group/tip relative h-7 w-7 text-muted-foreground">
             {children}

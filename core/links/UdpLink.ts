@@ -6,11 +6,19 @@ import type { DatagramEndpoint, DatagramLink } from './types'
 
 const log = createLogger('UdpLink')
 
+/**
+ * Порты, которые процесс держит только за собой (сервер BACnet стенда). Windows дал бы другому сокету процесса
+ * привязаться к такому порту с SO_REUSEADDR, и адресные датаграммы сервера уходили бы ему — такие привязки не даём.
+ */
+const exclusivePorts = new Set<number>()
+
 export interface UdpLinkOptions {
     localPort: number
     /** Адрес интерфейса; по умолчанию все интерфейсы. */
     localAddress?: string
     broadcast?: boolean
+    /** Порт только наш (сервер): занят другой программой — ошибка открытия, а не делёж входящих. */
+    exclusive?: boolean
 }
 
 interface Message {
@@ -39,8 +47,11 @@ export class UdpLink implements DatagramLink {
 
     private doOpen(): Promise<void> {
         const o = this.options
+        if (!o.exclusive && exclusivePorts.has(o.localPort)) {
+            return Promise.reject(new LinkError('open-failed', `UDP-порт ${o.localPort} занят сервером BACnet стенда`))
+        }
         return new Promise<void>((resolve, reject) => {
-            const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+            const socket = dgram.createSocket({ type: 'udp4', reuseAddr: !o.exclusive })
             const onError = (e: Error) => {
                 socket.close()
                 reject(new LinkError('open-failed', `Не удалось открыть UDP-порт ${o.localPort}: ${e.message}`))
@@ -53,7 +64,9 @@ export class UdpLink implements DatagramLink {
                     this.messageListeners.emit({ data: msg, from: { host: rinfo.address, port: rinfo.port } })
                 )
                 socket.on('error', (e: Error) => log.warn(`Ошибка UDP ${this.describe()}: ${e.message}`))
+                if (o.exclusive) exclusivePorts.add(o.localPort)
                 socket.on('close', () => {
+                    if (o.exclusive) exclusivePorts.delete(o.localPort)
                     if (this.socket === socket) this.socket = null
                     if (this.closingSocket !== socket) {
                         this.closeListeners.emit(new LinkError('lost', `UDP-порт ${o.localPort} закрыт`))

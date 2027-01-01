@@ -2,9 +2,9 @@
 // BACnet/IP: КОДИРОВАНИЕ КАДРОВ (ASHRAE 135, Annex J — BVLC, clause 6 — NPDU, clause 20 — APDU)
 // =============================================================================
 //
-// Только то, что нужно конфигуратору: Who-Is / I-Am, ReadProperty, WriteProperty.
+// Только то, что нужно конфигуратору и стенду: Who-Is / I-Am, ReadProperty, WriteProperty — запросы и ответы.
 // shortcut: без сегментации — ответ больше одного APDU (1476 байт) устройство отклонит (Abort),
-// для свойств-скаляров этого достаточно; списки и массивы — когда понадобятся, с сегментацией.
+// для свойств-скаляров этого достаточно; массивы (object-list) читаются по элементу через arrayIndex.
 
 import type { BacnetObjectType, BacnetProperty } from '@core/models'
 import type { WireValue } from '@core/values'
@@ -67,6 +67,7 @@ export type BacnetValue =
     | { tag: 'number'; value: number; kind: 'unsigned' | 'signed' | 'real' | 'double' | 'enumerated' }
     | { tag: 'string'; value: string }
     | { tag: 'objectId'; type: number; instance: number }
+    | { tag: 'bits'; value: boolean[] }
     | { tag: 'other'; appTag: number }
 
 // =============================================================================
@@ -137,6 +138,45 @@ class Writer {
         return this.tag(APP_TAG.real, false, 4).raw(b)
     }
 
+    appValue(v: AppValue): this {
+        switch (v.kind) {
+            case 'string': {
+                // Кодировка 0 — UTF-8
+                const text = new TextEncoder().encode(v.value)
+                return this.tag(APP_TAG.characterString, false, text.length + 1).u8(0).raw(text)
+            }
+            case 'objectId':
+                return this.tag(APP_TAG.objectId, false, 4).raw(uint(objectIdOf(v.type, v.instance), 4))
+            case 'bits': {
+                const data = new Array<number>(Math.ceil(v.value.length / 8)).fill(0)
+                v.value.forEach((bit, i) => {
+                    if (bit) data[i >> 3] |= 0x80 >> (i & 7)
+                })
+                return this.tag(APP_TAG.bitString, false, data.length + 1).u8(data.length * 8 - v.value.length).raw(data)
+            }
+            case 'null':
+                return this.tag(APP_TAG.null, false, 0)
+            case 'boolean':
+                // Прикладной boolean: значение в LVT, данных нет
+                return this.tag(APP_TAG.boolean, false, v.value ? 1 : 0)
+            case 'real':
+                return this.appReal(v.value)
+            case 'double': {
+                const b = new Uint8Array(8)
+                new DataView(b.buffer).setFloat64(0, v.value)
+                return this.tag(APP_TAG.double, false, 8).raw(b)
+            }
+            case 'signed': {
+                const data = minimalSigned(v.value)
+                return this.tag(APP_TAG.signed, false, data.length).raw(data)
+            }
+            case 'unsigned':
+                return this.appUnsigned(v.value)
+            case 'enumerated':
+                return this.appEnumerated(v.value)
+        }
+    }
+
     toBytes(): Uint8Array {
         return Uint8Array.from(this.bytes)
     }
@@ -156,6 +196,14 @@ function minimalUnsigned(value: number): number[] {
     return uint(value, size)
 }
 
+function minimalSigned(value: number): number[] {
+    if (!Number.isInteger(value) || value < -0x80000000 || value > 0x7fffffff) {
+        throw new RangeError(`BACnet: целое значение вне диапазона: ${value}`)
+    }
+    const size = value >= -0x80 && value <= 0x7f ? 1 : value >= -0x8000 && value <= 0x7fff ? 2 : value >= -0x800000 && value <= 0x7fffff ? 3 : 4
+    return uint(value < 0 ? value + 2 ** (8 * size) : value, size)
+}
+
 export function objectIdOf(type: number, instance: number): number {
     return type * 0x400000 + instance
 }
@@ -170,10 +218,10 @@ export interface BacnetRoute {
     mac: Uint8Array
 }
 
-function npdu(expectingReply: boolean, route?: BacnetRoute): number[] {
-    if (!route) return [0x01, expectingReply ? 0x04 : 0x00]
-    // DNET/DLEN/DADR + hop count 255
-    return [0x01, 0x20 | (expectingReply ? 0x04 : 0), ...uint(route.network, 2), route.mac.length, ...route.mac, 0xff]
+/** NPDU подтверждаемого запроса (ждём ответа); за маршрутизатором — DNET/DLEN/DADR + hop count 255. */
+function npdu(route?: BacnetRoute): number[] {
+    if (!route) return [0x01, 0x04]
+    return [0x01, 0x24, ...uint(route.network, 2), route.mac.length, ...route.mac, 0xff]
 }
 
 function bvlc(fn: number, body: number[]): Uint8Array {
@@ -181,17 +229,21 @@ function bvlc(fn: number, body: number[]): Uint8Array {
     return Uint8Array.from([BVLC_TYPE, fn, length >> 8, length & 0xff, ...body])
 }
 
-/** Who-Is (широковещательно), с диапазоном instance или без. */
+/**
+ * Who-Is глобальной рассылкой (DNET 0xFFFF): маршрутизаторы пересылают её в свои сети, и отвечают
+ * устройства за ними (MS/TP за IP-шлюзом); локальную рассылку маршрутизатор дальше не пускает.
+ */
 export function encodeWhoIs(range?: [number, number]): Uint8Array {
     const w = new Writer().u8(0x10).u8(SERVICE_WHO_IS)
     if (range) w.contextUnsigned(0, range[0]).contextUnsigned(1, range[1])
-    return bvlc(BVLC_BROADCAST, [...npdu(false), ...w.toBytes()])
+    // DNET 0xFFFF, DLEN 0 — все сети; hop count 255
+    return bvlc(BVLC_BROADCAST, [0x01, 0x20, 0xff, 0xff, 0x00, 0xff, ...w.toBytes()])
 }
 
 function confirmed(invokeId: number, service: number, body: Writer, route?: BacnetRoute): Uint8Array {
     // 0x00 — подтверждаемый запрос без сегментации; 0x05 — принимаем APDU до 1476 байт
     const apdu = [0x00, 0x05, invokeId & 0xff, service, ...body.toBytes()]
-    return bvlc(BVLC_UNICAST, [...npdu(true, route), ...apdu])
+    return bvlc(BVLC_UNICAST, [...npdu(route), ...apdu])
 }
 
 export function encodeReadProperty(
@@ -199,14 +251,27 @@ export function encodeReadProperty(
     objectType: number,
     instance: number,
     property: number,
-    route?: BacnetRoute
+    route?: BacnetRoute,
+    /** Элемент свойства-массива: 0 — длина, с 1 — элементы (object-list по одному). */
+    arrayIndex?: number
 ): Uint8Array {
     const body = new Writer().contextObjectId(0, objectType, instance).contextUnsigned(1, property)
+    if (arrayIndex !== undefined) body.contextUnsigned(2, arrayIndex)
     return confirmed(invokeId, SERVICE_READ_PROPERTY, body, route)
 }
 
-/** Значение для записи: тип выбирается по классу объекта. */
-export type WriteValue = { kind: 'real' | 'unsigned' | 'enumerated'; value: number }
+/** Значение для записи: тип — по классу объекта или по прочитанному значению; null — снять запись с приоритета. */
+export type WriteValue =
+    | { kind: 'real' | 'double' | 'unsigned' | 'signed' | 'enumerated'; value: number }
+    | { kind: 'boolean'; value: boolean }
+    | { kind: 'null' }
+
+/** Любое прикладное значение: запись клиента и ответы сервера стенда. */
+export type AppValue =
+    | WriteValue
+    | { kind: 'string'; value: string }
+    | { kind: 'objectId'; type: number; instance: number }
+    | { kind: 'bits'; value: boolean[] }
 
 export function encodeWriteProperty(
     invokeId: number,
@@ -217,14 +282,54 @@ export function encodeWriteProperty(
     priority: number | null,
     route?: BacnetRoute
 ): Uint8Array {
-    const body = new Writer().contextObjectId(0, objectType, instance).contextUnsigned(1, property).opening(3)
-    if (value.kind === 'real') body.appReal(value.value)
-    else if (value.kind === 'unsigned') body.appUnsigned(value.value)
-    else body.appEnumerated(value.value)
-    body.closing(3)
+    const body = new Writer().contextObjectId(0, objectType, instance).contextUnsigned(1, property).opening(3).appValue(value).closing(3)
     if (priority !== null) body.contextUnsigned(4, priority)
     return confirmed(invokeId, SERVICE_WRITE_PROPERTY, body, route)
 }
+
+// =============================================================================
+// ОТВЕТЫ СЕРВЕРА СТЕНДА
+// =============================================================================
+
+/**
+ * Кадр сервера (BVLC unicast): from — SNET/SADR, когда отвечает устройство за маршрутизатором стенда;
+ * to — DNET/DADR, когда запрос пришёл из-за чужого маршрутизатора.
+ */
+export function encodeServerFrame(apdu: ArrayLike<number>, from?: BacnetRoute, to?: BacnetRoute): Uint8Array {
+    const head = [0x01, (to ? 0x20 : 0) | (from ? 0x08 : 0)]
+    if (to) head.push(...uint(to.network, 2), to.mac.length, ...to.mac)
+    if (from) head.push(...uint(from.network, 2), from.mac.length, ...from.mac)
+    if (to) head.push(0xff)
+    return bvlc(BVLC_UNICAST, [...head, ...Array.from(apdu)])
+}
+
+/** I-Am-Router-To-Network: стенд — маршрутизатор в сеть своих имитаторов. */
+export function encodeIAmRouter(network: number, to?: BacnetRoute): Uint8Array {
+    const head = [0x01, 0x80 | (to ? 0x20 : 0)]
+    if (to) head.push(...uint(to.network, 2), to.mac.length, ...to.mac, 0xff)
+    return bvlc(BVLC_UNICAST, [...head, 0x01, ...uint(network, 2)])
+}
+
+/** I-Am: max APDU 1476, без сегментации. */
+export function apduIAm(instance: number, vendorId: number): Uint8Array {
+    const w = new Writer().u8(0x10).u8(SERVICE_I_AM).appValue({ kind: 'objectId', type: OBJECT_TYPE_CODES.device, instance })
+    return w.appUnsigned(1476).appEnumerated(3).appUnsigned(vendorId).toBytes()
+}
+
+export function apduReadPropertyAck(invokeId: number, req: PropertyRequest, values: AppValue[]): Uint8Array {
+    const w = new Writer().u8(0x30).u8(invokeId).u8(SERVICE_READ_PROPERTY).contextObjectId(0, req.objectType, req.instance).contextUnsigned(1, req.property)
+    if (req.index !== undefined) w.contextUnsigned(2, req.index)
+    w.opening(3)
+    for (const v of values) w.appValue(v)
+    return w.closing(3).toBytes()
+}
+
+export const apduSimpleAck = (invokeId: number, service: number) => Uint8Array.from([0x20, invokeId, service])
+export const apduError = (invokeId: number, service: number, errorClass: number, errorCode: number) =>
+    new Writer().u8(0x50).u8(invokeId).u8(service).appEnumerated(errorClass).appEnumerated(errorCode).toBytes()
+export const apduReject = (invokeId: number, reason: number) => Uint8Array.from([0x60, invokeId, reason])
+/** Abort от сервера (бит SRV). */
+export const apduAbort = (invokeId: number, reason: number) => Uint8Array.from([0x71, invokeId, reason])
 
 // =============================================================================
 // РАЗБОР
@@ -338,6 +443,12 @@ function readAppValue(r: Reader, h: TagHeader): BacnetValue {
                         : new TextDecoder('utf-8').decode(text)
             return { tag: 'string', value: value.replace(/\u0000+$/u, '') }
         }
+        case APP_TAG.bitString: {
+            // Первый байт — число неиспользуемых бит в конце; бит 0 — старший бит первого байта данных
+            const d = r.take(length)
+            const count = Math.max(0, (d.length - 1) * 8 - (d[0] ?? 0))
+            return { tag: 'bits', value: Array.from({ length: count }, (_, i) => (d[1 + (i >> 3)] & (0x80 >> (i & 7))) !== 0) }
+        }
         case APP_TAG.objectId: {
             const id = readUint(r.take(4))
             return { tag: 'objectId', type: Math.floor(id / 0x400000), instance: id % 0x400000 }
@@ -356,21 +467,25 @@ export interface NpduSource {
 
 export type Apdu =
     | { type: 'i-am'; deviceInstance: number; vendorId: number; maxApdu: number }
-    | { type: 'who-is' }
+    | { type: 'who-is'; range: [number, number] | null }
     | { type: 'unconfirmed-other' }
     | { type: 'simple-ack'; invokeId: number; service: number }
     | { type: 'complex-ack'; invokeId: number; service: number; segmented: boolean; payload: Uint8Array }
     | { type: 'error'; invokeId: number; service: number; errorClass: number; errorCode: number }
     | { type: 'reject'; invokeId: number; reason: number }
     | { type: 'abort'; invokeId: number; reason: number }
-    | { type: 'confirmed-request' }
+    | { type: 'confirmed-request'; invokeId: number; service: number; segmented: boolean; payload: Uint8Array }
+    /** Сообщение сетевого уровня (Who-Is-Router-To-Network и т. п.). */
+    | { type: 'network'; messageType: number; payload: Uint8Array }
 
 export interface DecodedFrame {
     apdu: Apdu
     source: NpduSource | null
+    /** DNET/DADR: кому в другой сети (0xFFFF — всем сетям; пустой MAC — всем в сети). */
+    destination: NpduSource | null
 }
 
-/** BVLC → NPDU → APDU. null — не BACnet/IP или сетевое сообщение (не APDU). */
+/** BVLC → NPDU → APDU. null — не BACnet/IP. */
 export function decodeFrame(data: Uint8Array): DecodedFrame | null {
     const r = new Reader(data)
     if (r.left < 4 || r.u8() !== BVLC_TYPE) return null
@@ -384,50 +499,59 @@ export function decodeFrame(data: Uint8Array): DecodedFrame | null {
     if (r.u8() !== 0x01) throw new DecodeError('Неизвестная версия NPDU')
     const control = r.u8()
     let source: NpduSource | null = null
+    let destination: NpduSource | null = null
     if (control & 0x20) {
-        r.u16()
-        r.take(r.u8())
+        const network = r.u16()
+        destination = { network, mac: r.take(r.u8()).slice() }
     }
     if (control & 0x08) {
         const network = r.u16()
         source = { network, mac: r.take(r.u8()).slice() }
     }
     if (control & 0x20) r.u8() // hop count
-    if (control & 0x80) return null // сетевое сообщение, не APDU
+    if (control & 0x80) return { apdu: { type: 'network', messageType: r.u8(), payload: r.take(r.left) }, source, destination }
 
     const head = r.u8()
     const pduType = head >> 4
+    const frame = (apdu: Apdu): DecodedFrame => ({ apdu, source, destination })
     switch (pduType) {
-        case 0: // confirmed request — мы клиент, на запросы не отвечаем
-            return { apdu: { type: 'confirmed-request' }, source }
+        case 0: {
+            // Запрос к серверу стенда; сегментированный — без разбора (сервер ответит Abort)
+            const segmented = (head & 0x08) !== 0
+            r.u8() // max segments / max APDU
+            const invokeId = r.u8()
+            if (segmented) r.take(2)
+            const service = r.u8()
+            return frame({ type: 'confirmed-request', invokeId, service, segmented, payload: r.take(r.left) })
+        }
         case 1: {
             const service = r.u8()
-            if (service === SERVICE_I_AM) return { apdu: decodeIAm(r), source }
-            if (service === SERVICE_WHO_IS) return { apdu: { type: 'who-is' }, source }
-            return { apdu: { type: 'unconfirmed-other' }, source }
+            if (service === SERVICE_I_AM) return frame(decodeIAm(r))
+            if (service === SERVICE_WHO_IS) return frame({ type: 'who-is', range: decodeWhoIsRange(r) })
+            return frame({ type: 'unconfirmed-other' })
         }
         case 2: {
             const invokeId = r.u8()
-            return { apdu: { type: 'simple-ack', invokeId, service: r.u8() }, source }
+            return frame({ type: 'simple-ack', invokeId, service: r.u8() })
         }
         case 3: {
             const segmented = (head & 0x08) !== 0
             const invokeId = r.u8()
             if (segmented) r.take(2)
             const service = r.u8()
-            return { apdu: { type: 'complex-ack', invokeId, service, segmented, payload: r.take(r.left) }, source }
+            return frame({ type: 'complex-ack', invokeId, service, segmented, payload: r.take(r.left) })
         }
         case 5: {
             const invokeId = r.u8()
             const service = r.u8()
             const errorClass = expectNumber(readAppValue(r, readTag(r)))
             const errorCode = expectNumber(readAppValue(r, readTag(r)))
-            return { apdu: { type: 'error', invokeId, service, errorClass, errorCode }, source }
+            return frame({ type: 'error', invokeId, service, errorClass, errorCode })
         }
         case 6:
-            return { apdu: { type: 'reject', invokeId: r.u8(), reason: r.u8() }, source }
+            return frame({ type: 'reject', invokeId: r.u8(), reason: r.u8() })
         case 7:
-            return { apdu: { type: 'abort', invokeId: r.u8(), reason: r.u8() }, source }
+            return frame({ type: 'abort', invokeId: r.u8(), reason: r.u8() })
         default:
             return null
     }
@@ -436,6 +560,55 @@ export function decodeFrame(data: Uint8Array): DecodedFrame | null {
 function expectNumber(v: BacnetValue): number {
     if (v.tag !== 'number') throw new DecodeError('BACnet: ожидалось число')
     return v.value
+}
+
+/** Who-Is: [0] и [1] — границы instance; без них — все устройства. */
+function decodeWhoIsRange(r: Reader): [number, number] | null {
+    if (r.left === 0) return null
+    const low = readTag(r)
+    const from = readUint(r.take(low.length ?? 0))
+    const high = readTag(r)
+    return [from, readUint(r.take(high.length ?? 0))]
+}
+
+/** ReadProperty или WriteProperty к серверу стенда; у записи — значение и приоритет. */
+export interface PropertyRequest {
+    objectType: number
+    instance: number
+    property: number
+    index?: number
+    value?: BacnetValue
+    priority?: number
+}
+
+export function decodePropertyRequest(payload: Uint8Array, write: boolean): PropertyRequest {
+    const r = new Reader(payload)
+    let h = readTag(r)
+    if (!h.context || h.number !== 0 || h.length !== 4) throw new DecodeError('Запрос без идентификатора объекта')
+    const id = readUint(r.take(4))
+    h = readTag(r)
+    if (!h.context || h.number !== 1) throw new DecodeError('Запрос без свойства')
+    const req: PropertyRequest = { objectType: Math.floor(id / 0x400000), instance: id % 0x400000, property: readUint(r.take(h.length ?? 0)) }
+    if (r.left === 0) {
+        if (write) throw new DecodeError('WriteProperty без значения')
+        return req
+    }
+    h = readTag(r)
+    if (h.context && h.number === 2 && !h.opening) {
+        req.index = readUint(r.take(h.length ?? 0))
+        if (r.left === 0 && !write) return req
+        h = readTag(r)
+    }
+    if (!write || !(h.context && h.number === 3 && h.opening)) throw new DecodeError('Лишние или неверные поля запроса')
+    const valueTag = readTag(r)
+    if (valueTag.context) throw new DecodeError('Составное значение не поддерживается')
+    req.value = readAppValue(r, valueTag)
+    if (!readTag(r).closing) throw new DecodeError('Больше одного значения в записи')
+    if (r.left > 0) {
+        h = readTag(r)
+        if (h.context && h.number === 4) req.priority = readUint(r.take(h.length ?? 0))
+    }
+    return req
 }
 
 function decodeIAm(r: Reader): Apdu {

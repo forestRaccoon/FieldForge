@@ -16,7 +16,7 @@ import {
     type ProjectEnvironment,
 } from '@core/models'
 import { UdpLink, type DatagramEndpoint } from '@core/links'
-import { fromWire, toWire } from '@core/values'
+import { bytesToHex, fromWire, toWire } from '@core/values'
 import { Listeners } from '@core/utils/listeners'
 import { createLogger } from '@core/utils/logger'
 import {
@@ -57,6 +57,7 @@ import {
     toWireValue,
     type Apdu,
     type BacnetRoute,
+    type NpduSource,
     type BacnetValue,
     type WriteValue,
 } from './encoding'
@@ -77,6 +78,19 @@ const ScanRequestSchema = z
     })
     .strict()
 type ScanRequest = z.infer<typeof ScanRequestSchema>
+
+/** Ответ на Who-Is: устройство, его vendorIdentifier и адрес (за маршрутизатором — с route). */
+export interface BacnetDiscovered {
+    address: BacnetIpAddress
+    vendorId: number
+}
+
+/** Кадр в журнал обмена: отправленный или принятый датаграммой как есть. */
+export interface BacnetFrame {
+    dir: 'tx' | 'rx'
+    data: Uint8Array
+    peer: DatagramEndpoint
+}
 
 interface Pending {
     from: string
@@ -119,7 +133,8 @@ export class BacnetDriver implements ProtocolDriver {
     private readonly pending = new Map<number, Pending>()
     private readonly statusListeners = new Listeners<DriverStatus>()
     private readonly eventListeners = new Listeners<DeviceEvent>()
-    private readonly iAmListeners = new Listeners<{ deviceInstance: number; from: DatagramEndpoint }>()
+    private readonly iAmListeners = new Listeners<{ deviceInstance: number; vendorId: number; from: DatagramEndpoint; source: NpduSource | null }>()
+    private readonly frameListeners = new Listeners<BacnetFrame>()
     private readonly unsubscribe: Array<() => void> = []
     private status: DriverStatus
     private invokeId = 0
@@ -204,6 +219,11 @@ export class BacnetDriver implements ProtocolDriver {
         return this.eventListeners.add(listener)
     }
 
+    /** Все отправленные и принятые датаграммы — для журнала обмена. */
+    onFrame(listener: (frame: BacnetFrame) => void): () => void {
+        return this.frameListeners.add(listener)
+    }
+
     applySettings(env: ProjectEnvironment): void {
         if (env.kind !== 'bacnet-ip') throw new Error('Вид окружения изменился: драйвер нужно пересоздать')
         this.env = env
@@ -285,11 +305,12 @@ export class BacnetDriver implements ProtocolDriver {
         objectType: number,
         instance: number,
         property: number,
-        options: RequestOptions
+        options: RequestOptions,
+        arrayIndex?: number
     ): Promise<BacnetValue> {
         const apdu = await this.request(
             address,
-            (id, route) => encodeReadProperty(id, objectType, instance, property, route),
+            (id, route) => encodeReadProperty(id, objectType, instance, property, route, arrayIndex),
             options
         )
         if (apdu.type !== 'complex-ack') throw new ProtocolError('frame', 'Ожидался ответ ReadProperty-ACK')
@@ -301,15 +322,27 @@ export class BacnetDriver implements ProtocolDriver {
         }
     }
 
-    private async writeAddress(address: BacnetIpAddress, bn: BacnetAddress, value: WriteValue, options: RequestOptions): Promise<void> {
+    private writeAddress(address: BacnetIpAddress, bn: BacnetAddress, value: WriteValue, options: RequestOptions): Promise<void> {
         const instance = bn.objectType === 'device' ? address.deviceInstance : bn.instance!
         // Приоритет — только командуемым объектам (output/value): у остальных его быть не должно
         const role = getBacnetObjectRole(bn.objectType)
         const priority = role === 'output' || role === 'value' ? this.env.protocol.writePriority : null
+        return this.writeProperty(address, OBJECT_TYPE_CODES[bn.objectType], instance, PROPERTY_CODES[bn.property], value, priority, options)
+    }
+
+    /** priority null — без приоритета (объект не командуемый). */
+    async writeProperty(
+        address: BacnetIpAddress,
+        objectType: number,
+        instance: number,
+        property: number,
+        value: WriteValue,
+        priority: number | null,
+        options: RequestOptions
+    ): Promise<void> {
         const apdu = await this.request(
             address,
-            (id, route) =>
-                encodeWriteProperty(id, OBJECT_TYPE_CODES[bn.objectType], instance, PROPERTY_CODES[bn.property], value, priority, route),
+            (id, route) => encodeWriteProperty(id, objectType, instance, property, value, priority, route),
             options
         )
         if (apdu.type !== 'simple-ack') throw new ProtocolError('frame', 'Ожидалось подтверждение WriteProperty')
@@ -333,35 +366,13 @@ export class BacnetDriver implements ProtocolDriver {
      */
     async scan(raw: unknown, catalog: Profile[], signal: AbortSignal, callbacks: ScanCallbacks = {}): Promise<ScanFound[]> {
         const request = raw as ScanRequest
-        if (!this.client.isOpen()) throw new ProtocolError('closed', 'Связь BACnet/IP не открыта')
-        const range = request.instanceRange ?? this.env.scan.instanceRange
-        const seen = new Map<number, BacnetIpAddress>()
-
-        const off = this.iAmListeners.add(({ deviceInstance, from }) => {
-            if (range && (deviceInstance < range[0] || deviceInstance > range[1])) return
-            if (seen.has(deviceInstance)) return
-            const port = from.port !== this.env.protocol.port ? from.port : undefined
-            seen.set(deviceInstance, { host: from.host, deviceInstance, ...(port ? { port } : {}) })
-        })
-        try {
-            await this.client.send(encodeWhoIs(range), { host: this.broadcastAddress(), port: this.env.protocol.port })
-            // Слушаем ответы; прогресс — первая половина шкалы
-            const started = Date.now()
-            while (Date.now() - started < request.timeout && !signal.aborted) {
-                await sleep(Math.min(250, request.timeout - (Date.now() - started)))
-                callbacks.onProgress?.({
-                    total: 100,
-                    scanned: Math.round(((Date.now() - started) / request.timeout) * 50),
-                    found: seen.size,
-                    current: 'Who-Is',
-                })
-            }
-        } finally {
-            off()
-        }
+        // Слушаем ответы; прогресс — первая половина шкалы
+        const discovered = await this.discover(request.timeout, request.instanceRange ?? this.env.scan.instanceRange, signal, (elapsed, count) =>
+            callbacks.onProgress?.({ total: 100, scanned: Math.round((elapsed / request.timeout) * 50), found: count, current: 'Who-Is' })
+        )
 
         const found: ScanFound[] = []
-        const devices = [...seen.values()]
+        const devices = discovered.map((d) => d.address)
         for (const [i, address] of devices.entries()) {
             if (signal.aborted) break
             callbacks.onProgress?.({
@@ -386,9 +397,47 @@ export class BacnetDriver implements ProtocolDriver {
         return found
     }
 
+    /**
+     * Who-Is на широковещательный адрес подсети и сбор I-Am за timeout (ms).
+     * Устройство за маршрутизатором — с route из NPDU: запросы к нему идут через маршрутизатор.
+     */
+    async discover(
+        timeout: number,
+        range: [number, number] | undefined,
+        signal: AbortSignal | undefined,
+        onProgress?: (elapsed: number, found: number) => void
+    ): Promise<BacnetDiscovered[]> {
+        if (!this.client.isOpen()) throw new ProtocolError('closed', 'Связь BACnet/IP не открыта')
+        const seen = new Map<number, BacnetDiscovered>()
+        const off = this.iAmListeners.add(({ deviceInstance, vendorId, from, source }) => {
+            if (range && (deviceInstance < range[0] || deviceInstance > range[1])) return
+            if (seen.has(deviceInstance)) return
+            const port = from.port !== this.env.protocol.port ? from.port : undefined
+            // SADR длиннее 7 байт адресом устройства не записать — такое устройство видно без маршрута
+            const route = source && source.mac.length >= 1 && source.mac.length <= 7 ? { network: source.network, mac: bytesToHex(source.mac, '') } : undefined
+            seen.set(deviceInstance, { address: { host: from.host, deviceInstance, ...(port ? { port } : {}), ...(route ? { route } : {}) }, vendorId })
+        })
+        try {
+            await this.send(encodeWhoIs(range), { host: this.broadcastAddress(), port: this.env.protocol.port })
+            const started = Date.now()
+            while (Date.now() - started < timeout && !signal?.aborted) {
+                await sleep(Math.min(250, timeout - (Date.now() - started)))
+                onProgress?.(Date.now() - started, seen.size)
+            }
+        } finally {
+            off()
+        }
+        return [...seen.values()]
+    }
+
     // ===========================================================================
     // ОБМЕН
     // ===========================================================================
+
+    private async send(frame: Uint8Array, to: DatagramEndpoint): Promise<void> {
+        await this.client.send(frame, to)
+        this.frameListeners.emit({ dir: 'tx', data: frame, peer: to })
+    }
 
     /** Подтверждаемый запрос через очередь: таймаут и повторы — из настроек протокола. */
     private request(
@@ -451,7 +500,7 @@ export class BacnetDriver implements ProtocolDriver {
                     reject(e)
                 },
             })
-            this.client.send(frame, to).catch((e: unknown) => {
+            this.send(frame, to).catch((e: unknown) => {
                 done()
                 reject(new ProtocolError('link', toError(e).message))
             })
@@ -459,6 +508,7 @@ export class BacnetDriver implements ProtocolDriver {
     }
 
     private onMessage(data: Uint8Array, from: DatagramEndpoint): void {
+        this.frameListeners.emit({ dir: 'rx', data, peer: from })
         let frame
         try {
             frame = decodeFrame(data)
@@ -469,7 +519,7 @@ export class BacnetDriver implements ProtocolDriver {
         if (!frame) return
         const { apdu } = frame
         if (apdu.type === 'i-am') {
-            this.iAmListeners.emit({ deviceInstance: apdu.deviceInstance, from })
+            this.iAmListeners.emit({ deviceInstance: apdu.deviceInstance, vendorId: apdu.vendorId, from, source: frame.source })
             // Устройство объявило себя (включилось, ответило на Who-Is) — оно на связи
             this.eventListeners.emit({
                 type: 'alive',
@@ -477,7 +527,8 @@ export class BacnetDriver implements ProtocolDriver {
             })
             return
         }
-        if (!('invokeId' in apdu)) return
+        // Чужой запрос (здесь мы клиент) или сообщение сетевого уровня — не ответ на наш запрос
+        if (!('invokeId' in apdu) || apdu.type === 'confirmed-request') return
         const waiter = this.pending.get(apdu.invokeId)
         if (waiter && waiter.from === from.host) waiter.resolve(apdu)
     }

@@ -1,9 +1,10 @@
 'use client'
 
 import { useEffect, useId, useState } from 'react'
-import type { BenchServerLink, BenchSession, SerialLinkConfig } from '@core/models'
+import type { BenchServerLink, BenchSession, IpLinkConfig, SerialLinkConfig } from '@core/models'
 import { benchApi, type BenchSessionInput } from '@lib/api'
 import { useErrorToast, useSystemResources } from '@lib/hooks'
+import { sortInterfaces } from '@lib/utils/interfaces'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@components/ui/dialog'
@@ -13,7 +14,8 @@ import { FormField } from '@components/setup/FormField'
 import { LinkFields } from '@components/setup/LinkFields'
 import { defaultLink } from '@components/setup/environment-form'
 
-type Role = BenchSession['role']
+/** Роль в окне; у BACnet/IP свои роли bacnet-client и bacnet-server. */
+type Role = 'client' | 'server'
 type Kind = BenchSession['link']['kind']
 type Listen = Extract<BenchServerLink, { kind: 'modbus-tcp' }>['listen']
 
@@ -26,35 +28,71 @@ interface Draft {
     host: string
     port: string
     listen: Listen
+    ip: IpLinkConfig
     timeoutMs: string
     retries: string
+    interval: string
+    priority: string
+    network: string
+}
+
+/** Новое подключение: таймаут, повторы и порт по умолчанию — свои у каждого протокола. */
+const KIND_DEFAULTS: Record<Kind, Partial<Draft>> = {
+    'modbus-rtu': { timeoutMs: '1000', retries: '0' },
+    'modbus-tcp': { timeoutMs: '1000', retries: '0', port: '502' },
+    'bacnet-ip': { timeoutMs: '3000', retries: '1', port: '47808' },
 }
 
 function toDraft(s: BenchSession | null): Draft {
     const link = s?.link
     return {
-        role: s?.role ?? 'client',
+        role: s?.role === 'server' || s?.role === 'bacnet-server' ? 'server' : 'client',
         name: s?.name ?? '',
         kind: link?.kind ?? 'modbus-rtu',
         serial: link?.kind === 'modbus-rtu' ? link.serial : (defaultLink('modbus-rtu') as SerialLinkConfig),
         frameDelay: String(link && 'interFrameDelay' in link ? link.interFrameDelay : 0),
         host: link && 'host' in link ? link.host : '',
-        port: String(link?.kind === 'modbus-tcp' ? link.port : 502),
+        port: String(link?.kind === 'modbus-tcp' || link?.kind === 'bacnet-ip' ? link.port : 502),
         listen: link && 'listen' in link ? link.listen : 'all',
-        timeoutMs: String(s?.role === 'client' ? s.timeoutMs : 1000),
-        retries: String(s?.role === 'client' ? s.retries : 0),
+        ip: link && 'ip' in link ? link.ip : (defaultLink('bacnet-ip') as IpLinkConfig),
+        timeoutMs: String(s && 'timeoutMs' in s ? s.timeoutMs : 1000),
+        retries: String(s && 'retries' in s ? s.retries : 0),
+        interval: String(s?.role === 'bacnet-client' ? s.intervalMs : 1000),
+        priority: String(s?.role === 'bacnet-client' ? s.writePriority : 16),
+        network: String(s?.role === 'bacnet-server' ? s.network : 1000),
     }
 }
 
-/** Опросы и имитаторы диалог не трогает — переносятся из сохранённого подключения. */
+/** Опросы, точки и имитаторы диалог не трогает — переносятся из сохранённого подключения. */
 function toInput(d: Draft, s: BenchSession | null): BenchSessionInput {
     const name = d.name.trim()
-    const polls = s?.polls ?? []
+    if (d.kind === 'bacnet-ip' && d.role === 'server') {
+        return {
+            role: 'bacnet-server',
+            name,
+            link: { kind: 'bacnet-ip', port: Number(d.port) },
+            network: Number(d.network),
+            devices: s?.role === 'bacnet-server' ? s.devices : [],
+        }
+    }
+    if (d.kind === 'bacnet-ip') {
+        return {
+            role: 'bacnet-client',
+            name,
+            link: { kind: 'bacnet-ip', ip: d.ip, port: Number(d.port) },
+            timeoutMs: Number(d.timeoutMs),
+            retries: Number(d.retries),
+            intervalMs: Number(d.interval),
+            writePriority: Number(d.priority),
+            points: s?.role === 'bacnet-client' ? s.points : [],
+        }
+    }
+    const polls = s && 'polls' in s ? s.polls : []
     if (d.role === 'server') {
         return {
             role: 'server',
             name,
-            link: d.kind === 'modbus-rtu' ? { kind: d.kind, serial: d.serial } : { kind: d.kind, port: Number(d.port), listen: d.listen },
+            link: d.kind === 'modbus-rtu' ? { kind: d.kind, serial: d.serial } : { kind: 'modbus-tcp', port: Number(d.port), listen: d.listen },
             polls,
             devices: s?.role === 'server' ? s.devices : [],
         }
@@ -65,7 +103,7 @@ function toInput(d: Draft, s: BenchSession | null): BenchSessionInput {
         link:
             d.kind === 'modbus-rtu'
                 ? { kind: d.kind, serial: d.serial, interFrameDelay: Number(d.frameDelay) }
-                : { kind: d.kind, host: d.host.trim(), port: Number(d.port) },
+                : { kind: 'modbus-tcp', host: d.host.trim(), port: Number(d.port) },
         timeoutMs: Number(d.timeoutMs),
         retries: Number(d.retries),
         polls,
@@ -80,7 +118,7 @@ interface SessionDialogProps {
     onSaved: (session: BenchSession) => void
 }
 
-/** Подключение стенда: клиент (опрос) или сервер (отвечает как устройство), COM-порт с форматом линии или Modbus TCP. */
+/** Подключение стенда: клиент (опрос) или сервер (отвечает как устройство), COM-порт с форматом линии, Modbus TCP или BACnet/IP. */
 export function SessionDialog({ open, session, onClose, onSaved }: SessionDialogProps) {
     const { t } = useTranslation()
     const showError = useErrorToast()
@@ -100,9 +138,35 @@ export function SessionDialog({ open, session, onClose, onSaved }: SessionDialog
         if (free) setDraft((d) => ({ ...d, serial: { ...d.serial, port: free.path } }))
     }, [open, session, draft.kind, draft.serial.port, resources.ports])
 
+    // Новое BACnet-подключение без интерфейса — первый подходящий из найденных
+    useEffect(() => {
+        if (!open || session || draft.kind !== 'bacnet-ip' || draft.ip.interfaceName) return
+        const iface = sortInterfaces(resources.interfaces).find((i) => !i.isApipa)
+        if (iface) {
+            setDraft((d) => ({
+                ...d,
+                ip: { type: 'ip', interfaceName: iface.name, network: iface.cidr, ...(iface.mac ? { interfaceFingerprint: { macAddress: iface.mac } } : {}) },
+            }))
+        }
+    }, [open, session, draft.kind, draft.ip.interfaceName, resources.interfaces])
+
     const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
     const server = draft.role === 'server'
-    const missing = draft.kind === 'modbus-rtu' ? !draft.serial.port : server ? !draft.port.trim() : !draft.host.trim()
+    const bacnet = draft.kind === 'bacnet-ip'
+    const missing =
+        bacnet && !server
+            ? !draft.ip.interfaceName || !draft.ip.network
+            : draft.kind === 'modbus-rtu'
+              ? !draft.serial.port
+              : server
+                ? !draft.port.trim()
+                : !draft.host.trim()
+    // Протокол BACnet/IP задаётся при создании: у него свои роли
+    const kinds: Array<{ value: Kind; label: string }> = [
+        { value: 'modbus-rtu', label: 'Modbus RTU' },
+        { value: 'modbus-tcp', label: 'Modbus TCP' },
+        ...(session ? [] : [{ value: 'bacnet-ip' as const, label: 'BACnet/IP' }]),
+    ]
 
     const save = async () => {
         setSaving(true)
@@ -119,7 +183,7 @@ export function SessionDialog({ open, session, onClose, onSaved }: SessionDialog
     }
 
     const portField = (
-        <FormField label={t('bench.tcpPort')} htmlFor={`${id}-port`}>
+        <FormField label={t(draft.kind === 'bacnet-ip' ? 'bench.udpPort' : 'bench.tcpPort')} htmlFor={`${id}-port`}>
             <Input id={`${id}-port`} inputMode="numeric" value={draft.port} onChange={(e) => set({ port: e.target.value })} />
         </FormField>
     )
@@ -140,32 +204,52 @@ export function SessionDialog({ open, session, onClose, onSaved }: SessionDialog
                 >
                     {/* Роль задаётся при создании: у клиента и сервера разные опросы и таблицы */}
                     {!session && (
-                        <FormField label={t('bench.role')} hint={t(server ? 'bench.role.serverHint' : 'bench.role.clientHint')}>
+                        <FormField label={t('bench.role')} hint={t(server ? (bacnet ? 'bench.role.serverHintBacnet' : 'bench.role.serverHint') : 'bench.role.clientHint')}>
                             <Segmented<Role>
                                 label={t('bench.role')}
                                 value={draft.role}
                                 options={[
-                                    { value: 'client', label: t('bench.role.client') },
-                                    { value: 'server', label: t('bench.role.server') },
+                                    { value: 'client', label: t(bacnet ? 'bench.role.clientBacnet' : 'bench.role.client') },
+                                    { value: 'server', label: t(bacnet ? 'bench.role.serverBacnet' : 'bench.role.server') },
                                 ]}
                                 onChange={(role) => set({ role })}
                             />
                         </FormField>
                     )}
 
-                    <FormField label={t('bench.protocol')}>
-                        <Segmented<Kind>
-                            label={t('bench.protocol')}
-                            value={draft.kind}
-                            options={[
-                                { value: 'modbus-rtu', label: 'Modbus RTU' },
-                                { value: 'modbus-tcp', label: 'Modbus TCP' },
-                            ]}
-                            onChange={(kind) => set({ kind })}
-                        />
-                    </FormField>
+                    {session?.link.kind !== 'bacnet-ip' && (
+                        <FormField label={t('bench.protocol')}>
+                            <Segmented<Kind>
+                                label={t('bench.protocol')}
+                                value={draft.kind}
+                                options={kinds}
+                                onChange={(kind) => set({ kind, ...(session ? {} : KIND_DEFAULTS[kind]) })}
+                            />
+                        </FormField>
+                    )}
 
-                    {draft.kind === 'modbus-rtu' ? (
+                    {bacnet && server ? (
+                        <div className="grid grid-cols-2 gap-3">
+                            {portField}
+                            <FormField label={t('bench.bacnet.network')} htmlFor={`${id}-network`}>
+                                <Input id={`${id}-network`} inputMode="numeric" value={draft.network} onChange={(e) => set({ network: e.target.value })} />
+                            </FormField>
+                            <p className="col-span-2 -mt-1 text-xs text-muted-foreground">{t('bench.bacnet.networkHint')}</p>
+                        </div>
+                    ) : bacnet ? (
+                        <>
+                            <LinkFields kind="bacnet-ip" link={draft.ip} errors={{}} resources={resources} onChange={(link) => set({ ip: link as IpLinkConfig })} />
+                            <div className="grid grid-cols-2 gap-3">
+                                {portField}
+                                <FormField label={t('bench.bacnet.interval')} htmlFor={`${id}-interval`}>
+                                    <Input id={`${id}-interval`} inputMode="numeric" value={draft.interval} onChange={(e) => set({ interval: e.target.value })} />
+                                </FormField>
+                            </div>
+                            <FormField label={t('bench.bacnet.priority')} hint={t('bench.bacnet.priorityHint')} htmlFor={`${id}-priority`}>
+                                <Input id={`${id}-priority`} inputMode="numeric" className="w-24" value={draft.priority} onChange={(e) => set({ priority: e.target.value })} />
+                            </FormField>
+                        </>
+                    ) : draft.kind === 'modbus-rtu' ? (
                         <>
                             <LinkFields
                                 kind="modbus-rtu"
