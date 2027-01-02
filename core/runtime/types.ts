@@ -3,6 +3,7 @@ import {
     ByteOrderSchema,
     DeviceAddressSchema,
     DISCOVERY_METHODS,
+    ParameterValueSchema,
     PROTOCOLS,
     UuidSchema,
     SECTION_NAMES,
@@ -70,6 +71,13 @@ export interface OpenProjectSummary {
     windows: number
     lines: { total: number; connected: number; busy: number }
     devices: { total: number; online: number; offline: number }
+    /** За устройства отвечают имитаторы. */
+    simulation: boolean
+}
+
+/** Проект имитируется: written — настройки, записанные в имитаторы (на настоящих устройствах их нет). */
+export interface SimulationState {
+    written: Record<string, Record<string, ParameterValue>>
 }
 
 /** Другой открытый проект, который держит порт линии. */
@@ -129,6 +137,8 @@ export interface RuntimeSnapshot {
     values: Record<string, Record<string, LiveValue>>
     watch: WatchTarget | null
     pendingLinkPatch: PendingLinkPatch | null
+    /** null — программа работает с оборудованием. */
+    simulation: SimulationState | null
     history: HistoryInfo
     /** Счётчики обмена: линия → устройство (только с кем уже был обмен). */
     diagnostics: Record<string, Record<string, LinkStatsSnapshot>>
@@ -164,6 +174,7 @@ export type RuntimeEvent =
 }
     | { type: 'watch'; watch: WatchTarget | null }
     | { type: 'pendingLinkPatch'; pending: PendingLinkPatch | null }
+    | { type: 'simulation'; simulation: SimulationState | null }
     | { type: 'history'; history: HistoryInfo }
     | { type: 'autosaved'; fileName: string }
     /** Счётчики обмена устройств линии — раз в 2 с, если был обмен, и сразу после сброса. */
@@ -336,6 +347,13 @@ export const MetaPatchSchema = z
 export type MetaPatch = z.infer<typeof MetaPatchSchema>
 
 export const ByteOrderRequestSchema = ByteOrderSchema.nullable()
+
+/** Имитатор устройства: состояние по статусу профиля или значение параметра, который с оборудования только читается. */
+export const SimulateRequestSchema = z.union([
+    z.object({ running: z.boolean(), fault: z.boolean() }).strict(),
+    z.object({ key: z.string().min(1).max(64), value: ParameterValueSchema }).strict(),
+])
+export type SimulateRequest = z.infer<typeof SimulateRequestSchema>
 
 export const ReadRequestSchema = z
     .object({

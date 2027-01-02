@@ -276,7 +276,7 @@ export function CommissioningDialog({ open, onOpenChange, deviceId }: Commission
     const context = useMemo<ParameterContextValue | null>(
         () =>
             family
-                ? { deviceId, toggleFavorite: () => undefined, family, connected, writing: actions.writing, write: actions.write }
+                ? { deviceId, toggleFavorite: () => undefined, family, connected, writing: actions.writing, write: actions.write, simulate: null }
                 : null,
         [deviceId, family, connected, actions.writing, actions.write]
     )

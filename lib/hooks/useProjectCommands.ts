@@ -6,7 +6,7 @@ import { describeLink } from '@core/models'
 import type { ConnectionInfo } from '@core/runtime/types'
 import { downloadFile, runtimeApi } from '@lib/api'
 import { ask } from '@lib/stores/confirm.store'
-import { useProjectStore } from '@lib/stores/project.store'
+import { countEdits, useProjectStore } from '@lib/stores/project.store'
 import { useTranslation } from '@/messages'
 import { useErrorToast } from './useErrorMessage'
 
@@ -22,7 +22,7 @@ function busyNames(connections: Record<string, ConnectionInfo>): string[] {
 }
 
 export function useProjectCommands() {
-    const { t } = useTranslation()
+    const { t, tp } = useTranslation()
     const showError = useErrorToast()
     const [saving, setSaving] = useState(false)
     const [switching, setSwitching] = useState(false)
@@ -100,6 +100,41 @@ export function useProjectCommands() {
         },
         [showError, t]
     )
+
+    /** Имитаторы вместо оборудования и обратно. Записанное только в имитаторы при выходе — по выбору пользователя. */
+    const toggleSimulation = useCallback(async () => {
+        const { simulation, editsBefore } = useProjectStore.getState()
+        const written = simulation?.written ?? {}
+        const count = countEdits(written)
+        const choice =
+            count > 0
+                ? await ask({
+                      title: t('simulation.exit.title'),
+                      description: tp('simulation.exit.text', count),
+                      confirmText: t('simulation.exit.keep'),
+                      secondaryText: t('simulation.exit.restore'),
+                  })
+                : null
+        if (choice === 'cancel') return
+        setSwitching(true)
+        try {
+            useProjectStore.getState().applySnapshot(await runtimeApi.setSimulation(simulation === null))
+            const s = useProjectStore.getState()
+            if (choice === 'secondary') s.setEdits(editsBefore ?? {})
+            // Правка, сделанная после записи в имитатор, важнее записанного
+            if (choice === 'confirm') {
+                const edits = { ...s.edits }
+                for (const [id, values] of Object.entries(written)) edits[id] = { ...values, ...edits[id] }
+                s.setEdits(edits)
+            }
+            if (simulation) toast.info(t('simulation.off'), { description: t('simulation.offText') })
+            else toast.info(t('simulation.on'), { description: t('simulation.onText') })
+        } catch (e) {
+            showError(e)
+        } finally {
+            setSwitching(false)
+        }
+    }, [showError, t, tp])
 
     /** Забрать порт линии у другого открытого проекта: там линия отключится. */
     const takeOverPort = useCallback(
@@ -189,5 +224,5 @@ export function useProjectCommands() {
         [showError, t]
     )
 
-    return { save, saving, toggleConnection, setAllConnections, takeOverPort, switching, rename, exportProject, applyLinkPatch, discardLinkPatch, travel }
+    return { save, saving, toggleConnection, setAllConnections, toggleSimulation, takeOverPort, switching, rename, exportProject, applyLinkPatch, discardLinkPatch, travel }
 }

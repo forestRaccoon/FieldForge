@@ -18,6 +18,7 @@ import { commissioningEn } from './commissioning'
 import { diagnosticsEn } from './diagnostics'
 import { reportEn } from './report'
 import { benchEn } from './bench'
+import { simulationEn } from './simulation'
 
 export const en: Translations<typeof ru> = {
     ...commonEn,
@@ -38,4 +39,5 @@ export const en: Translations<typeof ru> = {
     ...diagnosticsEn,
     ...reportEn,
     ...benchEn,
+    ...simulationEn,
 }

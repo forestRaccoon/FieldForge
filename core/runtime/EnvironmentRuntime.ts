@@ -11,6 +11,7 @@ import {
     type Profile,
     type ProjectEnvironment,
 } from '@core/models'
+import type { VirtualLinks } from '@core/links'
 import { createProtocolDriver } from '@core/protocols/catalog'
 import type { LinkStatsSnapshot, ProtocolDriver, ScanCallbacks, ScanFound } from '@core/protocols'
 import { createLogger } from '@core/utils/logger'
@@ -72,11 +73,13 @@ export class EnvironmentRuntime {
         env: ProjectEnvironment,
         devices: AttachedDevice[],
         private readonly ctx: EnvironmentContext,
-        private readonly lookupProfile: (key: string | null) => Profile | null
+        private readonly lookupProfile: (key: string | null) => Profile | null,
+        /** Имитация: каналы в памяти, порт ПК не занимается. */
+        private readonly links?: VirtualLinks
     ) {
         this.env = env
         // Бросает protocol-unsupported, если драйвера для вида окружения ещё нет
-        this.driver = createProtocolDriver(env)
+        this.driver = createProtocolDriver(env, links)
         this.unsubscribeDriver = this.driver.onStatusChange(() => this.emitConnection())
         this.subscribeDeviceEvents()
         for (const d of devices) this.devices.set(d.id, this.createDevice(d))
@@ -182,7 +185,7 @@ export class EnvironmentRuntime {
     /** Порт свободен или уже наш — true; держит другой проект — линия ждёт (busy). */
     private async acquirePort(takeover: boolean): Promise<boolean> {
         const resource = getLinkResource(this.env.link)
-        if (!resource) return true
+        if (!resource || this.links) return true
         const owner = this.portOwner()
         if (takeover) await portClaims.takeOver(resource, owner)
         this.busy = portClaims.claim(resource, owner, (taker) => this.yieldPort(taker))
@@ -232,7 +235,7 @@ export class EnvironmentRuntime {
         this.releasePort()
         this.busy = null
 
-        this.driver = createProtocolDriver(next)
+        this.driver = createProtocolDriver(next, this.links)
         this.unsubscribeDriver = this.driver.onStatusChange(() => this.emitConnection())
         this.subscribeDeviceEvents()
         for (const dev of this.devices.values()) dev.markDisconnected()

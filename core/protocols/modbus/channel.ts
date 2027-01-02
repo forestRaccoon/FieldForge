@@ -240,8 +240,8 @@ export class RtuChannel extends ModbusChannel {
     private readonly silenceMs: number
     private interFrameDelay: number
 
-    constructor(options: RtuChannelOptions) {
-        super(new SerialLink(options))
+    constructor(options: RtuChannelOptions, link: ByteLink = new SerialLink(options)) {
+        super(link)
         this.silenceMs = getRtuSilenceMs(options)
         this.interFrameDelay = options.interFrameDelay
     }
@@ -322,8 +322,8 @@ export class TcpChannel extends ModbusChannel {
     private rx: Uint8Array = new Uint8Array(0)
     private transactionId = 0
 
-    constructor(options: TcpLinkOptions) {
-        super(new TcpLink(options))
+    constructor(options: TcpLinkOptions, link: ByteLink = new TcpLink(options)) {
+        super(link)
     }
 
     async transact(unit: number, pdu: Uint8Array, timeoutMs: number): Promise<Uint8Array> {

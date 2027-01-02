@@ -199,6 +199,8 @@ export const canvasRu = {
     'cmd.monitor': 'Монитор: плитки устройств с крупными значениями',
     'cmd.connectAll': 'Подключить все линии',
     'cmd.disconnectAll': 'Отключить все линии',
+    'cmd.simulationOn': 'Включить имитацию',
+    'cmd.simulationOff': 'Выключить имитацию',
     'cmd.diagnostics': 'Диагностика: {line}',
     'cmd.scan': 'Поиск устройств: {line}',
     'cmd.lineSettings': 'Настройки линии: {line}',

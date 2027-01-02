@@ -44,12 +44,14 @@ import {
     useDeviceEnvironment,
     useDeviceProfile,
     useProjectStore,
+    useSimulated,
 } from '@lib/stores'
 import { useDeviceActions, useErrorToast, useNow } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { Checkbox } from '@components/ui/checkbox'
+import { StateToggle } from '@components/ui/state-toggle'
 import { Tip } from '@components/ui/tip'
 import { AddressEditor } from '@components/setup/AddressEditor'
 import { ContextMenu } from '@components/canvas/ContextMenu'
@@ -71,6 +73,7 @@ export function DeviceProperties({ deviceId, onClose }: { deviceId: string; onCl
     const live = useProjectStore((s) => s.devices[deviceId])
     const unwritten = useProjectStore((s) => Object.keys(s.edits[deviceId] ?? {}).length)
     const connected = useDeviceConnected(deviceId)
+    const simulated = useSimulated()
     const { identify, identifying } = useDeviceActions(deviceId)
     const now = useNow(5000)
     const faultText = useFaultText(deviceId, locale)
@@ -127,6 +130,14 @@ export function DeviceProperties({ deviceId, onClose }: { deviceId: string; onCl
         const ok = await patch({ address })
         if (ok) toast.success(t('props.addressSaved'))
         return ok
+    }
+
+    async function simulate(state: { running: boolean; fault: boolean }) {
+        try {
+            await runtimeApi.simulate(deviceId, state)
+        } catch (e) {
+            showError(e)
+        }
     }
 
     async function handleIdentify() {
@@ -215,6 +226,24 @@ export function DeviceProperties({ deviceId, onClose }: { deviceId: string; onCl
                         ))}
                     </div>
                 </div>
+
+                {/* --- имитация: состояние устройства задаёт пользователь (команда пуска имитатором не исполняется) --- */}
+                {simulated && connected && live?.link === 'online' && profile?.status && (
+                    <div className="mt-2.5 flex gap-1.5">
+                        <StateToggle
+                            tone="online"
+                            pressed={live.run === 'running'}
+                            onClick={() => void simulate({ running: live.run !== 'running', fault: false })}
+                        >
+                            {t('bench.device.running')}
+                        </StateToggle>
+                        {profile.status.fault && (
+                            <StateToggle tone="error" pressed={live.fault} onClick={() => void simulate({ running: false, fault: !live.fault })}>
+                                {t('bench.device.fault')}
+                            </StateToggle>
+                        )}
+                    </div>
+                )}
 
                 {/* --- главное действие: параметры (офлайн-настройка, запись в устройство) --- */}
                 <div className="mt-3 space-y-2">

@@ -3,7 +3,7 @@
 import { useCallback } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { runtimeApi } from '@lib/api'
-import { ask, countEdits, countParkedEdits, dropParked, useOpenProjects, useProjectStore } from '@lib/stores'
+import { ask, countParkedUnwritten, countUnwritten, dropParked, useOpenProjects, useProjectStore } from '@lib/stores'
 import { useTranslation } from '@/messages'
 import { useErrorToast } from './useErrorMessage'
 
@@ -29,8 +29,8 @@ export function useCloseProject(): (project: ClosableProject) => Promise<boolean
             const s = useProjectStore.getState()
             const current = s.projectId === projectId && s.project !== null
             const dirty = current ? s.dirty : serverDirty
-            const edits = current ? countEdits(s.edits) : countParkedEdits(projectId)
-            if (dirty || edits > 0) {
+            const unwritten = current ? countUnwritten(s) : countParkedUnwritten(projectId)
+            if (dirty || unwritten > 0) {
                 const choice = await ask({
                     title: t('project.close.unsavedTitle'),
                     description: t('project.close.unsavedNamed', { name }),

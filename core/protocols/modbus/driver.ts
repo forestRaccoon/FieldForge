@@ -14,6 +14,7 @@ import {
     type ProfileParameter,
     type ProjectEnvironment,
 } from '@core/models'
+import type { VirtualLinks } from '@core/links'
 import { encodeWire, fromWire, toWire, type WireValue } from '@core/values'
 import { ProtocolError, isDeviceExceptionError, isProtocolError, toError } from '../errors'
 import type {
@@ -56,10 +57,10 @@ export class ModbusDriver implements ProtocolDriver {
     private env: ModbusEnvironment
     private probeAddresses: ModbusAddress[] = [{ area: 'holding', register: 0 }]
 
-    constructor(env: ProjectEnvironment) {
+    constructor(env: ProjectEnvironment, links?: VirtualLinks) {
         if (!isModbusEnvironment(env)) throw new Error(`${PROTOCOL_INFO[env.kind].label} не является Modbus`)
         this.env = env
-        this.network = createModbusNetwork(env)
+        this.network = createModbusNetwork(env, links)
     }
 
     get kind(): EnvironmentKind {

@@ -8,8 +8,8 @@ import { LOCALES } from '@core/models'
 import type { OpenProjectSummary } from '@core/runtime/types'
 import { useCloseProject } from '@lib/hooks'
 import {
-    countEdits,
-    countParkedEdits,
+    countParkedUnwritten,
+    countUnwritten,
     useLocaleStore,
     useOpenProjects,
     useOpenProjectsPolling,
@@ -44,7 +44,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const open = useOpenProjects((s) => s.open)
     const currentId = useProjectStore((s) => (s.project ? s.projectId : null))
     const currentName = useProjectStore((s) => s.project?.meta.name ?? '')
-    const currentUnsaved = useProjectStore((s) => s.dirty || countEdits(s.edits) > 0)
+    const currentUnsaved = useProjectStore((s) => s.dirty || countUnwritten(s) > 0)
     const items: OpenItem[] = open.map((p) => ({ projectId: p.projectId, name: p.name, dirty: p.dirty, summary: p }))
     // Проект этого окна — в списке сразу, не дожидаясь опроса
     if (currentId && !items.some((p) => p.projectId === currentId)) {
@@ -54,7 +54,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const describe = (item: OpenItem, unsaved: boolean) => {
         const s = item.summary
         const parts = [item.name]
-        if (s && s.windows === 0) parts.push(t('shell.project.background'))
+        if (s?.simulation) parts.push(t('simulation.name').toLowerCase())
+        else if (s && s.windows === 0) parts.push(t('shell.project.background'))
         else if (s && s.lines.total > 0) {
             parts.push(t('shell.project.lines', { connected: s.lines.connected, total: s.lines.total }))
             if (s.devices.total > 0) parts.push(t('shell.project.devices', { online: s.devices.online, total: s.devices.total }))
@@ -107,7 +108,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             {items.map((item) => {
                                 const href = `/projects/${item.projectId}`
                                 const unsaved =
-                                    item.projectId === currentId ? currentUnsaved : item.dirty || countParkedEdits(item.projectId) > 0
+                                    item.projectId === currentId ? currentUnsaved : item.dirty || countParkedUnwritten(item.projectId) > 0
                                 return (
                                     <OpenProjectLink
                                         key={item.projectId}

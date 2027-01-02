@@ -6,7 +6,7 @@ export const benchEn: Translations<typeof benchRu> = {
     'bench.subtitle': 'Poll devices or simulate them without a project',
     'bench.empty.title': 'No connections yet',
     'bench.empty.text':
-        'A client polls devices on a COM port, over Modbus TCP or BACnet/IP and writes values to them. A server answers like a device itself: register tables or BACnet objects and simulators built from profiles.',
+        'A client polls devices on a COM port, over Modbus TCP or BACnet/IP and writes values to them. A server answers like a device itself: register tables or BACnet objects and simulators built from profiles. To check your own project without equipment you do not need the bench: turn on Simulation in the project.',
     'bench.add': 'Connection',
     'bench.addFirst': 'Add connection',
     'bench.new': 'New connection',

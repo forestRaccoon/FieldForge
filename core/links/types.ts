@@ -29,6 +29,13 @@ export interface DatagramLink {
     describe(): string
 }
 
+/** Каналы в памяти вместо портов ПК: драйвер работает как обычно, отвечают имитаторы (режим «Имитация»). */
+export interface VirtualLinks {
+    serial(): ByteLink
+    tcp(host: string, port: number): ByteLink
+    udp(): DatagramLink
+}
+
 export interface CanFrame {
     /** 11 бит (стандартный) или 29 бит (расширенный). */
     id: number

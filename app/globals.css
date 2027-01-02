@@ -255,3 +255,13 @@
 .ff-canvas .react-flow__edge:hover .react-flow__edge-path {
     stroke-width: 4px !important;
 }
+
+/* Имитация: штриховка по верхнему краю окна, поверх диалогов — с оборудованием её не спутать */
+.simulation-strip {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 60;
+    height: 4px;
+    pointer-events: none;
+    background: repeating-linear-gradient(-45deg, hsl(var(--primary)) 0 8px, hsl(var(--background)) 8px 16px);
+}

@@ -26,11 +26,11 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Input } from '@components/ui/input'
 import { Segmented } from '@components/ui/segmented'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@components/ui/select'
+import { StateToggle } from '@components/ui/state-toggle'
 import { FormField } from '@components/setup/FormField'
 import { SectionTitle, ValueCell } from './BacnetPanel'
 import { bacnetUnitText, bacnetValueText } from './format'
 import { IconAction, NumberField } from './PollCard'
-import { StateToggle } from './SimDeviceCard'
 
 /** Тип значения объекта имитатора: analog — REAL, binary — ENUMERATED, multi-state — UNSIGNED. */
 const valueType = (objectType: number) => ([0, 1, 2].includes(objectType) ? 'real' : [3, 4, 5].includes(objectType) ? 'enumerated' : 'unsigned')

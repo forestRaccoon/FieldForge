@@ -52,13 +52,14 @@ import { isProtocolError } from '@core/protocols/errors'
 import type { LinkStatsSnapshot, ScanFound, ScanProgress } from '@core/protocols'
 import { RtuChannel } from '@core/protocols/modbus/channel'
 import { detectRtuFormat, type DetectAttempt, type DetectResult } from '@core/protocols/modbus/detect'
-import { buildConfigurationSnapshot } from '@core/values'
+import { buildConfigurationSnapshot, validateValue } from '@core/values'
 import { Listeners } from '@core/utils/listeners'
 import { createLogger } from '@core/utils/logger'
 import type { DeviceRuntime } from './DeviceRuntime'
 import { EnvironmentRuntime } from './EnvironmentRuntime'
 import { toErrorPayload } from './errors'
 import { portClaims } from './portClaims'
+import { ProjectSimulation } from './ProjectSimulation'
 import { onShutdown } from './shutdown'
 import {
     AddDeviceRequestSchema,
@@ -69,6 +70,7 @@ import {
     DevicePatchSchema,
     MetaPatchSchema,
     ReadRequestSchema,
+    SimulateRequestSchema,
     WireRequestSchema,
     mergePendingLinkPatch,
     PARAMETER_VIEWS,
@@ -85,6 +87,7 @@ import {
     type RuntimeSnapshot,
     type SequencedEvent,
     type ScanResultItem,
+    type SimulationState,
     type WatchTarget,
     type WriteKeyResult,
     type WriteResponse,
@@ -116,6 +119,8 @@ interface OpenState {
     /** Окружения без драйвера (протокол ещё не реализован): причина. */
     unavailable: Map<string, string>
     pendingLinkPatch: PendingLinkPatch | null
+    /** Вместо оборудования — имитаторы; null — обычная работа. В файл не пишется. */
+    simulation: ProjectSimulation | null
     /** Прежние версии проекта для отмены и отменённые — для возврата. */
     undo: Project[]
     redo: Project[]
@@ -177,6 +182,7 @@ class ProjectRuntimeImpl {
                 envs: new Map(),
                 unavailable: new Map(),
                 pendingLinkPatch: null,
+                simulation: null,
                 undo: [],
                 redo: [],
             }
@@ -206,10 +212,7 @@ class ProjectRuntimeImpl {
         this.clearIdle()
         if (this.autosaveTimer) clearInterval(this.autosaveTimer)
         this.autosaveTimer = null
-        for (const rt of s.envs.values()) {
-            await rt.disconnect().catch((e) => log.warn(`Ошибка отключения: ${(e as Error).message}`))
-            await rt.dispose().catch((e) => log.warn(`Ошибка освобождения ресурсов: ${(e as Error).message}`))
-        }
+        for (const rt of s.envs.values()) await this.release(rt)
         this.emit({ type: 'closed' })
         log.info(`Закрыт проект ${s.project.meta.name}`)
     }
@@ -251,6 +254,7 @@ class ProjectRuntimeImpl {
                 online: states.filter((d) => d.link === 'online').length,
                 offline: states.filter((d) => d.link === 'offline').length,
             },
+            simulation: s.simulation !== null,
         }
     }
 
@@ -279,6 +283,60 @@ class ProjectRuntimeImpl {
         })
     }
 
+    /**
+     * Имитация вместо оборудования: порты ПК освобождаются, за устройства отвечают имитаторы со значениями проекта.
+     * В файл и журнал из неё ничего не попадает. После выключения линии подключаются к оборудованию, кроме отключённых до неё.
+     */
+    setSimulation(enabled: boolean): Promise<RuntimeSnapshot> {
+        return this.exclusive(async () => {
+            const s = this.require()
+            if ((s.simulation !== null) === enabled) return this.snapshot()
+            if (s.project.devices.some((d) => (this.findDeviceRuntime(s, d.id)?.writing ?? 0) > 0)) {
+                throw new AppError('conflict', 'Дождитесь её окончания и переключите ещё раз', { reason: 'writing' })
+            }
+            const off = s.simulation?.off ?? new Set(Array.from(s.envs.values()).flatMap((rt) => (rt.enabled ? [] : [rt.env.id])))
+            // Прочитанное с оборудования остаётся в проекте: вместе с линиями закроются и его значения
+            s.project = { ...s.project, devices: this.devicesAsRead(s) }
+
+            for (const rt of s.envs.values()) await this.release(rt)
+            s.envs.clear()
+            s.simulation = enabled ? new ProjectSimulation(off) : null
+            s.simulation?.sync(s.project, s.lines, s.profiles)
+            for (const env of s.project.environments) this.createEnvRuntime(s, env)
+            this.emit({ type: 'snapshot', snapshot: this.snapshot() })
+
+            this.idleDisconnected = false
+            for (const rt of s.envs.values()) if (enabled || !off.has(rt.env.id)) await this.connectLine(rt)
+            log.info(`${s.project.meta.name}: имитация ${enabled ? 'включена' : 'выключена'}`)
+            this.idleIfUnwatched()
+            return this.snapshot()
+        })
+    }
+
+    /** Состояние имитатора («работает», «авария») или значение, которое с оборудования только читается; сразу перечитывается. */
+    async simulate(deviceId: string, input: unknown): Promise<ReadResponse> {
+        const req = SimulateRequestSchema.parse(input)
+        const dev = this.requireActive(deviceId)
+        const sim = this.require().simulation?.get(deviceId)
+        if (!sim) throw new AppError('conflict', 'Проект работает с оборудованием', { deviceId, reason: 'not-simulated' })
+        if (!('key' in req)) {
+            sim.applyStatus(req.running, req.fault)
+            const status = sim.profile?.status
+            return this.read(deviceId, { keys: [status?.source, status?.fault?.source, status?.fault?.code].filter((k) => k !== undefined) })
+        }
+        const p = dev.getParameter(req.key)
+        if (!p || !sim.params.has(req.key)) throw new AppError('not-found', `Параметр ${req.key} не имитируется`, { key: req.key })
+        const issue = validateValue(p, req.value)
+        if (issue) throw new AppError('value-invalid', `Недопустимое значение параметра ${req.key}`, { key: req.key, reason: issue.code, ...issue.params })
+        sim.set(req.key, req.value)
+        return this.read(deviceId, { keys: [req.key] })
+    }
+
+    /** Поиск устройств и перебор скорости нужны настоящей линии. */
+    private requireEquipment(s: OpenState): void {
+        if (s.simulation) throw new AppError('conflict', 'Поиск устройств и подбор скорости работают только на настоящей линии', { reason: 'simulation' })
+    }
+
     /** Обнулить счётчики обмена линии (диагностика). */
     resetDiagnostics(environmentId: string): void {
         this.requireEnv(this.require(), environmentId).resetDiagnostics()
@@ -296,6 +354,7 @@ class ProjectRuntimeImpl {
         onAttempt: (attempt: DetectAttempt) => void
     ): Promise<DetectResult | null> {
         const s = this.require()
+        this.requireEquipment(s)
         const rt = this.requireEnv(s, environmentId)
         const env = rt.env
         if (env.kind !== 'modbus-rtu') throw new AppError('bad-request', 'Скорость и формат определяются только у Modbus RTU')
@@ -351,24 +410,30 @@ class ProjectRuntimeImpl {
         }, AUTOSAVE_MS)
     }
 
-    /** В файл: значения configuration (прочитанные в сессии или прежние), отличающиеся от default. */
+    /**
+     * Устройства со значениями configuration, прочитанными в сессии (отличающиеся от default), остальное — как было.
+     * Имитация проекта не меняет: прочитанное в ней — не с оборудования.
+     */
+    private devicesAsRead(s: OpenState): ProjectDevice[] {
+        if (s.simulation) return s.project.devices
+        return s.project.devices.map((d) => {
+            const dev = this.findDeviceRuntime(s, d.id)
+            const profile = d.profileRef ? s.profiles.get(d.profileRef) ?? null : null
+            const values =
+                profile && dev?.profileState === 'ok'
+                    ? buildConfigurationSnapshot(profile, d.values, dev.getLiveConfigValues())
+                    : d.values
+            const seen = dev?.getLastSeenAt() ?? d.lastSeenAt
+            return { ...d, values, ...(seen ? { lastSeenAt: seen } : {}) }
+        })
+    }
+
     save(): Promise<{ fileName: string }> {
         return this.exclusive(async () => {
             const s = this.require()
-            const devices = s.project.devices.map((d) => {
-                const dev = this.findDeviceRuntime(s, d.id)
-                const profile = d.profileRef ? s.profiles.get(d.profileRef) ?? null : null
-                const values =
-                    profile && dev?.profileState === 'ok'
-                        ? buildConfigurationSnapshot(profile, d.values, dev.getLiveConfigValues())
-                        : d.values
-                const seen = dev?.getLastSeenAt() ?? d.lastSeenAt
-                return { ...d, values, ...(seen ? { lastSeenAt: seen } : {}) }
-            })
-
             const prev = s.project
             const { project, fileName } = await writeProjectFile(
-                { ...s.project, meta: { ...s.project.meta, modifiedAt: new Date().toISOString() }, devices },
+                { ...s.project, meta: { ...s.project.meta, modifiedAt: new Date().toISOString() }, devices: this.devicesAsRead(s) },
                 { previousFileName: s.fileName }
             )
 
@@ -599,8 +664,14 @@ class ProjectRuntimeImpl {
         const target = from.pop()
         if (!target) throw new AppError('bad-request', direction === 'undo' ? 'Нечего отменять' : 'Нечего возвращать')
         const current = s.project
+        // Прочитанное с устройств отменой не откатывается
+        const now = new Map(current.devices.map((d) => [d.id, d]))
+        const devices = target.devices.map((d) => {
+            const read = now.get(d.id)
+            return read && read.profileRef === d.profileRef ? { ...d, values: read.values, lastSeenAt: read.lastSeenAt } : d
+        })
         try {
-            const project = await this.commit(target, { history: false })
+            const project = await this.commit({ ...target, devices }, { history: false })
             to.push(current)
             this.emitHistory(s)
             return project
@@ -790,6 +861,7 @@ class ProjectRuntimeImpl {
         options: { force?: boolean; signal?: AbortSignal } = {}
     ): Promise<WriteResponse> {
         const dev = this.requireActive(deviceId)
+        const simulation = this.require().simulation
         // Что было на устройстве до записи — для журнала («было → стало» в акте)
         const before = dev.getLiveValues()
         // Значения проверяются в масштабе устройства: источники вариантов читаются до проверки
@@ -800,7 +872,7 @@ class ProjectRuntimeImpl {
         for (const [key, error] of Object.entries(errors)) results[key] = { ok: false, error }
         if (items.length === 0) {
             dev.markWritten(results)
-            this.journal(dev, values, before, results)
+            if (!simulation) this.journal(dev, values, before, results)
             return { results, connectionChanges: [] }
         }
 
@@ -826,11 +898,11 @@ class ProjectRuntimeImpl {
             }
         }
 
-        // --- роли подключения ---
+        // --- роли подключения (имитатор остаётся на своём адресе: проект описывает настоящую линию) ---
         const connectionChanges: ConnectionChange[] = []
         let linkPatch: LinkPatch | null = null
-        const rt = this.state ? this.findEnvRuntime(this.state, deviceId) : null
-        for (const p of written) {
+        const rt = this.state && !simulation ? this.findEnvRuntime(this.state, deviceId) : null
+        for (const p of simulation ? [] : written) {
             const role = p.connectionRole
             const value = values[p.key]
             if (!role || typeof value !== 'number') continue
@@ -879,7 +951,11 @@ class ProjectRuntimeImpl {
         // Устройство могло смениться (новый адрес) — итог ставится тому, что на схеме сейчас
         const marked = current ?? dev
         marked.markWritten(results)
-        this.journal(dev, values, before, results)
+        if (simulation) {
+            // Только настройки: команда среди незаписанных правок потом выполнилась бы на настоящем приводе
+            simulation.record(dev.device, written.filter((p) => dev.getSection(p.key) === 'configuration' && !p.action), values)
+            this.emitSimulation(simulation)
+        } else this.journal(dev, values, before, results)
         return { results, connectionChanges }
     }
 
@@ -933,6 +1009,7 @@ class ProjectRuntimeImpl {
 
     /** Проверка перед стартом потока: линия есть, связь включена, сканирование не идёт, параметры верны. */
     validateScanRequest(environmentId: string, input: unknown): unknown {
+        this.requireEquipment(this.require())
         const rt = this.requireEnv(this.require(), environmentId)
         const request = rt.validateScanRequest(input)
         rt.requireConnected()
@@ -1159,12 +1236,16 @@ class ProjectRuntimeImpl {
         const nextLines = getDeviceLines(next)
         s.lines = nextLines
         const nextEnvIds = new Set(next.environments.map((e) => e.id))
+        if (s.simulation) {
+            const before = s.simulation.written
+            s.simulation.sync(next, nextLines, s.profiles)
+            if (s.simulation.written !== before) this.emitSimulation(s.simulation)
+        }
 
         for (const [id, rt] of s.envs) {
             if (nextEnvIds.has(id)) continue
             s.envs.delete(id)
-            await rt.disconnect().catch((e) => log.warn(`Ошибка отключения: ${(e as Error).message}`))
-            await rt.dispose().catch((e) => log.warn(`Ошибка освобождения ресурсов: ${(e as Error).message}`))
+            await this.release(rt)
         }
         for (const id of s.unavailable.keys()) if (!nextEnvIds.has(id)) s.unavailable.delete(id)
 
@@ -1197,10 +1278,14 @@ class ProjectRuntimeImpl {
                 getAttachedDevices(s.project, s.lines, env.id),
                 {
                     emit: (event) => this.emit(event),
-                    onConfigValueChanged: () => this.markDirty(),
+                    // В имитации прочитанное в проект не попадает — сохранять нечего
+                    onConfigValueChanged: () => {
+                        if (!s.simulation) this.markDirty()
+                    },
                     project: () => ({ projectId: s.project.meta.projectId, projectName: s.project.meta.name }),
                 },
-                (key) => (key ? s.profiles.get(key) ?? null : null)
+                (key) => (key ? s.profiles.get(key) ?? null : null),
+                s.simulation?.links(env.id)
             )
             s.envs.set(env.id, rt)
             return rt
@@ -1213,9 +1298,16 @@ class ProjectRuntimeImpl {
     }
 
     private async connectAll(s: OpenState): Promise<void> {
-        for (const rt of s.envs.values()) {
-            await rt.connect().catch((e) => log.warn(`Линия ${describeLink(rt.env.link)} не подключена: ${(e as Error).message}`))
-        }
+        for (const rt of s.envs.values()) await this.connectLine(rt)
+    }
+
+    private async connectLine(rt: EnvironmentRuntime): Promise<void> {
+        await rt.connect().catch((e) => log.warn(`Линия ${describeLink(rt.env.link)} не подключена: ${(e as Error).message}`))
+    }
+
+    private async release(rt: EnvironmentRuntime): Promise<void> {
+        await rt.disconnect().catch((e) => log.warn(`Ошибка отключения: ${(e as Error).message}`))
+        await rt.dispose().catch((e) => log.warn(`Ошибка освобождения ресурсов: ${(e as Error).message}`))
     }
 
     private async syncProfiles(s: OpenState, project: Project): Promise<void> {
@@ -1326,10 +1418,16 @@ class ProjectRuntimeImpl {
             values,
             watch,
             pendingLinkPatch: s.pendingLinkPatch,
+            simulation: s.simulation && { written: s.simulation.written },
             history: { undo: s.undo.length, redo: s.redo.length },
             diagnostics,
             seq: this.seq,
         }
+    }
+
+    private emitSimulation(simulation: ProjectSimulation): void {
+        const state: SimulationState = { written: simulation.written }
+        this.emit({ type: 'simulation', simulation: state })
     }
 
     private emitHistory(s: OpenState): void {

@@ -6,6 +6,7 @@ import {
     ArrowLeft,
     ClipboardCheck,
     Download,
+    FlaskConical,
     LayoutDashboard,
     Link as LinkIcon,
     Loader2,
@@ -19,7 +20,7 @@ import {
     Workflow,
 } from 'lucide-react'
 import { runtimeApi } from '@lib/api'
-import { ask, countEdits, useProjectStore, useUIStore } from '@lib/stores'
+import { ask, countEdits, countUnwritten, useProjectStore, useSimulated, useUIStore } from '@lib/stores'
 import { useCloseProject, useCtrlHotkey, useErrorToast, useProjectCommands } from '@lib/hooks'
 import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
@@ -41,7 +42,8 @@ export function ProjectHeader() {
     const autosavedAt = useProjectStore((s) => s.autosavedAt)
     const autosave = useProjectStore((s) => s.project?.meta.autosave ?? true)
     const driftCheck = useProjectStore((s) => s.project?.meta.driftCheck ?? false)
-    const { save, saving, exportProject, rename, travel, setAllConnections, switching } = useProjectCommands()
+    const simulated = useSimulated()
+    const { save, saving, exportProject, rename, travel, setAllConnections, toggleSimulation, switching } = useProjectCommands()
     const showError = useErrorToast()
     const closeOpenProject = useCloseProject()
     const [closing, setClosing] = useState(false)
@@ -53,7 +55,7 @@ export function ProjectHeader() {
      */
     async function settleUnsaved(): Promise<boolean> {
         const s = useProjectStore.getState()
-        if (!s.dirty && countEdits(s.edits) === 0) return true
+        if (!s.dirty && countUnwritten(s) === 0) return true
         const choice = await ask({
             title: t('project.close.unsavedTitle'),
             description: t('project.close.unsavedText'),
@@ -189,6 +191,21 @@ export function ProjectHeader() {
                     <Redo2 className="h-4 w-4" />
                 </IconButton>
                 <span aria-hidden className="mx-1 h-5 w-px bg-border" />
+                {/* Линии удалили при включённой имитации — выключатель остаётся */}
+                {(hasLines || simulated) && (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        aria-pressed={simulated}
+                        onClick={() => void toggleSimulation()}
+                        disabled={!ready || switching}
+                        title={t(simulated ? 'simulation.hintOff' : 'simulation.hintOn')}
+                        className={cn(simulated && 'border-primary/50 bg-primary/15 text-primary hover:bg-primary/25 hover:text-primary')}
+                    >
+                        <FlaskConical className="h-3.5 w-3.5" />
+                        {t('simulation.name')}
+                    </Button>
+                )}
                 {hasLines && (
                     <Button
                         variant="outline"

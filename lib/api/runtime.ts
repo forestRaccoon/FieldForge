@@ -14,6 +14,7 @@ import type {
     ReadResponse,
     RuntimeSnapshot,
     ScanStreamEvent,
+    SimulateRequest,
     WatchTarget,
     WireRequest,
     WriteResponse,
@@ -37,6 +38,10 @@ export const runtimeApi = {
         api.post<{ connections: Record<string, ConnectionInfo> }>(`${R}/connect`, { environmentId, takeover }),
     disconnect: (environmentId?: string) =>
         api.post<{ connections: Record<string, ConnectionInfo> }>(`${R}/disconnect`, { environmentId }),
+    /** Имитаторы вместо оборудования для всего проекта. */
+    setSimulation: (enabled: boolean) => api.post<RuntimeSnapshot>(`${R}/simulation`, { enabled }),
+    /** Имитатор устройства: «работа» и «авария» или показание. */
+    simulate: (deviceId: string, request: SimulateRequest) => api.post<ReadResponse>(`${R}/devices/${deviceId}/simulate`, request),
     resetDiagnostics: (environmentId: string) => api.post<{ reset: true }>(`${R}/diagnostics/reset`, { environmentId }),
     journal: () => api.get<{ entries: WriteJournalEntry[] }>(`${R}/journal`),
     save: (projectId?: string) => api.post<{ fileName: string }>(`${R}/save`, {}, { projectId }),

@@ -15,7 +15,7 @@ import {
     type ProfileParameter,
     type ProjectEnvironment,
 } from '@core/models'
-import { UdpLink, type DatagramEndpoint } from '@core/links'
+import { UdpLink, type DatagramEndpoint, type DatagramLink, type VirtualLinks } from '@core/links'
 import { bytesToHex, fromWire, toWire } from '@core/values'
 import { Listeners } from '@core/utils/listeners'
 import { createLogger } from '@core/utils/logger'
@@ -126,8 +126,8 @@ export class BacnetDriver implements ProtocolDriver {
     readonly family = 'bacnet' as const
 
     private env: BacnetIpEnvironment
-    private readonly client: UdpLink
-    private readonly listener: UdpLink
+    private readonly client: DatagramLink
+    private readonly listener: DatagramLink
     private readonly queue = new RequestQueue()
     private readonly stats = new LinkStats()
     private readonly pending = new Map<number, Pending>()
@@ -140,11 +140,11 @@ export class BacnetDriver implements ProtocolDriver {
     private invokeId = 0
     private running = false
 
-    constructor(env: ProjectEnvironment) {
+    constructor(env: ProjectEnvironment, links?: VirtualLinks) {
         if (env.kind !== 'bacnet-ip') throw new Error(`Окружение ${env.kind} не является BACnet/IP`)
         this.env = env
-        this.client = new UdpLink({ localPort: 0, broadcast: true })
-        this.listener = new UdpLink({ localPort: env.protocol.localPort, broadcast: true })
+        this.client = links?.udp() ?? new UdpLink({ localPort: 0, broadcast: true })
+        this.listener = links?.udp() ?? new UdpLink({ localPort: env.protocol.localPort, broadcast: true })
         this.status = { state: 'stopped', error: null, description: this.describe(), endpoints: [] }
         this.unsubscribe.push(
             this.client.onMessage((data, from) => this.onMessage(data, from)),

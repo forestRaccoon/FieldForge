@@ -13,6 +13,7 @@ import {
     isWritable,
     profileSupportsEnvironment,
     type Localized,
+    type ParameterValue,
     type ProfileParameter,
     type SectionName,
 } from '@core/models'
@@ -28,6 +29,7 @@ import {
     useDeviceProfile,
     useDeviceProtocol,
     useProjectStore,
+    useSimulated,
     useUIStore,
 } from '@lib/stores'
 import { useCtrlHotkey, useDeviceActions, useErrorToast, useNow } from '@lib/hooks'
@@ -90,6 +92,7 @@ export function ParameterView({ deviceId, editedOnly: initialEdited = false }: {
     const protocolKind = useDeviceProtocol(deviceId)
     const live = useProjectStore((s) => s.devices[deviceId])
     const connected = useDeviceConnected(deviceId)
+    const simulated = useSimulated() && connected
     const view = useProjectStore((s) => s.activeSection)
     // Автообновление — у устройства, а не у вкладки: при смене вкладки и в поиске опрашивается то, что на экране
     const watching = useProjectStore((s) => s.watch?.deviceId === deviceId)
@@ -268,12 +271,25 @@ export function ParameterView({ deviceId, editedOnly: initialEdited = false }: {
         }
     }
 
+    const simulate = useCallback(
+        (key: string, value: ParameterValue) => void runtimeApi.simulate(deviceId, { key, value }).catch(showError),
+        [deviceId, showError]
+    )
+
     const context = useMemo<ParameterContextValue | null>(
         () =>
             family
-                ? { deviceId, toggleFavorite, family, connected, writing: actions.writing, write: actions.write }
+                ? {
+                      deviceId,
+                      toggleFavorite,
+                      family,
+                      connected,
+                      writing: actions.writing,
+                      write: actions.write,
+                      simulate: simulated ? simulate : null,
+                  }
                 : null,
-        [deviceId, toggleFavorite, family, connected, actions.writing, actions.write]
+        [deviceId, toggleFavorite, family, connected, actions.writing, actions.write, simulated, simulate]
     )
 
     const shown: ProfileParameter[] = useMemo(() => {
@@ -491,6 +507,7 @@ export function ParameterView({ deviceId, editedOnly: initialEdited = false }: {
                     readableKeys={readableKeys}
                     visibleKeys={visibleKeys}
                     hasWritable={hasWritable}
+                    simulated={simulated}
                     connected={connected}
                     reading={actions.reading}
                     writing={actions.writing}
@@ -499,7 +516,7 @@ export function ParameterView({ deviceId, editedOnly: initialEdited = false }: {
                         // Регистры управления — команды пуска, задания частоты: запись может запустить двигатель
                         const control = new Set(data?.control.parameters.map((p) => p.key))
                         const commands = keys.filter((k) => control.has(k)).length
-                        if (commands > 0) {
+                        if (commands > 0 && !simulated) {
                             const ok = await confirmAction({
                                 title: t('parameter.controlWriteTitle'),
                                 description: t('parameter.controlWriteText', { count: commands }),

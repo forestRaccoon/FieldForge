@@ -2,7 +2,7 @@
 // Повторное открытие проекта: события потока пришли раньше ответа на открытие — старый снимок не затирает их.
 import assert from 'node:assert/strict'
 import type { RuntimeSnapshot } from '@core/runtime/types'
-import { useProjectStore } from '@lib/stores/project.store'
+import { countParkedUnwritten, countUnwritten, useProjectStore } from '@lib/stores/project.store'
 
 const PID = '11111111-1111-4111-8111-111111111111'
 const DEV = '22222222-2222-4222-8222-222222222222'
@@ -37,6 +37,7 @@ const snapshot = (seq: number, link: 'unknown' | 'online'): RuntimeSnapshot => (
     values: {},
     watch: null,
     pendingLinkPatch: null,
+    simulation: null,
     history: { undo: 0, redo: 0 },
     seq,
 })
@@ -55,5 +56,27 @@ assert.equal(useProjectStore.getState().devices[DEV].link, 'unknown')
 store.applyEvent({ type: 'snapshot', snapshot: snapshot(0, 'unknown') })
 store.applyEvent({ type: 'device', deviceId: DEV, state: state('online'), seq: 1 })
 assert.equal(useProjectStore.getState().seq, 1)
+
+// Имитация: правки на момент включения запоминаются один раз и переживают переход в другой проект и обратно
+const OTHER = '33333333-3333-4333-8333-333333333333'
+const withDevice = { ...project, devices: [{ id: DEV, values: {} }] } as unknown as RuntimeSnapshot['project']
+const simulated = (seq: number, on: boolean): RuntimeSnapshot => ({
+    ...snapshot(seq, 'unknown'),
+    project: withDevice,
+    simulation: on ? { written: { [DEV]: { a: 2 } } } : null,
+})
+store.applySnapshot(simulated(70, false))
+store.setEdits({ [DEV]: { a: 1 } })
+store.applySnapshot(simulated(71, true))
+store.setEdits({ [DEV]: { b: 5 } })
+store.beginLoad(OTHER)
+assert.equal(countParkedUnwritten(PID), 2, 'правка и записанное только в имитатор')
+store.beginLoad(PID)
+store.applySnapshot(simulated(72, true))
+assert.deepEqual(useProjectStore.getState().editsBefore, { [DEV]: { a: 1 } })
+assert.deepEqual(useProjectStore.getState().edits, { [DEV]: { b: 5 } })
+store.applySnapshot(simulated(73, false))
+assert.equal(useProjectStore.getState().editsBefore, null)
+assert.equal(countUnwritten(useProjectStore.getState()), 1)
 
 console.log('snapshot order: ok')

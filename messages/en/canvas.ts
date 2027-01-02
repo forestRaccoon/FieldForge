@@ -196,6 +196,8 @@ export const canvasEn: Translations<typeof canvasRu> = {
     'cmd.monitor': 'Monitor: device tiles with large values',
     'cmd.connectAll': 'Connect all lines',
     'cmd.disconnectAll': 'Disconnect all lines',
+    'cmd.simulationOn': 'Turn simulation on',
+    'cmd.simulationOff': 'Turn simulation off',
     'cmd.diagnostics': 'Diagnostics: {line}',
     'cmd.scan': 'Find devices: {line}',
     'cmd.lineSettings': 'Line settings: {line}',

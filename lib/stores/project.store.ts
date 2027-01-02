@@ -27,6 +27,7 @@ import type {
     RuntimeEvent,
     RuntimeSnapshot,
     SequencedEvent,
+    SimulationState,
     WatchTarget,
     ParameterView,
 } from '@core/runtime/types'
@@ -69,6 +70,10 @@ interface ProjectData {
     valueErrors: DeviceMap<ErrorPayload>
     watch: WatchTarget | null
     pendingLinkPatch: PendingLinkPatch | null
+    /** За устройства отвечают имитаторы; null — работа с оборудованием. */
+    simulation: SimulationState | null
+    /** Незаписанные правки на момент включения имитации: при выходе к ним можно вернуться. */
+    editsBefore: DeviceMap<ParameterValue> | null
     history: HistoryInfo
     /** Счётчики обмена: линия → устройство. */
     diagnostics: Record<string, Record<string, LinkStatsSnapshot>>
@@ -106,6 +111,8 @@ interface ProjectActions {
     commitEdit: (deviceId: string, parameter: ProfileParameter, value: ParameterValue) => void
     /** keys не задан — все правки устройства. */
     clearEdits: (deviceId: string, keys?: string[]) => void
+    /** Все правки проекта разом (выход из имитации). */
+    setEdits: (edits: DeviceMap<ParameterValue>) => void
     markSent: (deviceId: string, values: Record<string, ParameterValue>) => void
     /** null — сверка разобрана (пользователь оставил значения устройства). */
     setDrift: (deviceId: string, keys: string[] | null) => void
@@ -133,6 +140,8 @@ const INITIAL: ProjectData = {
     valueErrors: {},
     watch: null,
     pendingLinkPatch: null,
+    simulation: null,
+    editsBefore: null,
     history: { undo: 0, redo: 0 },
     diagnostics: {},
     autosavedAt: null,
@@ -185,6 +194,9 @@ function projectPatch(s: ProjectData, project: Project, fileName: string, dirty:
 
 function snapshotPatch(s: ProjectData, snap: RuntimeSnapshot): Partial<ProjectData> {
     const ids = new Set(snap.project.devices.map((d) => d.id))
+    const edits = prune(s.edits, ids)
+    // Отправленные команды и сверка относились к прежним устройствам — настоящим или имитаторам
+    const switched = (snap.simulation === null) !== (s.simulation === null)
     return {
         loadState: 'ready',
         loadError: null,
@@ -199,12 +211,15 @@ function snapshotPatch(s: ProjectData, snap: RuntimeSnapshot): Partial<ProjectDa
         valueErrors: {},
         watch: snap.watch,
         pendingLinkPatch: snap.pendingLinkPatch,
+        simulation: snap.simulation,
+        editsBefore: snap.simulation && (s.editsBefore ?? edits),
         history: snap.history,
         diagnostics: snap.diagnostics,
         seq: snap.seq,
         // Незаписанные правки этого же проекта сохраняются (переход по страницам, переподключение)
-        edits: prune(s.edits, ids),
-        sent: prune(s.sent, ids),
+        edits,
+        sent: switched ? {} : prune(s.sent, ids),
+        drift: switched ? {} : s.drift,
         selectedDeviceId: pickSelected(s.selectedDeviceId, snap.project),
     }
 }
@@ -256,6 +271,8 @@ function applyRuntimeEvent(s: ProjectData, event: RuntimeEvent): Partial<Project
             return { watch: event.watch }
         case 'pendingLinkPatch':
             return { pendingLinkPatch: event.pending }
+        case 'simulation':
+            return { simulation: event.simulation }
         case 'history':
             return { history: event.history }
         case 'autosaved':
@@ -271,15 +288,15 @@ function applyRuntimeEvent(s: ProjectData, event: RuntimeEvent): Partial<Project
 // СТОР
 // =============================================================================
 
-type Parked = Pick<ProjectData, 'edits' | 'sent' | 'drift' | 'selectedDeviceId' | 'activeSection'>
+type Parked = Pick<ProjectData, 'edits' | 'sent' | 'drift' | 'simulation' | 'editsBefore' | 'selectedDeviceId' | 'activeSection'>
 
 /** Правки окна по проектам: переключение между открытыми проектами в одном окне их не теряет. */
 const parked = new Map<string, Parked>()
 
-/** Незаписанные правки проекта, который сейчас в фоне этого окна. */
-export function countParkedEdits(projectId: string): number {
+/** Не записанное в оборудование у проекта, который сейчас в фоне этого окна. */
+export function countParkedUnwritten(projectId: string): number {
     const p = parked.get(projectId)
-    return p ? countEdits(p.edits) : 0
+    return p ? countUnwritten(p) : 0
 }
 
 /** Проект закрыт: его отложенные правки больше не нужны. */
@@ -297,8 +314,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
                 return s.loadState === 'ready' ? {} : { loadState: 'loading', loadError: null }
             }
             if (s.projectId && s.project) {
-                const { edits, sent, drift, selectedDeviceId, activeSection } = s
-                parked.set(s.projectId, { edits, sent, drift, selectedDeviceId, activeSection })
+                const { edits, sent, drift, simulation, editsBefore, selectedDeviceId, activeSection } = s
+                parked.set(s.projectId, { edits, sent, drift, simulation, editsBefore, selectedDeviceId, activeSection })
             }
             const kept = parked.get(projectId)
             parked.delete(projectId)
@@ -366,6 +383,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
             for (const key of keys) delete next[key]
             return { edits: setInner(s.edits, deviceId, next) }
         }),
+
+    setEdits: (edits) => set({ edits }),
 
     markSent: (deviceId, values) =>
         set((s) => {
@@ -524,4 +543,13 @@ export function countEdits(edits: DeviceMap<ParameterValue>): number {
     let n = 0
     for (const inner of Object.values(edits)) n += Object.keys(inner).length
     return n
+}
+
+/** Сколько не записано в оборудование: правки и то, что записано только в имитаторы. С закрытием проекта это пропадёт. */
+export function countUnwritten(s: Pick<ProjectData, 'edits' | 'simulation'>): number {
+    return countEdits(s.edits) + countEdits(s.simulation?.written ?? {})
+}
+
+export function useSimulated(): boolean {
+    return useProjectStore((s) => s.simulation !== null)
 }

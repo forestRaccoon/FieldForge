@@ -21,6 +21,8 @@ interface ParameterToolbarProps {
     /** Все ключи на экране (для записи и отмены правок). */
     visibleKeys: string[]
     hasWritable: boolean
+    /** Имитация: показания на экране задаёт пользователь. */
+    simulated: boolean
     connected: boolean
     reading: boolean
     writing: boolean
@@ -36,6 +38,7 @@ export function ParameterToolbar({
                                      readableKeys,
                                      visibleKeys,
                                      hasWritable,
+                                     simulated,
                                      connected,
                                      reading,
                                      writing,
@@ -114,6 +117,8 @@ export function ParameterToolbar({
                 <Radio className={cn('h-3.5 w-3.5', watching && 'animate-pulse')} />
                 {t('parameter.auto')}
             </Button>
+
+            {simulated && !hasWritable && <span className="ml-auto text-xs text-primary">{t('simulation.reading')}</span>}
 
             {hasWritable && (
                 <div className="ml-auto flex items-center gap-2">

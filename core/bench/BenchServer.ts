@@ -17,8 +17,8 @@ import { handleRequest, RegisterImage } from '@core/protocols/modbus/slave'
 import { toErrorPayload } from '@core/runtime/errors'
 import { portClaims, type PortOwner } from '@core/runtime/portClaims'
 import { bytesToHex, concatBytes } from '@core/values'
+import { SimDevice } from '@core/simulator/SimDevice'
 import type { BenchWrite } from './BenchClient'
-import { SimDevice } from './simulator'
 import { TrafficRing } from './traffic'
 
 function listenError(e: unknown, port: number): string {

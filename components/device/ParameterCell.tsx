@@ -39,13 +39,16 @@ interface ParameterCellProps extends CellInputs {
 
 export function ParameterCell({ parameter: p, section, edit, live, sent, error, stored, running }: ParameterCellProps) {
     const { t, locale } = useTranslation()
-    const { deviceId, connected, writing, write } = useParameterContext()
+    const { deviceId, family, connected, writing, write, simulate } = useParameterContext()
 
     const [digitsOpen, setDigitsOpen] = useState(false)
 
     const view = resolveCell(p, { section, edit, live, sent, stored, error })
-    const editable = isWritable(p)
-    const commit = (value: ParameterValue) => useProjectStore.getState().commitEdit(deviceId, p, value)
+    // Имитация: показание уходит сразу в имитатор; свойства BACnet, кроме presentValue, имитатор берёт из профиля
+    const reading = simulate && !isWritable(p) && (family !== 'bacnet' || p.address.bacnet?.property === 'presentValue')
+    const editable = isWritable(p) || !!reading
+    const commit = (value: ParameterValue) =>
+        reading ? simulate(p.key, value) : useProjectStore.getState().commitEdit(deviceId, p, value)
     const cancel = () => useProjectStore.getState().clearEdits(deviceId, [p.key])
 
     const tooltip = buildTooltip(p, view, editable, running, t, locale)

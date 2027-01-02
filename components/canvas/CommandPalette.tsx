@@ -8,6 +8,7 @@ import {
     Cable,
     ClipboardCheck,
     Download,
+    FlaskConical,
     Home,
     Keyboard,
     LayoutDashboard,
@@ -29,7 +30,7 @@ import {
     Unlink,
 } from 'lucide-react'
 import { PROTOCOL_COLORS, PROTOCOL_INFO, describeLink, formatDeviceAddress, type ProjectEnvironment } from '@core/models'
-import { getLines, isLineUp, useProjectStore, useTheme, useUIStore } from '@lib/stores'
+import { getLines, isLineUp, useProjectStore, useSimulated, useTheme, useUIStore } from '@lib/stores'
 import { useProjectCommands } from '@lib/hooks'
 import { useTranslation } from '@/messages'
 import { Palette, type PaletteItem } from './Palette'
@@ -68,7 +69,8 @@ export function CommandPalette({
     const { setTheme } = useTheme()
     const project = useProjectStore((s) => s.project)
     const connections = useProjectStore((s) => s.connections)
-    const { save, travel, setAllConnections, exportProject } = useProjectCommands()
+    const simulated = useSimulated()
+    const { save, travel, setAllConnections, toggleSimulation, exportProject } = useProjectCommands()
 
     const { items, run } = useMemo(() => {
         const actions = new Map<string, () => void>()
@@ -93,6 +95,7 @@ export function CommandPalette({
         if (project.environments.length > 0) {
             add({ id: 'connect-all', label: t('cmd.connectAll'), group: link, icon: LinkIcon }, () => void setAllConnections(true))
             add({ id: 'disconnect-all', label: t('cmd.disconnectAll'), group: link, icon: Unlink }, () => void setAllConnections(false))
+            add({ id: 'simulation', label: t(simulated ? 'cmd.simulationOff' : 'cmd.simulationOn'), group: link, icon: FlaskConical }, () => void toggleSimulation())
         }
         for (const env of project.environments) {
             const line = lineLabel(env)
@@ -145,7 +148,7 @@ export function CommandPalette({
         add({ id: 'theme-system', label: t('cmd.theme.system'), group: app, icon: Monitor }, () => setTheme('system'))
         add({ id: 'keys', label: t('cmd.keys'), detail: 'F1', group: app, icon: Keyboard }, commands.keys)
         return { items, run: actions }
-    }, [open, project, connections, commands, t, router, setTheme, save, travel, setAllConnections, exportProject])
+    }, [open, project, connections, commands, t, router, setTheme, save, travel, setAllConnections, simulated, toggleSimulation, exportProject])
 
     return (
         <Palette

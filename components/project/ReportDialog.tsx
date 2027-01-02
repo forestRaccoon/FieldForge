@@ -6,7 +6,7 @@ import { PROTOCOL_INFO, describeLink } from '@core/models'
 import type { WriteJournalEntry } from '@core/projects/WriteJournal'
 import { formatValue, localize } from '@core/values'
 import { runtimeApi, saveBlob } from '@lib/api'
-import { getDeviceParameter, getDeviceProfile, getLines, isLineUp, useProjectStore, useUIStore } from '@lib/stores'
+import { getDeviceParameter, getDeviceProfile, getLines, isLineUp, useProjectStore, useSimulated, useUIStore } from '@lib/stores'
 import { useErrorToast } from '@lib/hooks'
 import { describeError } from '@lib/i18n/errors'
 import { cn } from '@lib/utils'
@@ -34,6 +34,7 @@ export function ReportDialog() {
     const { t, locale } = useTranslation()
     const showError = useErrorToast()
     const open = useUIStore((s) => s.reportOpen)
+    const simulated = useSimulated()
     const project = useProjectStore((s) => s.project)
     const edits = useProjectStore((s) => s.edits)
     const live = useProjectStore((s) => s.values)
@@ -55,7 +56,7 @@ export function ReportDialog() {
     }, [open, showError])
 
     const report = useMemo(() => {
-        if (!project || !journal) return null
+        if (!project || !journal || simulated) return null
         const s = useProjectStore.getState()
         return buildReport({
             project,
@@ -66,7 +67,7 @@ export function ReportDialog() {
             journal,
             locale,
         })
-    }, [project, journal, edits, live, locale])
+    }, [project, journal, edits, live, locale, simulated])
 
     if (!project) return null
     const close = () => useUIStore.getState().setReportOpen(false)
@@ -120,7 +121,9 @@ export function ReportDialog() {
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-auto bg-muted/40 p-4">
-                    {!report ? (
+                    {simulated ? (
+                        <p className="py-16 text-center text-sm text-muted-foreground">{t('simulation.report')}</p>
+                    ) : !report ? (
                         <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
                             <Loader2 className="h-4 w-4 animate-spin" />
                             {t('app.loading')}

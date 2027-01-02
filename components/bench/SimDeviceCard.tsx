@@ -5,10 +5,10 @@ import { Trash2 } from 'lucide-react'
 import type { BenchSimDevice, EnumParameter, ParameterValue, Profile, ProfileParameter } from '@core/models'
 import { asSingleDigitEnum, localize } from '@core/values'
 import { catalogApi } from '@lib/api'
-import { cn } from '@lib/utils'
 import { useTranslation } from '@/messages'
 import { Button } from '@components/ui/button'
 import { SearchInput } from '@components/ui/search-input'
+import { StateToggle } from '@components/ui/state-toggle'
 import { Tip } from '@components/ui/tip'
 import { EnumEditor, InlineEditor } from '@components/device/ParameterCell'
 import { NumberField } from './PollCard'
@@ -129,25 +129,4 @@ function ValueEditor({ parameter: p, value, onCommit }: { parameter: ProfilePara
     const single = p.valueType === 'digits' ? asSingleDigitEnum(p) : null
     if (p.valueType === 'enum' || single) return <EnumEditor parameter={single ?? (p as EnumParameter)} value={value} editable onCommit={onCommit} />
     return <InlineEditor parameter={p} value={value} editable onCommit={onCommit} />
-}
-
-export function StateToggle({ tone, pressed, onClick, children }: { tone: 'online' | 'error'; pressed: boolean; onClick: () => void; children: React.ReactNode }) {
-    return (
-        <button
-            type="button"
-            aria-pressed={pressed}
-            onClick={onClick}
-            className={cn(
-                'flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70',
-                pressed
-                    ? tone === 'online'
-                        ? 'border-status-online/50 bg-status-online/15 text-status-online'
-                        : 'border-status-error/50 bg-status-error/15 text-status-error'
-                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-            )}
-        >
-            <span className={cn('h-1.5 w-1.5 rounded-full', pressed ? (tone === 'online' ? 'bg-status-online' : 'bg-status-error') : 'bg-status-disabled')} />
-            {children}
-        </button>
-    )
 }

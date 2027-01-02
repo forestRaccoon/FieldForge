@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
 import { isAbortError } from '@lib/api'
-import { getDeviceLabel, getDeviceProfile, isDeviceConnected, useProjectStore } from '@lib/stores'
+import { getDeviceLabel, getDeviceProfile, isDeviceConnected, useProjectStore, useSimulated } from '@lib/stores'
 import { useTranslation } from '@/messages'
 import { checkDrift } from './DriftDialog'
 
@@ -18,7 +18,9 @@ const NO_IDS: string[] = []
  */
 export function AutoDriftCheck() {
     const { t, tp } = useTranslation()
-    const enabled = useProjectStore((s) => s.project?.meta.driftCheck ?? false)
+    const simulated = useSimulated()
+    // Имитаторы начинают со значений проекта — сверять с ними нечего
+    const enabled = useProjectStore((s) => s.project?.meta.driftCheck ?? false) && !simulated
     const projectId = useProjectStore((s) => s.projectId)
     const online = useProjectStore(
         useShallow((s) =>
@@ -69,11 +71,11 @@ export function AutoDriftCheck() {
         if (differ > 0) toast.warning(tp('drift.auto.found', differ))
     }, [cancel, t, tp])
 
-    // Новый проект — новая сессия сверки
+    // Новый проект или возврат к оборудованию — новая сессия сверки
     useEffect(() => {
         checked.current = new Set()
         cancel()
-    }, [projectId, cancel])
+    }, [projectId, simulated, cancel])
 
     useEffect(() => {
         if (!enabled) {

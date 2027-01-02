@@ -6,6 +6,7 @@ import {
     type ModbusTcpEnvironment,
     type ProjectEnvironment,
 } from '@core/models'
+import type { VirtualLinks } from '@core/links'
 import { Listeners } from '@core/utils/listeners'
 import { LinkStats, type LinkStatsSnapshot } from '../diagnostics'
 import { ProtocolError, closedError } from '../errors'
@@ -48,8 +49,8 @@ export interface ModbusNetwork {
     readonly stats: LinkStats
 }
 
-export function createModbusNetwork(env: ModbusEnvironment): ModbusNetwork {
-    return env.kind === 'modbus-rtu' ? new RtuNetwork(env) : new TcpNetwork(env)
+export function createModbusNetwork(env: ModbusEnvironment, links?: VirtualLinks): ModbusNetwork {
+    return env.kind === 'modbus-rtu' ? new RtuNetwork(env, links) : new TcpNetwork(env, links)
 }
 
 // =============================================================================
@@ -63,15 +64,18 @@ class RtuNetwork implements ModbusNetwork {
     private readonly listeners = new Listeners<DriverStatus>()
     private readonly unsubscribe: () => void
 
-    constructor(env: ModbusRtuEnvironment) {
-        this.channel = new RtuChannel({
-            path: env.link.port,
-            baudRate: env.link.baudRate,
-            dataBits: env.link.dataBits,
-            parity: env.link.parity,
-            stopBits: env.link.stopBits,
-            interFrameDelay: env.protocol.interFrameDelay,
-        })
+    constructor(env: ModbusRtuEnvironment, links?: VirtualLinks) {
+        this.channel = new RtuChannel(
+            {
+                path: env.link.port,
+                baudRate: env.link.baudRate,
+                dataBits: env.link.dataBits,
+                parity: env.link.parity,
+                stopBits: env.link.stopBits,
+                interFrameDelay: env.protocol.interFrameDelay,
+            },
+            links?.serial()
+        )
         this.master = new ModbusMaster(this.channel, { timeout: env.protocol.timeout, retries: env.protocol.retries }, this.stats)
         this.unsubscribe = this.channel.onStatusChange(() => this.listeners.emit(this.getStatus()))
     }
@@ -144,7 +148,10 @@ class TcpNetwork implements ModbusNetwork {
     private readonly listeners = new Listeners<DriverStatus>()
     private running = false
 
-    constructor(private env: ModbusTcpEnvironment) {}
+    constructor(
+        private env: ModbusTcpEnvironment,
+        private readonly links?: VirtualLinks
+    ) {}
 
     async start(): Promise<void> {
         this.running = true
@@ -251,7 +258,7 @@ class TcpNetwork implements ModbusNetwork {
     }
 
     private createEndpoint(key: string, host: string, port: number): Endpoint {
-        const channel = new TcpChannel({ host, port, connectTimeout: this.env.protocol.connectTimeout })
+        const channel = new TcpChannel({ host, port, connectTimeout: this.env.protocol.connectTimeout }, this.links?.tcp(host, port))
         if (this.running) channel.enable()
         const master = new ModbusMaster(
             channel,

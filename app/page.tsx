@@ -399,11 +399,13 @@ export default function ProjectsPage() {
 function OpenBadge({ summary }: { summary: OpenProjectSummary }) {
     const { t } = useTranslation()
     const background = summary.windows === 0
-    const detail = background
-        ? t('shell.project.background')
-        : summary.devices.total > 0
-          ? t('shell.project.devices', { online: summary.devices.online, total: summary.devices.total })
-          : t('shell.project.lines', { connected: summary.lines.connected, total: summary.lines.total })
+    const detail = summary.simulation
+        ? t('simulation.name').toLowerCase()
+        : background
+          ? t('shell.project.background')
+          : summary.devices.total > 0
+            ? t('shell.project.devices', { online: summary.devices.online, total: summary.devices.total })
+            : t('shell.project.lines', { connected: summary.lines.connected, total: summary.lines.total })
     return (
         <span
             className={cn(

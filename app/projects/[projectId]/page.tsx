@@ -3,7 +3,7 @@
 import { use } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertCircle, Loader2 } from 'lucide-react'
-import { countEdits, useProjectStore, useUIStore } from '@lib/stores'
+import { countUnwritten, useProjectStore, useSimulated, useUIStore } from '@lib/stores'
 import { useBeforeUnload, useProjectSession } from '@lib/hooks'
 import { describeError, describeErrorDetail } from '@lib/i18n/errors'
 import { useTranslation } from '@/messages'
@@ -35,13 +35,16 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 function ProjectWorkspace() {
     const selectedId = useProjectStore((s) => s.selectedDeviceId)
     const view = useUIStore((s) => s.projectView)
-    const unsaved = useProjectStore((s) => s.dirty || countEdits(s.edits) > 0)
+    const unsaved = useProjectStore((s) => s.dirty || countUnwritten(s) > 0)
+    const simulated = useSimulated()
 
     // Переходы внутри приложения ничего не теряют (проект живёт на сервере), закрытие вкладки — может
     useBeforeUnload(unsaved)
 
     return (
         <div className="flex h-full flex-col">
+            {/* Над окнами параметров и диалогов: имитацию не спутать с оборудованием */}
+            {simulated && <div aria-hidden className="simulation-strip" />}
             <ProjectHeader />
             <ProjectBanners />
             <AutoDriftCheck />
